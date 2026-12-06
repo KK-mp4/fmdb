@@ -1,103 +1,126 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 
-test('catalog, filter evaluator, and versioned files load from static hosting', async ({ page, request }) => {
-  const thumbnails = new Set<string>();
-  page.on('requestfinished', request => { if (request.url().endsWith('/thumbnail.webp')) thumbnails.add(request.url()); });
-  const response = await request.get('/catalog.json');
-  expect(response.ok()).toBeTruthy();
+async function visibleGeometry(page: Page) {
+  await expect(page.locator('#schematic-viewer')).toHaveAttribute('data-state', 'ready');
+  await expect.poll(() => page.locator('#schematic-viewer canvas').evaluate((canvas: HTMLCanvasElement) => {
+    const copy = document.createElement('canvas'); copy.width = canvas.width; copy.height = canvas.height;
+    const context = copy.getContext('2d')!; context.drawImage(canvas, 0, 0);
+    const pixels = context.getImageData(0, 0, copy.width, copy.height).data;
+    let geometry = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i + 3] > 0 && Math.abs(pixels[i] - 17) + Math.abs(pixels[i + 1] - 24) + Math.abs(pixels[i + 2] - 32) > 80) geometry++;
+    }
+    return geometry;
+  })).toBeGreaterThan(1000);
+}
+
+test('catalog, Rust filters, thumbnails, and versioned files load from static hosting', async ({ page, request }) => {
+  const response = await request.get('/catalog.json'); expect(response.ok()).toBeTruthy();
   expect(response.headers()['cross-origin-embedder-policy']).toBe('require-corp');
-  const catalog = await response.json();
-  expect(catalog.machines.length).toBeGreaterThanOrEqual(2);
-  await page.goto('/');
-  await page.waitForFunction(() => window.fmdbState?.ready);
-  await expect.poll(() => thumbnails.size).toBe(catalog.machines.length);
+  const { machines } = await response.json(); expect(machines.length).toBeGreaterThanOrEqual(5);
+  await page.goto('/'); await page.waitForFunction(() => window.fmdbState?.ready);
+  await expect(page.locator('.machine-card')).toHaveCount(machines.length);
   const ids = await page.evaluate(() => window.fmdbFilterIds!('{ movement_modes: { some: { cycle_gt: { lte: 12 } } } }'));
-  expect(ids.length).toBeGreaterThanOrEqual(2);
-  const unknown = await page.evaluate(() => window.fmdbFilterIds!('{ authors: { every: { dc_username: { eq: "unknown" } } } }'));
-  expect(unknown.length).toBeGreaterThanOrEqual(2);
-  for (const machine of catalog.machines) {
+  expect(ids.length).toBeGreaterThanOrEqual(3);
+  for (const machine of machines) {
     expect((await request.get(machine.thumbnail_url)).headers()['content-type']).toBe('image/webp');
     expect((await request.get(machine.original_url)).ok()).toBeTruthy();
     expect((await request.get(machine.viewer_url)).ok()).toBeTruthy();
-    expect(machine.exports.length).toBeGreaterThan(0);
     for (const capability of machine.exports) expect((await request.get(capability.url)).ok()).toBeTruthy();
   }
   expect((await request.get('/source.zip')).ok()).toBeTruthy();
 });
 
-test('grid card navigation and browser history preserve the archive', async ({ page }) => {
+test('card navigation and browser history preserve the filter', async ({ page }) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
-  await page.goto('/');
-  await page.waitForFunction(() => window.fmdbState?.ready);
-  const first = await page.evaluate(() => window.fmdbState!.visibleIds[0]);
-  await page.locator('#app-canvas').click({ position: { x: 160, y: 520 } });
-  await expect.poll(() => page.evaluate(() => window.fmdbState?.route)).toBe(String(first));
-  await expect(page.locator('#schematic-viewer')).toBeVisible();
-  await expect.poll(() => page.evaluate(() => window.fmdbState?.viewerStatus)).toBe('');
-  await page.goBack();
-  await expect.poll(() => page.evaluate(() => window.fmdbState?.route)).toBe('');
-  await expect(page.locator('#schematic-viewer')).toBeHidden();
-  await page.goForward();
-  await expect.poll(() => page.evaluate(() => window.fmdbState?.route)).toBe(String(first));
-  expect(errors).toEqual([]);
+  await page.goto('/'); await page.waitForFunction(() => window.fmdbState?.ready);
+  await page.locator('#filter-input').fill('{ block_count: { lte: 7 } }'); await page.getByRole('button', { name: 'Apply filter', exact: true }).click();
+  const before = await page.evaluate(() => window.fmdbState!.visibleIds);
+  await page.locator('.card-open').first().click(); await visibleGeometry(page);
+  await page.goBack(); await expect(page.locator('#filter-input')).toHaveValue('{ block_count: { lte: 7 } }');
+  expect(await page.evaluate(() => window.fmdbState!.visibleIds)).toEqual(before);
+  await expect(page.locator('#schematic-viewer')).toHaveCount(0);
+  await page.goForward(); await visibleGeometry(page); expect(errors).toEqual([]);
 });
 
-test('invalid filters keep the previous grid results', async ({ page }) => {
+test('invalid filters preserve the last successful results', async ({ page }) => {
   await page.goto('/'); await page.waitForFunction(() => window.fmdbState?.ready);
-  await page.locator('#app-canvas').click({ position: { x: 160, y: 265 } });
-  await page.keyboard.press('ControlOrMeta+A');
-  await page.keyboard.insertText('{ block_count: { lte: 7 } }');
-  await page.keyboard.press('ControlOrMeta+Enter');
-  await expect.poll(() => page.evaluate(() => window.fmdbState?.visibleIds.length)).toBe(2);
+  await page.locator('#filter-input').fill('{ block_count: { lte: 7 } }'); await page.locator('#filter-input').press('ControlOrMeta+Enter');
+  await expect(page.locator('.machine-card')).toHaveCount(3);
   const before = await page.evaluate(() => window.fmdbState!.visibleIds);
-  await page.locator('#app-canvas').click({ position: { x: 160, y: 265 } });
-  await page.keyboard.press('ControlOrMeta+A');
-  await page.keyboard.insertText('{ unknown_field: { eq: 1 } }');
-  await page.keyboard.press('ControlOrMeta+Enter');
-  await expect.poll(() => page.evaluate(() => window.fmdbState?.filterError)).toContain('unknown filter field');
+  await page.locator('#filter-input').fill('{ unknown_field: { eq: 1 } }'); await page.getByRole('button', { name: 'Apply filter', exact: true }).click();
+  await expect(page.locator('#filter-error')).toContainText('unknown filter field');
   expect(await page.evaluate(() => window.fmdbState!.visibleIds)).toEqual(before);
 });
 
-test('viewer failures leave original files downloadable', async ({ page, request }) => {
-  const { machines } = await (await request.get('/catalog.json')).json();
-  await page.route('**/viewer.litematic', route => route.fulfill({ status: 404, body: 'Missing' }));
-  await page.goto(`/?id=${machines[0].id}`);
-  await expect(page.locator('#viewer-message')).toContainText('3D preview is unavailable');
-  expect((await request.get(machines[0].original_url)).ok()).toBeTruthy();
+test('a missing preview has an actionable retry and leaves downloads available', async ({ page }) => {
+  let fail = true;
+  await page.route('**/viewer.litematic', route => fail ? route.fulfill({ status: 404, body: 'Missing' }) : route.continue());
+  await page.goto('/?id=3'); await expect(page.locator('#viewer-message')).toContainText('3D preview is unavailable');
+  const original = page.waitForEvent('download'); await page.getByRole('link', { name: 'Download original file', exact: true }).click();
+  expect((await original).suggestedFilename()).toBe('test_engine_2.schematic');
+  fail = false; await page.getByRole('button', { name: 'Retry preview' }).click(); await visibleGeometry(page);
 });
 
-test('missing IDs and narrow screens render without errors', async ({ page }) => {
-  const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/?id=999999999'); await page.waitForFunction(() => window.fmdbState?.ready);
-  await expect(page.locator('#schematic-viewer')).toBeHidden();
-  await page.goto('/'); await page.waitForFunction(() => window.fmdbState?.ready);
+test('missing IDs and narrow screens have readable DOM content', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 }); await page.goto('/?id=999999999');
+  await expect(page.getByRole('heading', { name: 'Machine not found' })).toBeVisible();
+  await page.getByRole('link', { name: 'All machines' }).click();
+  await expect(page.getByRole('heading', { name: 'A collection in motion.' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
-  expect(errors).toEqual([]);
 });
 
-test('viewer canvas remains inside its panel after desktop-to-mobile resizing', async ({ page, request }) => {
-  const { machines } = await (await request.get('/catalog.json')).json();
-  await page.goto(`/?id=${machines[0].id}`);
-  await page.waitForFunction(() => window.fmdbState?.ready && window.fmdbState.viewerStatus === '' && document.querySelector('#schematic-viewer canvas'));
-  await page.setViewportSize({ width: 390, height: 844 });
+test('actual 3D geometry survives desktop-to-mobile resizing', async ({ page }) => {
+  await page.goto('/?id=3'); await visibleGeometry(page);
+  const geometryRatio = () => page.locator('#schematic-viewer canvas').evaluate((canvas: HTMLCanvasElement) => {
+    const copy = document.createElement('canvas'); copy.width=canvas.width; copy.height=canvas.height;
+    const context=copy.getContext('2d')!; context.drawImage(canvas,0,0);
+    const p=context.getImageData(0,0,copy.width,copy.height).data;
+    let left=copy.width,right=0,top=copy.height,bottom=0;
+    for(let y=0;y<copy.height;y++)for(let x=0;x<copy.width;x++){
+      const i=(y*copy.width+x)*4;
+      if(Math.abs(p[i]-17)+Math.abs(p[i+1]-24)+Math.abs(p[i+2]-32)>80){left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);}
+    }
+    return (right-left)/(bottom-top);
+  });
+  const originalRatio = await geometryRatio();
+  await page.setViewportSize({ width: 390, height: 844 }); await visibleGeometry(page);
   await expect.poll(() => page.evaluate(() => {
     const panel = document.querySelector('#schematic-viewer')!.getBoundingClientRect();
     const canvas = document.querySelector('#schematic-viewer canvas')!.getBoundingClientRect();
-    return panel.right <= 390 && Math.abs(canvas.width-panel.width)<1 && Math.abs(canvas.height-panel.height)<1;
+    const bitmap = document.querySelector<HTMLCanvasElement>('#schematic-viewer canvas')!;
+    return panel.right <= 390 && Math.abs(canvas.width - panel.width) < 1 && Math.abs(canvas.height - panel.height) < 1
+      && bitmap.width === Math.round(panel.width) && bitmap.height === Math.round(panel.height);
   })).toBe(true);
+  await expect.poll(async () => Math.abs(await geometryRatio() - originalRatio)).toBeLessThan(0.03);
 });
 
-test('the export button starts a real browser download', async ({ page }) => {
-  await page.goto('/?id=3');
-  await page.waitForFunction(() => window.fmdbState?.ready && window.fmdbState.viewerStatus === '' && document.querySelector('#schematic-viewer canvas'));
-  const download = page.waitForEvent('download');
-  await page.locator('#app-canvas').click({ position: { x: 776, y: 827 } });
-  expect((await download).suggestedFilename()).toMatch(/1\.12\.2\.litematic$/);
+test('version and format selectors start real export downloads', async ({ page }) => {
+  await page.goto('/?id=3'); await expect(page.locator('#download-export')).toBeVisible();
+  await page.getByLabel('Minecraft version', { exact: true }).selectOption('1.20.4');
+  await page.getByLabel('File format', { exact: true }).selectOption('schem');
+  const modern = page.waitForEvent('download'); await page.locator('#download-export').click();
+  expect((await modern).suggestedFilename()).toBe('test_engine_2-1.20.4.schem');
+  await page.getByLabel('Minecraft version', { exact: true }).selectOption('1.12.2');
+  await expect(page.locator('#export-format option')).toHaveCount(1);
+  const legacy = page.waitForEvent('download'); await page.locator('#download-export').click();
+  expect((await legacy).suggestedFilename()).toBe('test_engine_2-1.12.2.litematic');
 });
 
-test('catalog failures show an actionable load error', async ({ page }) => {
+test('high-DPI displays render real geometry and orbit controls change the image', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 960 }, deviceScaleFactor: 2 });
+  try {
+    const page = await context.newPage(); await page.goto('http://127.0.0.1:4173/?id=3'); await visibleGeometry(page);
+    const canvas = page.locator('#schematic-viewer canvas'), before = await canvas.screenshot();
+    const box = (await canvas.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2 + 50, { steps: 12 }); await page.mouse.up();
+    await expect.poll(async () => (await canvas.screenshot()).equals(before)).toBe(false);
+  } finally { await context.close(); }
+});
+
+test('catalog failures show a reload action', async ({ page }) => {
   await page.route('**/catalog.json', route => route.fulfill({ status: 500, body: 'Unavailable' }));
-  await page.goto('/');
-  await expect(page.locator('#startup')).toContainText('could not be loaded');
+  await page.goto('/'); await expect(page.locator('#startup')).toContainText('could not be loaded');
+  await expect(page.getByRole('button', { name: 'Reload archive' })).toBeVisible();
 });

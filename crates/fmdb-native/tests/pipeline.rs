@@ -85,6 +85,42 @@ fn supplied_corpus_has_explicit_acceptance_and_rejection_expectations() -> Resul
 }
 
 #[test]
+fn vertical_catalog_engines_start_from_independent_piston_pulses() -> Result<()> {
+    for (name, period, count) in [
+        ("cool_mann_vertical.schematic", 11, 5),
+        ("dryhb_vertical.schematic", 25, 13),
+    ] {
+        let root = fmdb_native::project_root().join("catalog");
+        let p = import::prepare(&root.join(name), &root, 6000)?;
+        assert_eq!(p.blocks.len(), count);
+        assert!(
+            p.modes
+                .iter()
+                .any(|m| (m.x, m.y, m.z, m.cycle_gt) == (0, 1, 0, period)),
+            "{name}"
+        );
+        let mut pulsed = false;
+        for b in &p.blocks {
+            if ["minecraft:piston", "minecraft:sticky_piston"].contains(&b.name.as_str()) {
+                let natural = fmdb_native::simulation::trial(&p.blocks, b.pos, 6000)?;
+                assert_ne!(
+                    natural.status, 1,
+                    "{name}: should need a starting power pulse"
+                );
+                let pulse =
+                    fmdb_native::simulation::trial_activation(&p.blocks, b.pos, 6000, true)?;
+                pulsed |= pulse.status == 1 && pulse.shift.y == 1 && pulse.period == period;
+            }
+        }
+        assert!(
+            pulsed,
+            "{name}: at least one piston pulse must start the complete engine"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn classic_reader_preserves_observers_slime_and_legacy_states() {
     let (_, mut s) =
         schematic::decode(&std::fs::read(sample("test_engine_2.schematic")).unwrap()).unwrap();

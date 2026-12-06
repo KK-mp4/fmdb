@@ -1,8 +1,8 @@
 # Flying Machine DB
 
 A GitOps archive for Minecraft Java Edition flying machines. Rust computes and
-stores archive records in SQLite; an egui WebAssembly interface and
-schematic-renderer provide a static, server-free website.
+stores archive records in SQLite; an HTML/CSS interface, Rust WebAssembly filters,
+and schematic-renderer provide a static, server-free website.
 
 ## Setup
 
@@ -87,9 +87,11 @@ blocks, and 128 blocks per occupied axis. The default simulation budget is 6,000
 game ticks per independent activation, configurable with `--max-ticks`. Budget
 exhaustion rejects the machine rather than silently clearing unknown mask bits.
 
-Every piston receives one natural neighbor update, including unpowered extended
-pistons; each observer receives one front-change notification. Trials start
-from fresh worlds and never inject external piston power. Tests run in the
+Every piston receives independent natural-update and starting-power trials;
+each observer receives one front-change notification. Starting power is a single
+two-game-tick pulse using the upstream simulator's trigger implementation. It is
+removed before accepting a self-sustaining cycle and is part of exact-state
+comparison while active. Every trial starts from a fresh world. Tests run in the
 interior of the 1.12.2 world height, away from immediate height-boundary effects.
 
 A mode is `(x, y, z, cycle_gt, transformation_mask)`. Startup may change operating
@@ -115,11 +117,15 @@ IDs never silently become stone or air.
 
 ```sh
 pnpm build:wasm
-cargo run -p fmdb-native -- build-site --out .cache/site
+pnpm catalog:sync
 pnpm dev
 ```
 
-The dev server prints its local URL. The website uses `?id=<integer>` detail links.
+The dev server prints its local URL. Run `pnpm catalog:sync` after changing catalog
+files; this imports sources and refreshes the development site's static files.
+The website uses `?id=<integer>` detail links. Its normal HTML controls, scrolling,
+and responsive CSS layout contain the 3D canvas directly; no canvas UI overlay or
+pixel-position bridge is required. The viewer supports retrying a failed load.
 The grid accepts GraphQL **filter objects**, executed by shared Rust code in the
 browser. It is not an HTTP GraphQL service. For example:
 
@@ -138,6 +144,9 @@ support `has_all/has_any`. Invalid filters retain the previous results.
 The viewer, thumbnails, and generated exports use normalized blocks. Thumbnails
 use the same renderer as the website, pinned Chromium, and fixed isometric
 settings. Rendering waits for completed meshes and rejects blank output.
+Minecraft texture atlases use sRGB color handling, preserving the original PNG
+colors rather than brightening them a second time. Both thumbnails and the viewer
+use the same lighting settings, with no filmic tone mapping or gamma post-effect.
 Vanilla 1.20.4 assets and `.litematic` interchange avoid sharing incompatible
 internal IR between independently versioned native/browser libraries.
 

@@ -6,23 +6,12 @@
   <meta name="description" content="A community archive of Minecraft Java flying machines, with verified movement, interactive schematics, and versioned downloads.">
   <title>Flying Machine DB</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <style>
-    :root{color-scheme:dark;font-family:system-ui,sans-serif;background:#0b1118;color:#e6edf1}
-    html,body{margin:0;width:100%;height:100%;overflow:hidden}
-    #app-canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;outline:none}
-    #startup{position:absolute;inset:0;display:grid;place-content:center;padding:24px;text-align:center}
-    #startup h1{font-size:32px;margin:0 0 12px}#startup p{color:#95a9ba;max-width:44rem}
-    #schematic-viewer{position:fixed;display:none;z-index:2;background:#111820;border-radius:8px;overflow:hidden;box-sizing:border-box}
-    #schematic-viewer canvas{display:block;width:100%;height:100%;outline:none;touch-action:none}
-    #viewer-message{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:24px;pointer-events:none;color:#95a9ba}
-    .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-  </style>
 </head>
 <body>
-  <div id="startup" role="status"><h1>Flying Machine DB</h1><p>Loading the archive…</p></div>
-  <canvas id="app-canvas" aria-label="Flying Machine DB interactive archive"></canvas>
-  <div id="schematic-viewer"><div id="viewer-message" role="status"></div></div>
-  <div class="sr-only"><h1>Flying Machine DB</h1><p id="archive-status" role="status" aria-live="polite"></p><nav id="machine-index" aria-label="Machine index"></nav></div>
+  <a class="skip-link" href="#app">Skip to archive</a>
+  <header class="site-header"><div class="header-content"><a id="home-link" class="brand" href="/"><span class="brand-mark" aria-hidden="true">F</span>Flying Machine DB</a><span class="header-note">Java Edition / GitOps archive</span></div></header>
+  <main id="app" tabindex="-1"><section id="startup" class="empty panel" role="status"><h1>Flying Machine DB</h1><p>Loading the archive…</p></section></main>
+  <footer class="site-footer"><p>Community schematics. Reproducible imports. Every archive change reviewed through a pull request.</p><p class="small muted">fmdb code: AGPL-3.0-only · Schematic attribution remains with its authors · Minecraft assets © Mojang</p><a href="/source.zip">Download corresponding source code</a></footer>
   <noscript>This archive requires JavaScript and WebAssembly to filter machines and display schematics.</noscript>
   <script type="module" src="/main.ts"></script>
 </body>

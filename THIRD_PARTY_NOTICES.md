@@ -8,8 +8,6 @@
   are preserved in `vendor/simulator/upstream/`; provenance is in `upstream.lock.json`.
   The separately maintained adapter is fmdb code under AGPL-3.0-only.
   https://github.com/X-com/slimestone-AI
-- **egui/eframe**, emilk and contributors: MIT OR Apache-2.0.
-  https://github.com/emilk/egui
 - **Minecraft block models and textures**, Mojang: downloaded from the official
   1.20.4 client, not included in the source checkout. `assets.lock.json` records
   the client SHA-1 and generated asset-pack SHA-256. Minecraft is a trademark of

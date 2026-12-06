@@ -43,7 +43,10 @@ struct FmdbAdapter {
         b.world_.setBlock({0,100,0},makeState(BLOCK_OBSERVER,10));
         if(bodySignature(b)!=original || snapshot(a).key==snapshot(b).key)return false;
         b.world_.setBlock({0,100,0},0);
-        return bodySignature(b)!=original;
+        if(bodySignature(b)==original)return false;
+        b.world_.setBlock({0,100,0},makeState(BLOCK_OBSERVER,2));
+        b.triggerCharged_=true;b.triggerEndTick_=b.world_.time+2;b.triggerPos_={1,100,0};
+        return snapshot(a).key!=snapshot(b).key;
     }
     static std::string bodySignature(const Simulator& sim) {
         std::map<std::uint32_t,std::size_t> counts;
@@ -90,6 +93,13 @@ struct FmdbAdapter {
             position(result.shape,{b.x,b.y,b.z},result.anchor); word(result.shape,b.state);
         }
         result.key = result.shape;
+        // The startup pulse is transient simulation state. Never infer a
+        // self-sustaining cycle before its external power has been removed.
+        word(result.key,sim.triggerCharged_);
+        if(sim.triggerCharged_){
+            position(result.key,sim.triggerPos_,result.anchor);
+            word(result.key,sim.triggerEndTick_-w.time);
+        }
         // Preserve event order and normalize active queue selection. Comparing
         // unordered event sets would miss update-order-dependent behavior.
         for (int offset=0; offset<2; ++offset) {
@@ -120,7 +130,7 @@ struct FmdbAdapter {
         return result;
     }
 
-    static void run(const Candidate& candidate,unsigned maxTicks,FmdbTrial& result) {
+    static void run(const Candidate& candidate,unsigned maxTicks,bool pulse,FmdbTrial& result) {
         Simulator sim(nullptr);
         sim.loadCandidate(candidate);
         sim.structuralVerifyEnabled_ = false;
@@ -134,7 +144,8 @@ struct FmdbAdapter {
         } else if (isPistonBlock(triggerId)) {
             // Unpowered extended pistons must also receive an update: their
             // natural retraction is a valid activation, without injected power.
-            sim.neighborChanged(candidate.trigger,20,candidate.trigger);
+            if(pulse) sim.trigger(candidate.trigger);
+            else sim.neighborChanged(candidate.trigger,20,candidate.trigger);
         } else throw std::runtime_error("activation must target a piston or observer");
 
         struct Seen { unsigned tick; BlockPos anchor; };
@@ -167,7 +178,7 @@ struct FmdbAdapter {
 }
 
 extern "C" void fmdb_trial(const FmdbBlock* blocks,std::size_t count,std::int32_t tx,
-                           std::int32_t ty,std::int32_t tz,std::uint32_t maxTicks,
+                           std::int32_t ty,std::int32_t tz,std::uint32_t maxTicks,bool pulse,
                            FmdbTrial* result) noexcept {
     *result=FmdbTrial{};
     try {
@@ -177,7 +188,7 @@ extern "C" void fmdb_trial(const FmdbBlock* blocks,std::size_t count,std::int32_
         candidate.trigger={tx,ty,tz}; candidate.blocks.reserve(count);
         for (std::size_t i=0;i<count;++i) candidate.blocks.push_back({blocks[i].x,blocks[i].y,blocks[i].z,blocks[i].state});
         std::sort(candidate.blocks.begin(),candidate.blocks.end(),[](const auto& a,const auto& b){return std::tie(a.y,a.z,a.x)<std::tie(b.y,b.z,b.x);});
-        mcp1122::FmdbAdapter::run(candidate,maxTicks,*result);
+        mcp1122::FmdbAdapter::run(candidate,maxTicks,pulse,*result);
     } catch (const std::exception& error) {
         result->status=4;
         std::strncpy(result->error,error.what(),sizeof(result->error)-1);

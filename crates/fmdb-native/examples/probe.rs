@@ -17,13 +17,18 @@ fn main() -> Result<()> {
         ]
         .contains(&b.name.as_str())
         {
-            println!(
-                "{:?} {} {:?}: {:?}",
-                b.pos,
-                b.name,
-                b.properties,
-                simulation::trial(&blocks, b.pos, 6000)
-            );
+            for pulse in [false, true] {
+                if pulse && b.name == "minecraft:observer" {
+                    continue;
+                }
+                println!(
+                    "{:?} {} {:?}, power pulse {pulse}: {:?}",
+                    b.pos,
+                    b.name,
+                    b.properties,
+                    simulation::trial_activation(&blocks, b.pos, 6000, pulse)
+                );
+            }
         }
     }
     println!("classification: {:?}", simulation::classify(&blocks, 6000));

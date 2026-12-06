@@ -6,7 +6,9 @@
 The Rust build copies those sources to Cargo's output directory and applies
 `adapter/hooks.patch`. The sole hook grants our adapter access to tick and
 snapshot state. Physics sources stay unchanged. fmdb does not use upstream's
-structural acceptance, hash-only equality, artificial power, or burnout behavior.
+structural acceptance, hash-only equality, or burnout behavior. Each piston is
+tested with a natural update and separately with the upstream two-tick starting
+power pulse. The pulse ends before a self-sustaining runtime cycle can qualify.
 
 `adapter/` is fmdb code (AGPL-3.0-only). It verifies exact translation-normalized
 states, preserving event order, tick delays, and moving-block phases. Metadata,

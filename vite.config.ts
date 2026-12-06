@@ -7,6 +7,9 @@ const root = process.cwd();
 export default defineConfig({
   root: resolve(root, 'web'),
   publicDir: resolve(root, '.cache/site'),
+  // Prebundling relocates Nucleation's import.meta.url without its sibling WASM.
+  // Serve these packages at their original module URLs during development.
+  optimizeDeps: { exclude: ['schematic-renderer', 'nucleation'] },
   plugins: [wasm(), {
     name: 'fmdb-local-assets',
     configureServer(server) {

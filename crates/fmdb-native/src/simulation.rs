@@ -32,6 +32,7 @@ extern "C" {
         ty: i32,
         tz: i32,
         max_ticks: u32,
+        pulse: bool,
         result: *mut NativeTrial,
     );
 }
@@ -149,6 +150,16 @@ pub fn legacy_state(b: &Block) -> Result<u32> {
 }
 
 pub fn trial(blocks: &[Block], trigger: Pos, max_ticks: u32) -> Result<Trial> {
+    trial_activation(blocks, trigger, max_ticks, false)
+}
+
+/// A fresh world with either a natural update or one temporary piston power pulse.
+pub fn trial_activation(
+    blocks: &[Block],
+    trigger: Pos,
+    max_ticks: u32,
+    pulse: bool,
+) -> Result<Trial> {
     ensure!(
         (1..=1_000_000).contains(&max_ticks),
         "tick budget must be between 1 and 1000000"
@@ -193,6 +204,7 @@ pub fn trial(blocks: &[Block], trigger: Pos, max_ticks: u32) -> Result<Trial> {
             trigger.y + y_offset,
             trigger.z,
             max_ticks,
+            pulse,
             &mut output,
         );
     }
@@ -228,7 +240,13 @@ pub fn classify(blocks: &[Block], max_ticks: u32) -> Result<Vec<MovementMode>> {
             ]
             .contains(&b.name.as_str())
         })
-        .map(|b| b.pos)
+        .flat_map(|b| {
+            let mut trials = vec![(b.pos, false)];
+            if b.name != "minecraft:observer" {
+                trials.push((b.pos, true));
+            }
+            trials
+        })
         .collect();
     ensure!(
         !activations.is_empty(),
@@ -248,9 +266,10 @@ pub fn classify(blocks: &[Block], max_ticks: u32) -> Result<Vec<MovementMode>> {
             }
             Err(error) => return Err(error),
         };
-        for &activation in &activations {
-            let result = trial(&transformed, transform.apply(activation), max_ticks)
-                .with_context(|| format!("transformation {index}"))?;
+        for &(activation, pulse) in &activations {
+            let result =
+                trial_activation(&transformed, transform.apply(activation), max_ticks, pulse)
+                    .with_context(|| format!("transformation {index}, piston pulse {pulse}"))?;
             if result.status != 1 {
                 continue;
             }

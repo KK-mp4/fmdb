@@ -4,12 +4,13 @@
 
 A PR-maintained archive of Minecraft Java flying machines, inspired by
 https://redstonedb.com/. Commit publishable schematics and optional metadata in
-`catalog/` together with `data/fmdb.sqlite3`. The six files in `schemas/` are
-regression inputs. The website is static and targets Vercel.
+`catalog/` together with `data/fmdb.sqlite3`. Files in `schemas/` are regression
+inputs. The website is static and targets Vercel.
 
 The Cargo workspace separates shared archive/filter/transform types, the native
-CLI and import pipeline, and the egui WASM application. A small TypeScript bridge
-integrates schematic-renderer. JavaScript tooling uses pnpm 11.20.0 exclusively.
+CLI and import pipeline, and a small WASM filter library. The HTML/CSS interface
+integrates schematic-renderer directly in its layout, without egui. JavaScript
+tooling uses pnpm 11.20.0 exclusively.
 Nucleation 0.14.1 and schematic-renderer 1.6.1 are pinned. fmdb code uses
 AGPL-3.0-only; upstream simulator code retains its MIT license.
 
@@ -30,7 +31,9 @@ AGPL-3.0-only; upstream simulator code retains its MIT license.
    normalized palette and counts. Preserve the original input bytes separately.
 4. Convert a clone to Java 1.12.2 and reject reported losses. Independently update
    every piston and notify every observer, starting from a fresh world each time.
-   Do not inject external piston power.
+   Also try one two-game-tick starting power pulse on each piston in a separate
+   fresh world, using the upstream trigger implementation. Include active pulse
+   state in snapshots; require movement to continue after the pulse ends.
 5. Allow startup to change operating states such as piston extension or observer
    power. Require the complete persistent machine body to survive, with material
    and orientation preserved. Heads and moving placeholders are derived piston
@@ -80,6 +83,9 @@ support browser history. Show all available machine statistics beside a normaliz
 
 Thumbnails and the viewer share pinned official vanilla 1.20.4 assets and versioned
 `.litematic` interchange, not internal IR between different library versions.
+Interpret Minecraft PNG texture atlases as sRGB and use matching restrained
+lighting in both paths. Size the viewer using its DOM container and ResizeObserver.
+Test visible rendered geometry, high-DPI displays, orbit controls, and load retry.
 Exports are precomputed for the explicit release/data-version matrix in
 `export.rs`, initially spanning 1.12.2 to 1.21.4. Advertise only lossless conversions
 that pass normalized block/state round trips. Offer `.litematic` and Sponge v2
@@ -92,6 +98,8 @@ gameplay version compatibility: movement verification covers the 1.12.2 model.
 - Both sidecar-free `test_engine_1.schematic` and `test_engine_2.schematic` import
   with unknown metadata. The first has one movement mode; the second has opposite
   modes. These are user-confirmed Java 1.12.2 working designs.
+- `cool_mann_vertical` and `dryhb_vertical` import via piston starting pulses,
+  with upward cycles of 11 and 25 game ticks respectively.
 - The original four samples have explicit regression outcomes. `Slimeless` imports;
   the other three currently fail complete-machine movement classification. Do not
   invent statistics or require unsupported samples to pass.

@@ -1,4 +1,5 @@
 import { SchematicRenderer } from 'schematic-renderer';
+import { Mesh, MeshStandardMaterial, NoToneMapping, SRGBColorSpace } from 'three';
 
 export async function createViewer(canvas: HTMLCanvasElement, bytes: ArrayBuffer, interactive: boolean): Promise<SchematicRenderer> {
   let initialized!: (renderer: SchematicRenderer) => void;
@@ -17,6 +18,7 @@ export async function createViewer(canvas: HTMLCanvasElement, bytes: ArrayBuffer
     enableInteraction: interactive, enableDragAndDrop: false, enableProgressBar: false,
     enableAutoOrbit: false, enableAnimatedTextures: false,
     maxPixelRatio: 1, meshBuildingMode: 'immediate',
+    webgpuOptions: { preferWebGPU: false },
     cameraOptions: { defaultCameraPreset: 'isometric', enableZoomInOnLoad: false, autoOrbitAfterZoom: false },
     keyboardControlsOptions: { enabled: false },
     simulationOptions: { enableSimulation: false, autoInitialize: false },
@@ -34,6 +36,23 @@ export async function createViewer(canvas: HTMLCanvasElement, bytes: ArrayBuffer
     await instance.schematicManager.loadSchematic('machine', bytes);
     await Promise.race([meshesReady, deadline]);
     clearTimeout(timeout);
+    // Minecraft PNGs contain sRGB colors. The library marks its atlas as
+    // untagged data, causing Three.js to brighten it again on output.
+    instance.sceneManager.scene.traverse(object => {
+      if (!(object instanceof Mesh)) return;
+      for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+        if (!(material instanceof MeshStandardMaterial)) continue;
+        for (const texture of [material.map, material.emissiveMap]) {
+          if (texture && texture.colorSpace !== SRGBColorSpace) { texture.colorSpace = SRGBColorSpace; texture.needsUpdate = true; }
+        }
+        material.needsUpdate = true;
+      }
+    });
+    instance.sceneManager.updateLight('ambientLight', { intensity: 2.0 });
+    instance.sceneManager.updateLight('directionalLight', { intensity: 1.0 });
+    if (!instance.renderManager) throw new Error('Renderer did not initialize its render manager');
+    instance.renderManager.renderer.outputColorSpace = SRGBColorSpace;
+    instance.renderManager.renderer.toneMapping = NoToneMapping;
     instance.renderManager?.resize(canvas.clientWidth, canvas.clientHeight);
     instance.cameraManager.switchCameraPreset('isometric');
     instance.cameraManager.setIsometricAngles(35.26438968, 45, false);

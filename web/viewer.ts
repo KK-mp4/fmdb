@@ -1,6 +1,6 @@
 import type { Machine } from './types';
 
-export function mountViewer(panel: HTMLElement, machine: Machine, publish: (status: string) => void): () => void {
+export function mountViewer(panel: HTMLElement, focus: HTMLElement, machine: Machine, publish: (status: string) => void): () => void {
   let disposed = false, generation = 0;
   let viewer: Awaited<ReturnType<typeof import('./renderer')['createViewer']>> | undefined;
   let observer: ResizeObserver | undefined, request: AbortController | undefined;
@@ -17,7 +17,7 @@ export function mountViewer(panel: HTMLElement, machine: Machine, publish: (stat
     observer?.disconnect(); request?.abort(); viewer?.dispose(); viewer = undefined;
     panel.replaceChildren(message);
     const canvas = document.createElement('canvas'); canvas.tabIndex = 0;
-    canvas.setAttribute('aria-label', 'Interactive normalized schematic; drag to orbit and scroll to zoom');
+    canvas.setAttribute('aria-label', 'Interactive normalized schematic; drag to orbit above, beside, or below the machine and scroll to zoom');
     canvas.addEventListener('webglcontextlost', () => {
       if (!disposed) status('The graphics context was lost. Retry the preview to reload it.', true);
     });
@@ -31,18 +31,18 @@ export function mountViewer(panel: HTMLElement, machine: Machine, publish: (stat
       const instance = await module.createViewer(canvas, bytes, true);
       if (disposed || ownGeneration !== generation) { instance.dispose(); return; }
       viewer = instance;
-      let width = 0, height = 0;
-      observer = new ResizeObserver(() => {
+      const frame = module.createViewerLayout(instance);
+      const updateLayout = () => {
         const rect = panel.getBoundingClientRect();
+        const region = focus.getBoundingClientRect();
         const w = Math.round(rect.width), h = Math.round(rect.height);
-        if (w > 0 && h > 0 && (w !== width || h !== height)) {
-          width = w; height = h; instance.renderManager?.resize(w, h);
-          // RenderManager.resize updates perspective cameras only. Update the
-          // orthographic frustum too, so responsive layouts do not stretch blocks.
-          instance.cameraManager.updateAspectRatio(w / h); instance.invalidate();
+        if (w > 0 && h > 0 && region.width > 0 && region.height > 0) {
+          frame(w, h, region.left - rect.left, region.top - rect.top, region.width, region.height);
         }
-      });
-      observer.observe(panel); status('');
+      };
+      updateLayout();
+      observer = new ResizeObserver(updateLayout);
+      observer.observe(panel); observer.observe(focus); status('');
     } catch (error) {
       if (disposed || ownGeneration !== generation) return;
       console.error('Schematic preview failed', error);

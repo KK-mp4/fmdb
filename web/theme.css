@@ -1,0 +1,21 @@
+:root {
+  /* Edit these five colors to theme the site and the schematic renderer. */
+  --text: #ebe6e3;
+  --background: #15110f;
+  --primary: #e18346;
+  --secondary: #565d41;
+  --accent: #8ea47d;
+
+  --muted: color-mix(in srgb, var(--text) 65%, var(--background));
+  --panel: color-mix(in srgb, var(--background) 88%, var(--secondary));
+  --border: color-mix(in srgb, var(--background) 50%, var(--secondary));
+  --control: color-mix(in srgb, var(--background) 75%, var(--secondary));
+  --control-hover: color-mix(in srgb, var(--background) 60%, var(--secondary));
+  --error: #ffad9f;
+
+  --header-background: color-mix(in srgb, var(--background) 78%, transparent);
+  --header-blur: 24px;
+  --overlay-background: rgb(0 0 0 / 16%);
+  --overlay-blur: 6px;
+  --overlay-hover: color-mix(in srgb, var(--text) 8%, transparent);
+}

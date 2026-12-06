@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import type { Catalog } from '../../web/types';
+import { expectProgrammerArtTextures } from './resource-pack';
 
 async function visibleGeometry(page: Page) {
   await expect(page.locator('#schematic-viewer')).toHaveAttribute('data-state', 'ready');
@@ -9,7 +10,7 @@ async function visibleGeometry(page: Page) {
     const pixels = context.getImageData(0, 0, copy.width, copy.height).data;
     let geometry = 0;
     for (let i = 0; i < pixels.length; i += 4) {
-      if (pixels[i + 3] > 0 && Math.abs(pixels[i] - 17) + Math.abs(pixels[i + 1] - 24) + Math.abs(pixels[i + 2] - 32) > 80) geometry++;
+      if (pixels[i + 3] > 0 && Math.abs(pixels[i] - pixels[0]) + Math.abs(pixels[i + 1] - pixels[1]) + Math.abs(pixels[i + 2] - pixels[2]) > 80) geometry++;
     }
     return geometry;
   })).toBeGreaterThan(1000);
@@ -30,6 +31,11 @@ test('catalog, Rust filters, thumbnails, and versioned files load from static ho
     for (const capability of machine.exports) expect((await request.get(capability.url)).ok()).toBeTruthy();
   }
   expect((await request.get('/source.zip')).ok()).toBeTruthy();
+});
+
+test('live previews use Programmer Art and retain it after reloading', async ({ page }) => {
+  await page.goto('/?id=3'); await visibleGeometry(page); await expectProgrammerArtTextures(page);
+  await page.reload(); await visibleGeometry(page); await expectProgrammerArtTextures(page);
 });
 
 test('catalog sorting uses creation dates, block counts, and fastest movement modes', async ({ page, request }) => {
@@ -82,6 +88,45 @@ test('card navigation and browser history preserve the filter', async ({ page })
   await page.goForward(); await visibleGeometry(page); expect(errors).toEqual([]);
 });
 
+test('header navigation opens blank pages, preserves filters, and supports history', async ({ page }) => {
+  await page.goto('/'); await page.waitForFunction(() => window.fmdbState?.ready);
+  const navigation = page.getByRole('navigation', { name: 'Primary navigation' });
+  await page.locator('#filter-input').fill('{ block_count: { lte: 7 } }');
+  await page.getByRole('button', { name: 'Apply filter', exact: true }).click();
+  for (const name of ['Timeline', 'About']) {
+    await navigation.getByRole('link', { name, exact: true }).click();
+    await expect(page.locator('#app')).toHaveText(name);
+    await expect(navigation.getByRole('link', { name, exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(page.locator('#schematic-viewer, #filter-input')).toHaveCount(0);
+  }
+  await page.goBack(); await expect(page.locator('#app')).toHaveText('Timeline');
+  await navigation.getByRole('link', { name: 'Catalog', exact: true }).click();
+  await expect(page.locator('#filter-input')).toHaveValue('{ block_count: { lte: 7 } }');
+  await expect(navigation.getByRole('link', { name: 'Catalog', exact: true })).toHaveAttribute('aria-current', 'page');
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const name of ['Catalog', 'Timeline', 'About']) await expect(navigation.getByRole('link', { name, exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await page.goto('/?page=about'); await expect(page.locator('#app')).toHaveText('About');
+});
+
+test('the configured theme background also colors the schematic renderer', async ({ page, request }) => {
+  await page.goto('/'); await page.waitForFunction(() => window.fmdbState?.ready);
+  const icon = await page.locator('link[rel="icon"]').getAttribute('href');
+  expect((await request.get(icon!)).headers()['content-type']).toContain('image/x-icon');
+  await expect(page.locator('.brand-mark')).toHaveJSProperty('naturalWidth', 512);
+  await page.addStyleTag({ content: ':root { --background: #30241a; }' });
+  await page.locator('.card-open').first().click(); await visibleGeometry(page);
+  const colors = await page.locator('#schematic-viewer canvas').evaluate((canvas: HTMLCanvasElement) => {
+    const copy = document.createElement('canvas'); copy.width = canvas.width; copy.height = canvas.height;
+    const context = copy.getContext('2d')!; context.drawImage(canvas, 0, 0);
+    const actual = [...context.getImageData(0, 0, 1, 1).data];
+    context.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
+    context.fillRect(0, 0, 1, 1);
+    return { actual, expected: [...context.getImageData(0, 0, 1, 1).data] };
+  });
+  expect(colors.actual).toEqual(colors.expected);
+});
+
 test('invalid filters preserve the last successful results', async ({ page }) => {
   await page.goto('/'); await page.waitForFunction(() => window.fmdbState?.ready);
   await page.locator('#filter-input').fill('{ block_count: { lte: 7 } }'); await page.locator('#filter-input').press('ControlOrMeta+Enter');
@@ -104,7 +149,7 @@ test('a missing preview has an actionable retry and leaves downloads available',
 test('missing IDs and narrow screens have readable DOM content', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 }); await page.goto('/?id=999999999');
   await expect(page.getByRole('heading', { name: 'Machine not found' })).toBeVisible();
-  await page.getByRole('link', { name: 'All machines' }).click();
+  await page.getByRole('link', { name: 'Catalog', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'A collection in motion.' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
@@ -118,7 +163,7 @@ test('actual 3D geometry survives desktop-to-mobile resizing', async ({ page }) 
     let left=copy.width,right=0,top=copy.height,bottom=0;
     for(let y=0;y<copy.height;y++)for(let x=0;x<copy.width;x++){
       const i=(y*copy.width+x)*4;
-      if(Math.abs(p[i]-17)+Math.abs(p[i+1]-24)+Math.abs(p[i+2]-32)>80){left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);}
+      if(Math.abs(p[i]-p[0])+Math.abs(p[i+1]-p[1])+Math.abs(p[i+2]-p[2])>80){left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);}
     }
     return (right-left)/(bottom-top);
   });
@@ -134,19 +179,72 @@ test('actual 3D geometry survives desktop-to-mobile resizing', async ({ page }) 
   await expect.poll(async () => Math.abs(await geometryRatio() - originalRatio)).toBeLessThan(0.03);
 });
 
-test('version and format selectors start real export downloads', async ({ page }) => {
-  await page.goto('/?id=3'); await expect(page.locator('#download-export')).toBeVisible();
-  await page.getByLabel('Minecraft version', { exact: true }).selectOption('1.20.4');
-  await page.getByLabel('File format', { exact: true }).selectOption('schem');
-  const modern = page.waitForEvent('download'); await page.locator('#download-export').click();
-  expect((await modern).suggestedFilename()).toBe('test_engine_2-1.20.4.schem');
-  await page.getByLabel('Minecraft version', { exact: true }).selectOption('1.12.2');
-  await expect(page.locator('#export-format option')).toHaveCount(1);
-  const legacy = page.waitForEvent('download'); await page.locator('#download-export').click();
-  expect((await legacy).suggestedFilename()).toBe('test_engine_2-1.12.2.litematic');
+test('detail panels scroll over a viewport-sized preview below the pinned header', async ({ page }) => {
+  await page.goto('/?id=3'); await visibleGeometry(page);
+  for (const viewport of [{ width: 1280, height: 960 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport); await page.evaluate(() => window.scrollTo(0, 0));
+    const viewer = page.locator('#schematic-viewer');
+    await expect.poll(async () => {
+      const header = (await page.locator('.site-header').boundingBox())!;
+      const scene = (await viewer.boundingBox())!;
+      return scene.x === 0 && scene.y === header.height && scene.width === viewport.width
+        && scene.height === viewport.height - header.height;
+    }).toBe(true);
+    const before = await viewer.boundingBox();
+    const heading = page.locator('.detail-heading');
+    const headingBefore = (await heading.boundingBox())!.y;
+    await heading.hover(); await page.mouse.wheel(0, 300);
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(100);
+    expect((await heading.boundingBox())!.y).toBeLessThan(headingBefore - 100);
+    expect(await viewer.boundingBox()).toEqual(before);
+    expect((await page.locator('.site-header').boundingBox())!.y).toBe(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width);
+    await page.locator('.site-footer').scrollIntoViewIfNeeded();
+    await expect(page.getByRole('link', { name: 'Download corresponding source code' })).toBeVisible();
+    expect(await viewer.boundingBox()).toEqual(before);
+  }
 });
 
-test('high-DPI displays render real geometry and orbit controls change the image', async ({ browser }) => {
+test('download matrix offers supported version-format pairs and starts real downloads', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const machine = catalog.machines.find(machine => machine.id === 3)!;
+  const machineName = machine.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+  await page.setViewportSize({ width: 390, height: 844 }); await page.goto('/?id=3');
+  const table = page.getByRole('table', { name: 'Supported downloads' });
+  await expect(table).toBeHidden();
+  await expect(page.locator('.exports select')).toHaveCount(0);
+  await page.getByText('Download machine', { exact: true }).click();
+  await expect(table).toBeVisible();
+  await expect(table.getByRole('link')).toHaveCount(machine.exports.length);
+  const formats = [...new Set(machine.exports.map(capability => capability.format))];
+  for (const version of new Set(machine.exports.map(capability => capability.mc_version))) {
+    const row = table.getByRole('row').filter({ has: page.getByRole('rowheader', { name: version, exact: true }) });
+    for (const [index, format] of formats.entries()) {
+      const cell = row.getByRole('cell').nth(index);
+      const capability = machine.exports.find(entry => entry.mc_version === version && entry.format === format);
+      if (capability) await expect(cell.getByRole('link')).toHaveAttribute('href', capability.url);
+      else { await expect(cell.getByRole('link')).toHaveCount(0); await expect(cell).toHaveText('—'); }
+    }
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  const modern = page.waitForEvent('download'); await page.getByRole('link', { name: 'Download Java 1.20.4 .schem', exact: true }).click();
+  expect((await modern).suggestedFilename()).toBe(`${machineName}-1.20.4.schem`);
+  const legacy = page.waitForEvent('download'); await page.getByRole('link', { name: 'Download Java 1.12.2 .litematic', exact: true }).click();
+  expect((await legacy).suggestedFilename()).toBe(`${machineName}-1.12.2.litematic`);
+});
+
+test('records without conversion targets still offer the original file', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const machine = catalog.machines.find(machine => machine.id === 3)!; machine.exports = [];
+  await page.route('**/catalog.json', route => route.fulfill({ json: catalog }));
+  await page.goto('/?id=3'); await page.getByText('Download machine', { exact: true }).click();
+  await expect(page.locator('.exports')).toContainText('No lossless exports are available');
+  await expect(page.locator('.export-matrix')).toHaveCount(0);
+  const original = page.waitForEvent('download'); await page.getByRole('link', { name: 'Download original file', exact: true }).click();
+  expect((await original).suggestedFilename()).toBe(machine.original_filename);
+});
+
+test('high-DPI previews orbit below the horizon while the machine stays on the right', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 960 }, deviceScaleFactor: 2 });
   try {
     const page = await context.newPage(); await page.goto('http://127.0.0.1:4173/?id=3'); await visibleGeometry(page);
@@ -155,6 +253,41 @@ test('high-DPI displays render real geometry and orbit controls change the image
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down();
     await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2 + 50, { steps: 12 }); await page.mouse.up();
     await expect.poll(async () => (await canvas.screenshot()).equals(before)).toBe(false);
+
+    const focus = (await page.locator('.viewer-focus-region').boundingBox())!;
+    const x = focus.x + focus.width / 2;
+    const settledImage = async () => {
+      let previous = '';
+      await expect.poll(async () => {
+        const current = await canvas.evaluate((element: HTMLCanvasElement) => element.toDataURL());
+        const settled = current === previous; previous = current; return settled;
+      }, { intervals: [100, 200, 400] }).toBe(true);
+      return previous;
+    };
+    // Both upward drags exceed the old upper-hemisphere limit. A clamped camera
+    // would produce the same image after the second drag.
+    const dragUp = async (distance: number) => {
+      await page.mouse.move(x, box.y + box.height * .72); await page.mouse.down();
+      await page.mouse.move(x, box.y + box.height * (.72 - distance), { steps: 12 }); await page.mouse.up();
+      return settledImage();
+    };
+    const underside = await dragUp(.24);
+    expect(await dragUp(.08)).not.toBe(underside);
+    const center = await canvas.evaluate((element: HTMLCanvasElement) => {
+      const copy = document.createElement('canvas'); copy.width = element.width; copy.height = element.height;
+      const context = copy.getContext('2d')!; context.drawImage(element, 0, 0);
+      const pixels = context.getImageData(0, 0, copy.width, copy.height).data;
+      let left = copy.width, right = 0;
+      for (let y = 0; y < copy.height; y++) for (let x = 0; x < copy.width; x++) {
+        const i = (y * copy.width + x) * 4;
+        if (Math.abs(pixels[i] - pixels[0]) + Math.abs(pixels[i + 1] - pixels[1]) + Math.abs(pixels[i + 2] - pixels[2]) > 80) {
+          left = Math.min(left, x); right = Math.max(right, x);
+        }
+      }
+      return (left + right) / 2 / copy.width;
+    });
+    expect(center).toBeGreaterThan(.6);
+    expect(Math.abs(center * box.width - (x - box.x))).toBeLessThan(50);
   } finally { await context.close(); }
 });
 

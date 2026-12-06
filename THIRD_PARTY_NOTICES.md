@@ -12,8 +12,12 @@
   1.20.4 client, not included in the source checkout. `assets.lock.json` records
   the client SHA-1 and generated asset-pack SHA-256. Minecraft is a trademark of
   Mojang. This project is not affiliated with or endorsed by Mojang or Microsoft.
-- **Vanilla Tweaks**, Better Observers and Sticky Piston Sides: supplied resource
-  pack, preserved in `VanillaTweaks_r121731_MC1.20.x/`. https://vanillatweaks.net/
+- **Minecraft Programmer Art**, Mojang / Microsoft: supplied classic textures,
+  preserved in `resource-packs/programmer-art.zip` and merged with the pinned
+  vanilla fallback pack when preparing renderer assets.
+- **Vanilla Tweaks**, Better Observers and Sticky Piston Sides: observer and
+  sticky-piston models/textures retained in `resource-packs/programmer-art.zip`,
+  including model credits to Stridey. https://vanillatweaks.net/
 
 Schematic attribution is independent of the software license. Preserve available
 author and source metadata; unknown authors and dates remain unknown.

@@ -1,4 +1,5 @@
 import { test, expect, type Response } from '@playwright/test';
+import { expectProgrammerArtTextures } from './resource-pack';
 
 test('development server serves actual WASM and renders the interactive schematic', async ({ page }) => {
   const wasm: Response[] = [], errors: string[] = [];
@@ -18,9 +19,9 @@ test('development server serves actual WASM and renders the interactive schemati
     const pixels = context.getImageData(0, 0, copy.width, copy.height).data;
     let geometry = 0;
     for (let i = 0; i < pixels.length; i += 4) {
-      if (Math.abs(pixels[i] - 17) + Math.abs(pixels[i+1] - 24) + Math.abs(pixels[i+2] - 32) > 80) geometry++;
+      if (Math.abs(pixels[i] - pixels[0]) + Math.abs(pixels[i+1] - pixels[1]) + Math.abs(pixels[i+2] - pixels[2]) > 80) geometry++;
     }
     return geometry;
   });
-  expect(visible).toBeGreaterThan(1000); expect(errors).toEqual([]);
+  expect(visible).toBeGreaterThan(1000); await expectProgrammerArtTextures(page); expect(errors).toEqual([]);
 });

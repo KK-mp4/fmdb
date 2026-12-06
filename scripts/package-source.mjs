@@ -6,7 +6,7 @@ import { zipSync } from 'fflate';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const output = resolve(process.argv[2] || resolve(root, 'dist/source.zip'));
 const files = {};
-const allowed = ['crates', 'vendor', 'scripts', 'web', 'migrations', '.github', 'tests', 'licenses', 'catalog', 'schemas', 'VanillaTweaks_r121731_MC1.20.x'];
+const allowed = ['crates', 'vendor', 'scripts', 'web', 'migrations', '.github', 'tests', 'licenses', 'catalog', 'schemas', 'resource-packs'];
 const standalone = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml',
   'vite.config.ts', 'tsconfig.json', 'playwright.config.ts', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.md', 'PLAN.md', 'erd.drawio', 'assets.lock.json', '.gitignore', '.gitattributes', 'data/fmdb.sqlite3'];
 const settings = { mtime: new Date(2000, 0, 1), level: 6 };

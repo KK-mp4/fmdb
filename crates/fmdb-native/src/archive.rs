@@ -33,6 +33,8 @@ pub fn pipeline_revision() -> String {
         include_bytes!("../../../vendor/simulator/adapter/hooks.patch").as_slice(),
         include_bytes!("../../../web/renderer.ts").as_slice(),
         include_bytes!("../../../web/render.ts").as_slice(),
+        include_bytes!("../../../web/render.html").as_slice(),
+        include_bytes!("../../../web/theme.css").as_slice(),
         include_bytes!("../../../scripts/render.mjs").as_slice(),
         include_bytes!("../../../vendor/simulator/upstream.lock.json").as_slice(),
     ] {

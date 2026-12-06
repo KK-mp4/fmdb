@@ -1,4 +1,4 @@
-import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { get } from 'node:https';
 import { rootCertificates } from 'node:tls';
@@ -10,8 +10,8 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const version = '1.20.4';
 const lockPath = resolve(root, 'assets.lock.json');
 const output = resolve(root, '.cache/assets/vanilla-1.20.4.zip');
-const combinedOutput = resolve(root, '.cache/assets/vanilla-tweaks-1.20.4.zip');
-const tweaks = resolve(root, 'VanillaTweaks_r121731_MC1.20.x');
+const combinedOutput = resolve(root, '.cache/assets/fmdb-1.20.4.zip');
+const overrides = resolve(root, 'resource-packs/programmer-art.zip');
 const hash = (bytes, algorithm = 'sha256') => createHash(algorithm).update(bytes).digest('hex');
 const ca = process.env.SSL_CERT_FILE ? [await readFile(process.env.SSL_CERT_FILE, 'utf8'), ...rootCertificates] : undefined;
 
@@ -70,19 +70,35 @@ await writeFile(lockPath, JSON.stringify(lock, null, 2) + '\n');
 console.log(`Prepared pinned vanilla ${version} block assets (${packed.length} bytes)`);
 }
 
-// Merge the supplied pack into the pinned base so all renderer paths see the
-// same models and textures, without relying on resource-pack priority state.
+// The supplied pack is an overlay: retain vanilla models and textures for assets
+// it does not replace. Use one complete pack in both live and thumbnail renders.
 const merged = unzipSync(await readFile(output));
-async function overlay(directory, prefix = '') {
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if (entry.isSymbolicLink()) throw new Error('Resource pack cannot contain symlinks');
-    const name = prefix ? `${prefix}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) await overlay(resolve(directory, entry.name), name);
-    else merged[`assets/${name}`] = await readFile(resolve(directory, entry.name));
+const overlayBytes = await readFile(overrides);
+const overlay = unzipSync(overlayBytes);
+if (!overlay['pack.mcmeta']) throw new Error('Programmer Art pack.mcmeta must be at the ZIP root');
+for (const [name, bytes] of Object.entries(overlay)) {
+  if (name.startsWith('/') || name.includes('\\') || name.split('/').includes('..')) throw new Error(`Invalid resource-pack path: ${name}`);
+  if (name.startsWith('assets/') || name === 'CREDITS.txt') merged[name] = bytes;
+}
+merged['pack.mcmeta'] = strToU8(JSON.stringify({ pack: { pack_format: 22, description: 'fmdb: Programmer Art with Vanilla Tweaks observer and sticky-piston details' } }));
+// Catch unresolved texture/parent references in the supplied models before rendering.
+for (const [name, bytes] of Object.entries(overlay)) {
+  if (!/^assets\/minecraft\/models\/.*\.json$/.test(name)) continue;
+  const model = JSON.parse(new TextDecoder().decode(bytes));
+  const path = (value, kind, extension) => {
+    const [namespace, relative] = value.includes(':') ? value.split(':') : ['minecraft', value];
+    return `assets/${namespace}/${kind}/${relative}.${extension}`;
+  };
+  if (model.parent && !model.parent.startsWith('builtin/') && !merged[path(model.parent, 'models', 'json')]) throw new Error(`Missing parent ${model.parent} in ${name}`);
+  for (const texture of Object.values(model.textures ?? {})) {
+    if (!texture.startsWith('#') && !merged[path(texture, 'textures', 'png')]) throw new Error(`Missing texture ${texture} in ${name}`);
   }
 }
-await overlay(resolve(tweaks, 'assets'));
 const combined = {};
 for (const name of Object.keys(merged).sort()) combined[name] = [merged[name], { mtime: new Date(2000, 0, 1), level: 6 }];
-await writeFile(combinedOutput, zipSync(combined));
-console.log('Prepared vanilla assets with Vanilla Tweaks overrides');
+const packed = zipSync(combined);
+await writeFile(combinedOutput, packed);
+lock.overlay_sha256 = hash(overlayBytes);
+lock.renderer_pack_sha256 = hash(packed);
+await writeFile(lockPath, JSON.stringify(lock, null, 2) + '\n');
+console.log(`Prepared Programmer Art renderer pack (${packed.length} bytes, ${lock.renderer_pack_sha256})`);

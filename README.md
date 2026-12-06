@@ -22,9 +22,13 @@ if PowerShell's script policy prevents the pnpm PowerShell shim from loading.
 If your environment supplies a custom `SSL_CERT_FILE`, point Cargo's
 `CARGO_HTTP_CAINFO` at the same trusted bundle. Asset preparation uses that
 certificate bundle without disabling TLS verification.
-`pnpm assets` also overlays the supplied Vanilla Tweaks pack's Better Observers
-and Sticky Piston Sides assets onto the pinned vanilla pack. Run it again after
-changing files in `VanillaTweaks_r121731_MC1.20.x/`.
+`pnpm assets` overlays `resource-packs/programmer-art.zip` onto the pinned vanilla
+pack, retaining the supplied Vanilla Tweaks observer and sticky-piston details.
+The ZIP has `pack.mcmeta` and `assets/` at its root. Run asset preparation again
+after changing it. The combined pack is bundled by Vite for both live previews
+and thumbnail rendering; a content-based pack name prevents stale browser packs
+from hiding texture changes. Credits are preserved in the ZIP and
+`THIRD_PARTY_NOTICES.md`.
 
 ## Contributing machines
 
@@ -127,9 +131,22 @@ pnpm dev
 
 The dev server prints its local URL. Run `pnpm catalog:sync` after changing catalog
 files; this imports sources and refreshes the development site's static files.
-The website uses `?id=<integer>` detail links. Its normal HTML controls, scrolling,
-and responsive CSS layout contain the 3D canvas directly; no canvas UI overlay or
-pixel-position bridge is required. The viewer supports retrying a failed load.
+The website uses `?id=<integer>` detail links. The interactive preview fills the
+viewport below the pinned header while lightly darkened, blurred HTML panels
+scroll over it. The camera frames the machine beside the panels and supports orbiting above,
+beside, and below it. Narrow screens show the preview above the panels, with the
+scene staying fixed as the details scroll. The viewer supports retrying a failed load.
+An expandable download table below the details links directly to each supported
+Minecraft version and file format; unavailable pairs have no download link.
+
+The header links to the Catalog and empty Timeline (`?page=timeline`) and About
+(`?page=about`) pages. Configure the palette in `web/theme.css`: `--text`,
+`--background`, `--primary`, `--secondary`, and `--accent` determine the interface
+colors. The interactive and thumbnail renderers also read `--background`.
+Header transparency and blur are set by `--header-background` and `--header-blur`;
+detail overlays use `--overlay-background` and `--overlay-blur`.
+After changing the palette, run `pnpm catalog:sync` to refresh stored thumbnails.
+
 The grid accepts GraphQL **filter objects**, executed by shared Rust code in the
 browser. It is not an HTTP GraphQL service. For example:
 

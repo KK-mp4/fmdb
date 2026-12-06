@@ -4,12 +4,21 @@ import { mountViewer } from './viewer';
 import './style.css';
 
 const root = document.querySelector<HTMLElement>('#app')!;
+document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')!.content = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
+const siteHeader = document.querySelector<HTMLElement>('.site-header')!;
+const updateHeaderHeight = () => document.documentElement.style.setProperty('--site-header-height', `${siteHeader.getBoundingClientRect().height}px`);
+updateHeaderHeight();
+new ResizeObserver(updateHeaderHeight).observe(siteHeader);
 let catalog: Catalog, machinesById: Map<number, Machine>;
 let filteredIds: number[] = [], visibleIds: number[] = [], sortOrder = 'archive';
 let filter = '{}', filterError = '', pageNumber = 0, viewerStatus = '';
 let disposeViewer: (() => void) | undefined;
 const pageSize = 24;
 const routeId = () => new URLSearchParams(location.search).get('id') ?? '';
+const routePage = () => {
+  const page = new URLSearchParams(location.search).get('page');
+  return page === 'timeline' || page === 'about' ? page : 'catalog';
+};
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag); node.className = className;
   if (text !== undefined) node.textContent = text; return node;
@@ -25,6 +34,7 @@ function archiveLink(text: string, id: string, className = '') {
   node.addEventListener('click', event => {
     if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault(); const url = new URL(location.href);
+    url.searchParams.delete('page');
     id ? url.searchParams.set('id', id) : url.searchParams.delete('id');
     history.pushState({}, '', url); render(); window.scrollTo(0, 0);
   }); return node;
@@ -32,7 +42,7 @@ function archiveLink(text: string, id: string, className = '') {
 function download(text: string, url: string, filename: string, className = '') {
   const node = link(text, url, className); node.download = filename.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_'); return node;
 }
-function publish() { window.fmdbState = { ready: true, visibleIds: [...visibleIds], filterError, route: routeId(), viewerStatus }; }
+function publish() { window.fmdbState = { ready: true, visibleIds: [...visibleIds], filterError, route: routePage() === 'catalog' ? routeId() : routePage(), viewerStatus }; }
 const dimensions = (m: Machine) => `${m.size_x} × ${m.size_y} × ${m.size_z}`;
 const signed = (v: number) => `${v >= 0 ? '+' : ''}${v}`;
 const vector = (m: MovementMode) => `(${signed(m.x)}, ${signed(m.y)}, ${signed(m.z)})`;
@@ -162,9 +172,9 @@ function statistics(machine: Machine) {
   const aside = el('aside', 'statistics'); aside.append(el('h2', 'eyebrow', 'Machine details'));
   const list = el('dl', 'stats');
   for (const [name, value] of [
-    ['Archive ID', `#${machine.id}`], ['Blocks', String(machine.block_count)], ['Dimensions', dimensions(machine)],
+    ['Blocks', String(machine.block_count)], ['Dimensions', dimensions(machine)],
     ['Created', machine.creation_date === null ? 'Unknown' : new Date(machine.creation_date * 1000).toISOString().slice(0, 10)],
-    ['Original format', `.${machine.original_format}`], ['Source data version', machine.source_data_version === null ? 'Unknown' : String(machine.source_data_version)],
+    ['Source data version', machine.source_data_version === null ? 'Unknown' : String(machine.source_data_version)],
     ['Movement verified', `Java ${machine.simulation_version}`],
   ]) list.append(el('dt', '', name), el('dd', '', value));
   aside.append(list, el('h2', 'eyebrow', 'Authors'));
@@ -179,10 +189,10 @@ function statistics(machine: Machine) {
   }
   if (machine.source_url) { const source = link('Original source ↗', machine.source_url); source.target = '_blank'; source.rel = 'noopener noreferrer'; aside.append(source); }
   aside.append(el('h2', 'eyebrow', 'Movement modes'));
-  machine.movement_modes.forEach((mode, index) => {
+  machine.movement_modes.forEach(mode => {
     const box = el('div', 'movement-mode panel');
-    box.append(el('p', 'accent mono', `${vector(mode)} / ${mode.cycle_gt} gt`), el('p', '', `${formatSpeed(speed(mode))} blocks/s at 20 TPS`), el('p', 'muted small', `${population(mode.transformation_mask)} / 48 transformations`));
-    const details = el('details'); details.append(el('summary', '', `Transformation mask ${index + 1}`), el('code', 'mask', `0x${BigInt(mode.transformation_mask).toString(16).padStart(12, '0')}`));
+    box.append(el('p', 'accent mono', `${vector(mode)} / ${mode.cycle_gt} gt`), el('p', 'small', `${formatSpeed(speed(mode))} blocks/s at 20 TPS`));
+    const details = el('details'); details.append(el('summary', '', `${population(mode.transformation_mask)} / 48 transformations`), el('code', 'mask', `0x${BigInt(mode.transformation_mask).toString(16).padStart(12, '0')}`));
     const bits = el('div', 'mask-bits');
     for (let bit = 0; bit < 48; bit++) {
       const compatible = !!(BigInt(mode.transformation_mask) & (1n << BigInt(bit)));
@@ -190,51 +200,74 @@ function statistics(machine: Machine) {
     }
     details.append(bits, link('View transformation matrices', '/transformations.json')); box.append(details); aside.append(box);
   });
-  aside.append(el('h2', 'eyebrow', 'Normalized block palette'));
+  const paletteDetails = el('details', 'palette-details'); paletteDetails.append(el('summary', '', 'Normalized block palette'));
   const palette = el('dl', 'palette');
   for (const entry of machine.block_palette) palette.append(el('dt', '', String(entry.count)), el('dd', '', entry.block.replace('minecraft:', '')));
   const provenance = el('details', 'provenance'); provenance.append(el('summary', '', 'File provenance'), el('p', 'small', machine.original_filename), el('code', 'hash', machine.original_sha256));
-  aside.append(palette, provenance); return aside;
+  paletteDetails.append(palette); aside.append(paletteDetails, provenance); return aside;
 }
 function exportsPanel(machine: Machine) {
-  const section = el('section', 'exports'); section.setAttribute('aria-label', 'Export machine'); section.append(el('h2', '', 'Export machine'));
-  const controls = el('div', 'actions');
-  const versionLabel = el('label', 'select-label', 'Minecraft version'), version = el('select'); version.id = 'export-version'; version.setAttribute('aria-label', 'Minecraft version');
-  for (const value of new Set(machine.exports.map(e => e.mc_version))) { const option = el('option', '', `Java ${value}`); option.value = value; version.append(option); }
-  versionLabel.append(version);
-  const formatLabel = el('label', 'select-label', 'File format'), format = el('select'); format.id = 'export-format'; format.setAttribute('aria-label', 'File format'); formatLabel.append(format);
-  const exportLink = link('Download', '#', 'button primary'); exportLink.id = 'download-export';
-  const updateDownload = () => {
-    const capability = machine.exports.find(e => e.mc_version === version.value && e.format === format.value); exportLink.hidden = !capability;
-    if (capability) { exportLink.href = capability.url; exportLink.download = `${machine.name}-${capability.mc_version}.${capability.format}`.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_'); }
-  };
-  const updateFormats = () => {
-    const previous = format.value; format.replaceChildren();
-    for (const value of new Set(machine.exports.filter(e => e.mc_version === version.value).map(e => e.format))) { const option = el('option', '', `.${value}`); option.value = value; format.append(option); }
-    if (Array.from(format.options).some(o => o.value === previous)) format.value = previous; updateDownload();
-  };
-  version.addEventListener('change', updateFormats); format.addEventListener('change', updateDownload); updateFormats();
-  if (machine.exports.length) { controls.append(versionLabel, formatLabel, exportLink); section.append(controls); }
-  else section.append(el('p', 'muted', 'No lossless exports are available for this record.'));
-  section.append(el('p', 'muted small', 'Export targets describe file conversion. Movement is verified only in Java 1.12.2.'), download('Download original file', machine.original_url, machine.original_filename, 'button')); return section;
+  const section = el('section', 'exports'); section.setAttribute('aria-label', 'Export machine');
+  const choices = el('details', 'export-options'); choices.append(el('summary', '', 'Download machine'));
+  if (machine.exports.length) {
+    const formats = [...new Set(machine.exports.map(e => e.format))];
+    const table = el('table', 'export-matrix'); table.append(el('caption', 'muted small', 'Supported downloads'));
+    const head = el('thead'), header = el('tr');
+    for (const label of ['Java version', ...formats.map(format => `.${format}`)]) {
+      const cell = el('th', '', label); cell.scope = 'col'; header.append(cell);
+    }
+    head.append(header); table.append(head);
+    const body = el('tbody');
+    for (const version of new Set(machine.exports.map(e => e.mc_version))) {
+      const row = el('tr'), label = el('th', '', version); label.scope = 'row'; row.append(label);
+      for (const format of formats) {
+        const cell = el('td');
+        const capability = machine.exports.find(e => e.mc_version === version && e.format === format);
+        if (capability) {
+          const file = download('↓', capability.url, `${machine.name}-${version}.${format}`, 'matrix-download');
+          file.setAttribute('aria-label', `Download Java ${version} .${format}`); file.title = `Download .${format}`; cell.append(file);
+        } else {
+          cell.textContent = '—'; cell.className = 'muted'; cell.setAttribute('aria-label', 'Not available');
+        }
+        row.append(cell);
+      }
+      body.append(row);
+    }
+    table.append(body); choices.append(table);
+    choices.append(el('p', 'muted small', 'File conversion targets. Movement verified in Java 1.12.2.'));
+  } else choices.append(el('p', 'muted', 'No lossless exports are available for this record.'));
+  section.append(choices, download('Download original file', machine.original_url, machine.original_filename, 'button')); return section;
 }
 function render() {
   disposeViewer?.(); disposeViewer = undefined; viewerStatus = ''; root.replaceChildren();
-  const route = routeId();
-  if (!route) {
+  document.body.classList.remove('machine-page');
+  const route = routeId(), page = routePage();
+  document.querySelectorAll<HTMLAnchorElement>('.site-nav a').forEach(item => {
+    if (item.dataset.page === page) item.setAttribute('aria-current', 'page');
+    else item.removeAttribute('aria-current');
+  });
+  if (page === 'timeline' || page === 'about') {
+    root.append(el('h1', '', page === 'timeline' ? 'Timeline' : 'About'));
+  } else if (!route) {
     const hero = el('section', 'hero'); hero.append(el('h1', '', 'A collection in motion.'), el('p', 'muted', 'Explore flying machines with verified movement in Minecraft Java 1.12.2.'));
     root.append(hero, filterPanel(), resultsSection()); renderGrid();
   } else {
-    root.append(archiveLink('← All machines', '', 'button back-link'));
     const machine = catalog.machines.find(m => String(m.id) === route);
     if (!machine) root.append(el('h1', '', 'Machine not found'), el('p', 'muted', 'This archive ID is unavailable.'));
     else {
-      root.append(el('p', 'eyebrow detail-id', `FM / ${String(machine.id).padStart(4, '0')}`), el('h1', 'detail-title', machine.name));
-      const layout = el('div', 'detail-layout'), content = el('div', 'detail-content');
+      document.body.classList.add('machine-page');
+      const stage = el('div', 'preview-stage');
       const panel = el('div', 'schematic-viewer'); panel.id = 'schematic-viewer'; panel.setAttribute('aria-label', 'Schematic viewer');
-      const caption = el('p', 'viewer-caption'); caption.append(el('span', 'eyebrow', 'Normalized schematic'), el('span', 'muted small', 'Drag to orbit · scroll to zoom'));
-      content.append(panel, caption, exportsPanel(machine)); layout.append(statistics(machine), content); root.append(layout);
-      disposeViewer = mountViewer(panel, machine, status => { viewerStatus = status; publish(); });
+      const focus = el('div', 'viewer-focus-region'); focus.setAttribute('aria-hidden', 'true');
+      const caption = el('p', 'viewer-caption glass'); caption.append(el('span', 'eyebrow', 'Normalized schematic'), el('span', 'muted small', 'Drag for a full orbit · scroll to zoom'));
+      stage.append(panel, focus, caption);
+      const sidebar = el('div', 'detail-sidebar');
+      const heading = el('section', 'detail-heading glass');
+      heading.append(el('p', 'eyebrow detail-id', `FM / ${String(machine.id).padStart(4, '0')}`), el('h1', 'detail-title', machine.name));
+      const downloads = exportsPanel(machine); downloads.classList.add('glass');
+      const stats = statistics(machine); stats.classList.add('glass');
+      sidebar.append(heading, stats, downloads); root.append(stage, sidebar);
+      disposeViewer = mountViewer(panel, focus, machine, status => { viewerStatus = status; publish(); });
     }
   }
   publish();
@@ -242,10 +275,11 @@ function render() {
 addEventListener('popstate', render);
 addEventListener('pagehide', () => disposeViewer?.());
 addEventListener('pageshow', event => { if (event.persisted && catalog) render(); });
-document.querySelector('#home-link')!.addEventListener('click', event => {
-  const mouse = event as MouseEvent;
-  if (mouse.button || mouse.metaKey || mouse.ctrlKey || mouse.shiftKey || mouse.altKey) return;
-  event.preventDefault(); history.pushState({}, '', location.pathname); render(); window.scrollTo(0, 0);
+document.querySelectorAll<HTMLAnchorElement>('#home-link, .site-nav a').forEach(item => {
+  item.addEventListener('click', event => {
+    if (!catalog || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault(); history.pushState({}, '', item.href); render(); window.scrollTo(0, 0);
+  });
 });
 try {
   const response = await fetch('/catalog.json'); if (!response.ok) throw new Error(`Archive request failed (${response.status})`);

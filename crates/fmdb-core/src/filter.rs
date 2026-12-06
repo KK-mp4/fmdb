@@ -111,18 +111,24 @@ fn field_type(kind: Kind, field: &str) -> Result<FieldType> {
             | "size_x"
             | "size_y"
             | "size_z"
-            | "block_count",
+            | "block_count"
+            | "minimal_push_limit",
         ) => Integer,
         (
             Kind::Machine,
-            "name" | "source_url" | "original_filename" | "original_format" | "original_sha256"
-            | "simulation_version",
+            "name"
+            | "source_url"
+            | "original_filename"
+            | "original_format"
+            | "original_sha256"
+            | "simulation_version"
+            | "assumed_mcje_version_support",
         ) => Text,
         (Kind::Machine, "authors") => Collection(Kind::Author),
         (Kind::Machine, "movement_modes") => Collection(Kind::Mode),
         (Kind::Machine, "block_palette") => Collection(Kind::Palette),
         (Kind::Author, "id")
-        | (Kind::Mode, "x" | "y" | "z" | "cycle_gt")
+        | (Kind::Mode, "x" | "y" | "z" | "cycle_gt" | "pinhole_size" | "minimal_push_limit")
         | (Kind::Palette, "count") => Integer,
         (Kind::Author, "dc_username" | "dc_name" | "mc_uuid" | "mc_name")
         | (Kind::Palette, "block") => Text,

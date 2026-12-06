@@ -1,6 +1,6 @@
 use crate::{export::verified_export, schematic, simulation};
 use anyhow::{anyhow, ensure, Context, Result};
-use fmdb_core::{Block, Machine, MovementMode, PaletteEntry};
+use fmdb_core::{AssumedMcjeVersionSupport, Block, Machine, MovementMode, PaletteEntry};
 use nucleation::{formats::snapshot::to_snapshot, UniversalSchematic};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -78,6 +78,7 @@ pub struct Prepared {
     pub original_format: String,
     pub original_sha256: String,
     pub source_data_version: Option<i32>,
+    pub assumed_mcje_version_support: AssumedMcjeVersionSupport,
     pub name: String,
     pub metadata: Metadata,
     pub source_path: String,
@@ -154,7 +155,14 @@ pub fn prepare(path: &Path, root: &Path, max_ticks: u32) -> Result<Prepared> {
             .or(input.metadata.mc_version)
     };
     input.convert_to_canonical();
-    let mut blocks = schematic::normalized_blocks(&input)?;
+    let source_blocks = schematic::extract(&input)?;
+    let assumed_mcje_version_support = schematic::assumed_mcje_version_support(&source_blocks);
+    let mut blocks = schematic::normalize_blocks(source_blocks).with_context(|| {
+        format!(
+            "normalize source with assumed MCJE version support {}",
+            assumed_mcje_version_support.as_str()
+        )
+    })?;
     let dimensions = schematic::rebase(&mut blocks)?;
     let schematic = schematic::to_schematic(&blocks, &path.file_stem().unwrap().to_string_lossy());
     let mut legacy = schematic.clone();
@@ -178,6 +186,7 @@ pub fn prepare(path: &Path, root: &Path, max_ticks: u32) -> Result<Prepared> {
         original_filename,
         original_format,
         source_data_version,
+        assumed_mcje_version_support,
         name,
         metadata,
         source_path: path
@@ -335,6 +344,10 @@ pub fn verify(archive: &crate::archive::Archive, directory: &Path, render: bool)
         ensure!(
             machine.block_palette == prepared.palette && machine.movement_modes == prepared.modes,
             "computed statistics mismatch"
+        );
+        ensure!(
+            machine.assumed_mcje_version_support == Some(prepared.assumed_mcje_version_support),
+            "assumed MCJE version support mismatch"
         );
         ensure!(
             blobs.ir == prepared.ir && blobs.viewer == prepared.viewer,

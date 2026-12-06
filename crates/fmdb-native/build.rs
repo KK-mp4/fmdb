@@ -12,8 +12,6 @@ fn main() {
     fs::create_dir_all(&output).unwrap();
     println!("cargo:rerun-if-changed={}", source.display());
     println!("cargo:rerun-if-changed={}", adapter.display());
-    let patch = diffy::Patch::from_str(include_str!("../../vendor/simulator/adapter/hooks.patch"))
-        .expect("valid simulator hook patch");
     let mut build = cc::Build::new();
     build
         .cpp(true)
@@ -24,7 +22,15 @@ fn main() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap();
         let dest = output.join(name);
-        if name == "simulator.h" {
+        let patch_source = match name.to_str() {
+            Some("simulator.h") => Some(include_str!("../../vendor/simulator/adapter/hooks.patch")),
+            Some("simulator.cpp") => Some(include_str!(
+                "../../vendor/simulator/adapter/piston-move.patch"
+            )),
+            _ => None,
+        };
+        if let Some(patch_source) = patch_source {
+            let patch = diffy::Patch::from_str(patch_source).expect("valid simulator hook patch");
             let original = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
             fs::write(
                 &dest,

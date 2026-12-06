@@ -84,11 +84,18 @@ records or unavailable export pairs, while preserving unrelated output files.
 
 ## Movement classification
 
-The normalized machine preserves supported functional blocks; eligible passive
-materials become stone/glass, and trapdoors become iron trapdoors. Original file
+The normalized machine preserves supported functional blocks. Eligible passive
+materials become stone or glass, plain and stained terracotta become cyan
+terracotta, and trapdoors become iron trapdoors. Original file
 bytes are retained separately. Entities, block-entity data, fluids/waterlogging,
 falling blocks, and unsupported mechanics fail explicitly. Conflicting occupied
 regions are rejected; negative Litematica dimensions and offsets are honored.
+
+Assumed MCJE version support is estimated from the source blocks before material
+normalization. The last matching rule in version order supplies the label,
+starting at `Beta 1.7+`. Each catalog preset includes the selected version
+label and all earlier labels. The simulator uses Java 1.12.2 mechanics,
+so a source containing honey still fails movement verification.
 
 Limits are 16 MiB compressed input, 64 MiB decompressed NBT, 16,384 occupied
 blocks, and 128 blocks per occupied axis. The default simulation budget is 6,000
@@ -102,13 +109,26 @@ removed before accepting a self-sustaining cycle and is part of exact-state
 comparison while active. Every trial starts from a fresh world. Tests run in the
 interior of the 1.12.2 world height, away from immediate height-boundary effects.
 
-A mode is `(x, y, z, cycle_gt, transformation_mask)`. Startup may change operating
-states. Acceptance requires exact runtime-state recurrence under a nonzero
+A mode stores `(x, y, z, cycle_gt, transformation_mask)` alongside its pinhole
+size and push limit. Startup may change operating states. Acceptance requires
+exact runtime-state recurrence under a nonzero
 translation, including ordered event queues, scheduled tick delays, and moving
 piston phases. All original persistent machine blocks and their orientations
 must survive; piston heads/placeholders are derived parts of the mechanism.
 Stationary launch structures prevent full-world translation and cannot qualify.
 Hashes never substitute for exact state equality.
+
+Pinhole size counts the distinct cells in the imported machine's footprint when
+viewed along the movement vector. A slime block contributes its own cell and its
+four neighbors in the projected grid. A piston contributes its own cell and the
+cell in front of it. Projected cells shared by multiple blocks count once.
+Diagonal modes project along their full movement vector onto the plane of the
+two axes perpendicular to the dominant axis.
+
+The push limit is the largest single successful piston
+push or pull observed from activation through the end of one repeating cycle.
+The machine's minimal push limit is the maximum across its modes in the
+original orientation.
 
 Mask format v1 uses identity at bit 0, the other 23 proper rotations sorted by
 row-major matrix entries, then `rotation[i] * mirror-X` at bits 24–47. Matrices

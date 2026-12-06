@@ -1,5 +1,5 @@
 import init, { filter_ids } from './pkg/fmdb_web.js';
-import type { Catalog, Machine, MovementMode } from './types';
+import { assumedMcjeVersions, type Catalog, type Machine, type MovementMode } from './types';
 import { mountViewer } from './viewer';
 import './style.css';
 
@@ -108,14 +108,29 @@ function filterPanel() {
   input.addEventListener('keydown', event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); apply(); } });
   const actions = el('div', 'actions');
   actions.append(button('Apply filter', apply, 'primary'), button('Reset', () => { filter = '{}'; input.value = filter; apply(); }), el('span', 'muted', 'Try:'));
+  const preset = (name: string, example: string) =>
+    button(name, () => { filter = example; input.value = filter; apply(); }, 'subtle');
   for (const [name, example] of [
-    ['Fast engines', '{ movement_modes: { some: { cycle_gt: { lte: 16 } } } }'],
-    ['Slime free', '{ block_palette: { none: { block: { eq: "minecraft:slime_block" } } } }'],
-  ]) actions.append(button(name, () => { filter = example; input.value = filter; apply(); }, 'subtle'));
+    ['Slimeless', '{ block_palette: { none: { block: { eq: "minecraft:slime_block" } } } }'],
+    ['Push-only', '{ block_palette: { none: { block: { eq: "minecraft:sticky_piston" } } } }'],
+    ['Sunlight transparent', `{ block_palette: { none: { block: { in: [
+      "minecraft:redstone_block", "minecraft:observer", "minecraft:redstone_lamp",
+      "minecraft:note_block", "minecraft:stone", "minecraft:obsidian",
+      "minecraft:bedrock", "minecraft:cyan_terracotta", "minecraft:white_glazed_terracotta"
+    ] } } } }`],
+  ]) actions.append(preset(name, example));
+  const versions = el('div', 'actions');
+  versions.setAttribute('role', 'group');
+  versions.setAttribute('aria-label', 'Assumed MCJE version support');
+  versions.append(el('span', 'muted', 'Assumed MCJE version support'));
+  for (const [index, version] of assumedMcjeVersions.entries()) {
+    const supported = assumedMcjeVersions.slice(0, index + 1);
+    versions.append(preset(version, `{ assumed_mcje_version_support: { in: ${JSON.stringify(supported)} } }`));
+  }
   const help = el('details'); help.id = 'filter-help'; help.append(el('summary', '', 'Filter syntax'));
   help.append(el('p', 'muted', 'Combine fields with and, or, and not. Numbers: eq, ne, in, lt, lte, gt, gte. Text also supports contains and starts_with. Unknown values: is_null.'));
   help.append(el('p', 'muted', 'Authors, movement_modes, and block_palette accept some, none, and every. Transformation masks accept has_all and has_any. Ctrl+Enter applies your filter.'));
-  panel.append(label, input, actions, error, help); return panel;
+  panel.append(label, input, actions, versions, error, help); return panel;
 }
 
 function resultsSection() {
@@ -173,8 +188,10 @@ function statistics(machine: Machine) {
   const list = el('dl', 'stats');
   for (const [name, value] of [
     ['Blocks', String(machine.block_count)], ['Dimensions', dimensions(machine)],
+    ['Minimal push limit', machine.minimal_push_limit == null ? 'Unknown' : String(machine.minimal_push_limit)],
     ['Created', machine.creation_date === null ? 'Unknown' : new Date(machine.creation_date * 1000).toISOString().slice(0, 10)],
     ['Source data version', machine.source_data_version === null ? 'Unknown' : String(machine.source_data_version)],
+    ['Assumed MCJE version support', machine.assumed_mcje_version_support ?? 'Unknown'],
     ['Movement verified', `Java ${machine.simulation_version}`],
   ]) list.append(el('dt', '', name), el('dd', '', value));
   aside.append(list, el('h2', 'eyebrow', 'Authors'));
@@ -192,6 +209,10 @@ function statistics(machine: Machine) {
   machine.movement_modes.forEach(mode => {
     const box = el('div', 'movement-mode panel');
     box.append(el('p', 'accent mono', `${vector(mode)} / ${mode.cycle_gt} gt`), el('p', 'small', `${formatSpeed(speed(mode))} blocks/s at 20 TPS`));
+    if (mode.pinhole_size != null) {
+      const unit = mode.pinhole_size === 1 ? 'block' : 'blocks';
+      box.append(el('p', 'small', `Pinhole size · ${mode.pinhole_size} ${unit}`));
+    }
     const details = el('details'); details.append(el('summary', '', `${population(mode.transformation_mask)} / 48 transformations`), el('code', 'mask', `0x${BigInt(mode.transformation_mask).toString(16).padStart(12, '0')}`));
     const bits = el('div', 'mask-bits');
     for (let bit = 0; bit < 48; bit++) {

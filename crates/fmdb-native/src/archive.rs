@@ -1,11 +1,14 @@
 use crate::import::Prepared;
 use anyhow::{ensure, Context, Result};
 use fmdb_core::{Author, Catalog, Machine};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::path::Path;
+
+const SCHEMA_VERSION: i32 = 2;
 
 pub struct Archive {
     pub connection: Connection,
+    schema_version: i32,
 }
 pub struct Blobs {
     pub original: Vec<u8>,
@@ -30,7 +33,9 @@ pub fn pipeline_revision() -> String {
         include_bytes!("../../../pnpm-lock.yaml").as_slice(),
         include_bytes!("../../../package.json").as_slice(),
         include_bytes!("../../../vendor/simulator/adapter/adapter.cpp").as_slice(),
+        include_bytes!("../../../vendor/simulator/adapter/adapter.h").as_slice(),
         include_bytes!("../../../vendor/simulator/adapter/hooks.patch").as_slice(),
+        include_bytes!("../../../vendor/simulator/adapter/piston-move.patch").as_slice(),
         include_bytes!("../../../web/renderer.ts").as_slice(),
         include_bytes!("../../../web/render.ts").as_slice(),
         include_bytes!("../../../web/render.html").as_slice(),
@@ -41,7 +46,7 @@ pub fn pipeline_revision() -> String {
         content.extend_from_slice(bytes);
     }
     content.extend_from_slice(
-        b"fmdb-schema1/nucleation0.14.1/renderer1.6.1/chromium-playwright1.57/isometric640x480-v1",
+        b"fmdb-schema2/nucleation0.14.1/renderer1.6.1/chromium-playwright1.57/isometric640x480-v1",
     );
     if let Ok(lock) = std::fs::read(crate::project_root().join("assets.lock.json")) {
         content.extend(lock);
@@ -64,22 +69,37 @@ impl Archive {
         let connection =
             Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let version: i32 = connection.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        ensure!(version == 1, "unsupported database schema {version}");
-        Ok(Self { connection })
-    }
-    fn initialize(connection: Connection) -> Result<Self> {
-        connection.busy_timeout(std::time::Duration::from_secs(5))?;
-        let version: i32 = connection.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         ensure!(
-            version <= 1,
+            (1..=SCHEMA_VERSION).contains(&version),
+            "unsupported database schema {version}"
+        );
+        Ok(Self {
+            connection,
+            schema_version: version,
+        })
+    }
+    fn initialize(mut connection: Connection) -> Result<Self> {
+        connection.busy_timeout(std::time::Duration::from_secs(5))?;
+        connection.pragma_update(None, "foreign_keys", "ON")?;
+        let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: i32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        ensure!(
+            version <= SCHEMA_VERSION,
             "database schema is newer than this fmdb build"
         );
         if version == 0 {
-            connection.execute_batch(include_str!("../../../migrations/001_archive.sql"))?;
-        } else {
-            connection.pragma_update(None, "foreign_keys", "ON")?;
+            tx.execute_batch(include_str!("../../../migrations/001_archive.sql"))?;
         }
-        Ok(Self { connection })
+        if version < 2 {
+            tx.execute_batch(include_str!(
+                "../../../migrations/002_assumed_mcje_version_support.sql"
+            ))?;
+        }
+        tx.commit()?;
+        Ok(Self {
+            connection,
+            schema_version: SCHEMA_VERSION,
+        })
     }
     pub fn by_hash(&self, hash: &str) -> Result<Option<i64>> {
         Ok(self
@@ -112,18 +132,19 @@ impl Archive {
         }
         tx.execute("INSERT INTO flying_machines(name,original_filename,original_format,original_sha256,source_path,source_data_version,
             original_file,ir,isometric,viewer,authors,creation_date,source_url,block_palette,movement_modes,size_x,size_y,size_z,
-            block_count,metadata_json,pipeline_revision,max_ticks)
-            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,jsonb(?11),?12,?13,jsonb(?14),jsonb(?15),?16,?17,?18,?19,?20,?21,?22)
+            block_count,metadata_json,pipeline_revision,max_ticks,assumed_mcje_version_support)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,jsonb(?11),?12,?13,jsonb(?14),jsonb(?15),?16,?17,?18,?19,?20,?21,?22,?23)
             ON CONFLICT(original_sha256) DO UPDATE SET name=excluded.name,original_filename=excluded.original_filename,
             original_format=excluded.original_format,source_path=excluded.source_path,source_data_version=excluded.source_data_version,
             original_file=excluded.original_file,ir=excluded.ir,isometric=excluded.isometric,viewer=excluded.viewer,authors=excluded.authors,
             creation_date=excluded.creation_date,source_url=excluded.source_url,block_palette=excluded.block_palette,
             movement_modes=excluded.movement_modes,size_x=excluded.size_x,size_y=excluded.size_y,size_z=excluded.size_z,
-            block_count=excluded.block_count,metadata_json=excluded.metadata_json,pipeline_revision=excluded.pipeline_revision,max_ticks=excluded.max_ticks",
+            block_count=excluded.block_count,metadata_json=excluded.metadata_json,pipeline_revision=excluded.pipeline_revision,max_ticks=excluded.max_ticks,
+            assumed_mcje_version_support=excluded.assumed_mcje_version_support",
             params![p.name,p.original_filename,p.original_format,p.original_sha256,p.source_path,p.source_data_version,p.original,p.ir,webp,p.viewer,
                 serde_json::to_string(&author_ids)?,p.metadata.timestamp()?,p.metadata.source_url,serde_json::to_string(&p.palette)?,
                 serde_json::to_string(&p.modes)?,p.dimensions[0],p.dimensions[1],p.dimensions[2],p.blocks.len() as u32,
-                serde_json::to_string(&p.metadata)?,pipeline_revision(),max_ticks])?;
+                serde_json::to_string(&p.metadata)?,pipeline_revision(),max_ticks,p.assumed_mcje_version_support.as_str()])?;
         let id = tx.query_row(
             "SELECT id FROM flying_machines WHERE original_sha256=?1",
             [&p.original_sha256],
@@ -134,17 +155,24 @@ impl Archive {
     }
 
     pub fn catalog(&self) -> Result<Catalog> {
-        let mut statement=self.connection.prepare("SELECT json_object('id',id,'name',name,'original_filename',original_filename,
+        let version_support = if self.schema_version >= 2 {
+            "assumed_mcje_version_support"
+        } else {
+            "NULL"
+        };
+        let mut statement=self.connection.prepare(&format!("SELECT json_object('id',id,'name',name,'original_filename',original_filename,
             'original_format',original_format,'original_sha256',original_sha256,'source_data_version',source_data_version,
+            'assumed_mcje_version_support',{version_support},
             'creation_date',creation_date,'source_url',source_url,'authors',json('[]'),
             'size_x',size_x,'size_y',size_y,'size_z',size_z,'block_count',block_count,
             'block_palette',json(block_palette),'movement_modes',json(movement_modes),
             'thumbnail_url','','viewer_url','','original_url','','exports',json('[]'),'simulation_version','1.12.2'),json(authors)
-            FROM flying_machines ORDER BY id")?;
+            FROM flying_machines ORDER BY id"))?;
         let mut rows = statement.query([])?;
         let mut catalog = Catalog::default();
         while let Some(row) = rows.next()? {
             let mut machine: Machine = serde_json::from_str(&row.get::<_, String>(0)?)?;
+            machine.minimal_push_limit = fmdb_core::minimal_push_limit(&machine.movement_modes);
             let author_ids: Vec<i64> = serde_json::from_str(&row.get::<_, String>(1)?)?;
             for id in author_ids {
                 machine.authors.push(self.connection.query_row("SELECT id,dc_username,dc_name,mc_uuid,mc_name,avatar IS NOT NULL FROM authors WHERE id=?1",[id],|r| {

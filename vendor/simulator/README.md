@@ -4,8 +4,9 @@
 `upstream.lock.json` records its immutable revision and every source hash.
 
 The Rust build copies those sources to Cargo's output directory and applies
-`adapter/hooks.patch`. The sole hook grants our adapter access to tick and
-snapshot state. Physics sources stay unchanged. fmdb does not use upstream's
+`adapter/hooks.patch` and `adapter/piston-move.patch`. The hooks give the adapter
+access to tick and snapshot state and record the largest successful piston move.
+The move hook leaves the physics rules intact. fmdb does not use upstream's
 structural acceptance, hash-only equality, or burnout behavior. Each piston is
 tested with a natural update and separately with the upstream two-tick starting
 power pulse. The pulse ends before a self-sustaining runtime cycle can qualify.

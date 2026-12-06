@@ -39,6 +39,18 @@ pub struct MovementMode {
     pub z: i32,
     pub cycle_gt: u32,
     pub transformation_mask: u64,
+    #[serde(default)]
+    pub pinhole_size: Option<u32>,
+    #[serde(default)]
+    pub minimal_push_limit: Option<u32>,
+}
+
+pub fn minimal_push_limit(modes: &[MovementMode]) -> Option<u32> {
+    let mut limit = modes.first()?.minimal_push_limit?;
+    for mode in &modes[1..] {
+        limit = limit.max(mode.minimal_push_limit?);
+    }
+    Some(limit)
 }
 
 pub fn machine_name(modes: &[MovementMode]) -> String {
@@ -85,6 +97,39 @@ pub struct PaletteEntry {
     pub count: u32,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AssumedMcjeVersionSupport {
+    #[default]
+    #[serde(rename = "Beta 1.7+")]
+    Beta1_7,
+    #[serde(rename = "1.5+")]
+    V1_5,
+    #[serde(rename = "1.8+")]
+    V1_8,
+    #[serde(rename = "1.11+")]
+    V1_11,
+    #[serde(rename = "1.12+")]
+    V1_12,
+    #[serde(rename = "1.13+")]
+    V1_13,
+    #[serde(rename = "1.15+")]
+    V1_15,
+}
+
+impl AssumedMcjeVersionSupport {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Beta1_7 => "Beta 1.7+",
+            Self::V1_5 => "1.5+",
+            Self::V1_8 => "1.8+",
+            Self::V1_11 => "1.11+",
+            Self::V1_12 => "1.12+",
+            Self::V1_13 => "1.13+",
+            Self::V1_15 => "1.15+",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Author {
     pub id: i64,
@@ -111,6 +156,8 @@ pub struct Machine {
     pub original_format: String,
     pub original_sha256: String,
     pub source_data_version: Option<i32>,
+    #[serde(default)]
+    pub assumed_mcje_version_support: Option<AssumedMcjeVersionSupport>,
     pub creation_date: Option<i64>,
     pub source_url: Option<String>,
     pub authors: Vec<Author>,
@@ -118,6 +165,8 @@ pub struct Machine {
     pub size_y: u32,
     pub size_z: u32,
     pub block_count: u32,
+    #[serde(default)]
+    pub minimal_push_limit: Option<u32>,
     pub block_palette: Vec<PaletteEntry>,
     pub movement_modes: Vec<MovementMode>,
     pub thumbnail_url: String,
@@ -152,6 +201,8 @@ mod name_tests {
             z,
             cycle_gt,
             transformation_mask: 1,
+            pinhole_size: None,
+            minimal_push_limit: None,
         }
     }
     #[test]

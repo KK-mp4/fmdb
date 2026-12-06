@@ -1,5 +1,5 @@
 use anyhow::Result;
-use fmdb_core::{Block, Pos, TRANSFORMATION_BITS};
+use fmdb_core::{AssumedMcjeVersionSupport, Block, Pos, TRANSFORMATION_BITS};
 use fmdb_native::{
     archive::Archive,
     export::{verified_export, TARGETS},
@@ -85,6 +85,21 @@ fn supplied_corpus_has_explicit_acceptance_and_rejection_expectations() -> Resul
 }
 
 #[test]
+fn self_returning_engine_has_a_nineteen_cell_opening_in_both_directions() -> Result<()> {
+    let root = fmdb_native::project_root().join("catalog");
+    let p = import::prepare(
+        &root.join("9gt_self-returning_2way_engine.litematic"),
+        &root,
+        6000,
+    )?;
+    assert_eq!(p.modes.len(), 2);
+    for mode in &p.modes {
+        assert_eq!(mode.pinhole_size, Some(19));
+    }
+    Ok(())
+}
+
+#[test]
 fn vertical_catalog_engines_start_from_independent_piston_pulses() -> Result<()> {
     for (name, period, count) in [
         ("cool_mann_vertical.schematic", 11, 5),
@@ -99,6 +114,10 @@ fn vertical_catalog_engines_start_from_independent_piston_pulses() -> Result<()>
                 .any(|m| (m.x, m.y, m.z, m.cycle_gt) == (0, 1, 0, period)),
             "{name}"
         );
+        if name == "cool_mann_vertical.schematic" {
+            assert_eq!(p.modes[0].pinhole_size, Some(2));
+            assert_eq!(fmdb_core::minimal_push_limit(&p.modes), Some(4));
+        }
         let mut pulsed = false;
         for b in &p.blocks {
             if ["minecraft:piston", "minecraft:sticky_piston"].contains(&b.name.as_str()) {
@@ -164,6 +183,18 @@ fn normalization_keeps_functional_blocks_and_rejects_unsupported_content() {
             .name,
         "minecraft:glass"
     );
+    for name in ["terracotta", "red_terracotta", "stained_hardened_clay"] {
+        assert_eq!(
+            schematic::normalize(block(name)).unwrap().name,
+            "minecraft:cyan_terracotta"
+        );
+    }
+    assert_eq!(
+        schematic::normalize(block("red_glazed_terracotta"))
+            .unwrap()
+            .name,
+        "minecraft:white_glazed_terracotta"
+    );
     for name in [
         "piston",
         "observer",
@@ -198,6 +229,58 @@ fn normalization_keeps_functional_blocks_and_rejects_unsupported_content() {
     );
 }
 
+#[test]
+fn import_checks_version_before_replacing_wall_and_terracotta_materials() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("engine.litematic");
+    let prepare = |source: &nucleation::UniversalSchematic| {
+        std::fs::write(&path, nucleation::formats::litematic::to_litematic(source)?)?;
+        import::prepare(&path, temp.path(), 6000)
+    };
+    let mut source = prepared("test_engine_1.schematic").schematic;
+    source.set_block(
+        0,
+        0,
+        1,
+        &nucleation::BlockState::new("minecraft:red_terracotta"),
+    );
+    let terracotta = prepare(&source)?;
+    assert_eq!(
+        terracotta.assumed_mcje_version_support,
+        AssumedMcjeVersionSupport::V1_12
+    );
+    assert!(terracotta
+        .blocks
+        .iter()
+        .any(|b| b.name == "minecraft:cyan_terracotta"));
+    verified_export(&terracotta.schematic, "1.12.2", "litematic")?;
+
+    source.set_block(
+        4,
+        0,
+        1,
+        &nucleation::BlockState::new("minecraft:mossy_cobblestone_wall"),
+    );
+    let imported = prepare(&source)?;
+    assert_eq!(
+        imported.assumed_mcje_version_support,
+        AssumedMcjeVersionSupport::V1_13
+    );
+    assert!(imported.blocks.iter().any(|b| b.name == "minecraft:glass"));
+
+    source.set_block(
+        4,
+        0,
+        1,
+        &nucleation::BlockState::new("minecraft:honey_block"),
+    );
+    let Err(error) = prepare(&source) else {
+        panic!("the 1.12.2 simulator accepted honey")
+    };
+    assert!(format!("{error:#}").contains("assumed MCJE version support 1.15+"));
+    Ok(())
+}
+
 fn test_image() -> Vec<u8> {
     let mut bytes = Vec::new();
     let image = image::RgbImage::from_fn(640, 480, |x, y| {
@@ -219,6 +302,13 @@ fn transactions_deduplicate_and_roll_back_authors_and_updates() -> Result<()> {
     p.metadata.source_url = Some("https://example.com/engine".into());
     assert_eq!(archive.put(&p, &webp, 6000)?, first);
     assert_eq!(archive.catalog()?.machines.len(), 1);
+    let stored = &archive.catalog()?.machines[0];
+    assert_eq!(stored.movement_modes, p.modes);
+    assert_eq!(stored.minimal_push_limit, Some(4));
+    assert_eq!(
+        stored.assumed_mcje_version_support,
+        Some(AssumedMcjeVersionSupport::V1_8)
+    );
     let before = archive.blobs(first)?.original;
     p.metadata.authors = vec![import::AuthorInput::Username("rolled.back".into())];
     p.original_format = "nbt".into();

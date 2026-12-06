@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import type { Catalog } from '../../web/types';
+import type { AssumedMcjeVersionSupport, Catalog } from '../../web/types';
 import { expectProgrammerArtTextures } from './resource-pack';
 
 async function visibleGeometry(page: Page) {
@@ -24,6 +24,10 @@ test('catalog, Rust filters, thumbnails, and versioned files load from static ho
   await expect(page.locator('.machine-card')).toHaveCount(machines.length);
   const ids = await page.evaluate(() => window.fmdbFilterIds!('{ movement_modes: { some: { cycle_gt: { lte: 12 } } } }'));
   expect(ids.length).toBeGreaterThanOrEqual(3);
+  const narrowVertical = await page.evaluate(() => window.fmdbFilterIds!(
+    '{ id: { eq: 20 }, minimal_push_limit: { eq: 4 }, movement_modes: { some: { pinhole_size: { eq: 2 } } } }'
+  ));
+  expect(narrowVertical).toEqual([20]);
   for (const machine of machines) {
     expect((await request.get(machine.thumbnail_url)).headers()['content-type']).toBe('image/webp');
     expect((await request.get(machine.original_url)).ok()).toBeTruthy();
@@ -31,11 +35,67 @@ test('catalog, Rust filters, thumbnails, and versioned files load from static ho
     for (const capability of machine.exports) expect((await request.get(capability.url)).ok()).toBeTruthy();
   }
   expect((await request.get('/source.zip')).ok()).toBeTruthy();
+  await page.goto('/?id=20');
+  await expect(page.getByText('Pinhole size · 2 blocks', { exact: true })).toBeVisible();
+  await expect(page.locator('dt:has-text("Minimal push limit") + dd')).toHaveText('4');
+  await expect(page.locator('dt:has-text("Assumed MCJE version support") + dd')).toHaveText('1.11+');
 });
 
 test('live previews use Programmer Art and retain it after reloading', async ({ page }) => {
   await page.goto('/?id=3'); await visibleGeometry(page); await expectProgrammerArtTextures(page);
   await page.reload(); await visibleGeometry(page); await expectProgrammerArtTextures(page);
+});
+
+test('filter presets use the normalized block palette', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const palettes = [
+    ['sticky_piston', 'glass'],
+    ['piston', 'slime_block'],
+    ['sticky_piston', 'observer'],
+    ['sticky_piston', 'redstone_block'],
+    ['sticky_piston', 'redstone_lamp'],
+    ['sticky_piston', 'note_block'],
+    ['sticky_piston', 'stone'],
+    ['sticky_piston', 'slime_block'],
+    ['piston', 'glass'],
+    ['sticky_piston', 'cyan_terracotta'],
+  ];
+  const machines = palettes.map((blocks, index) => ({
+    ...catalog.machines[0],
+    id: index + 1,
+    block_palette: blocks.map(block => ({ block: `minecraft:${block}`, count: 1 })),
+  }));
+  await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
+  await page.goto('/');
+  for (const [name, ids] of [
+    ['Slimeless', [1, 3, 4, 5, 6, 7, 9, 10]],
+    ['Push-only', [2, 9]],
+    ['Sunlight transparent', [1, 2, 8, 9]],
+  ] as const) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await expect(page.locator('.machine-card .eyebrow')).toHaveText(ids.map(id => `FM / ${String(id).padStart(4, '0')}`));
+  }
+  await expect(page.getByRole('button', { name: 'Fast engines' })).toHaveCount(0);
+});
+
+test('assumed MCJE version presets include labels up to the selected version', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const versions: AssumedMcjeVersionSupport[] = ['Beta 1.7+', '1.5+', '1.8+', '1.11+', '1.12+', '1.13+', '1.15+'];
+  const machines = versions.map((version, i) => ({
+    ...catalog.machines[0],
+    id: i + 1,
+    assumed_mcje_version_support: version,
+  }));
+  await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
+  await page.goto('/');
+  const presets = page.getByRole('group', { name: 'Assumed MCJE version support' });
+  await expect(presets.getByRole('button')).toHaveText(versions);
+  for (const [i, version] of versions.entries()) {
+    await presets.getByRole('button', { name: version, exact: true }).click();
+    await expect(page.locator('.machine-card .eyebrow')).toHaveText(
+      machines.slice(0, i + 1).map(machine => `FM / 000${machine.id}`),
+    );
+  }
 });
 
 test('catalog sorting uses creation dates, block counts, and fastest movement modes', async ({ page, request }) => {
@@ -127,14 +187,15 @@ test('the configured theme background also colors the schematic renderer', async
   expect(colors.actual).toEqual(colors.expected);
 });
 
-test('invalid filters preserve the last successful results', async ({ page }) => {
+test('invalid filters preserve the last successful results', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const expected = catalog.machines.filter(machine => machine.block_count <= 7).map(machine => machine.id);
   await page.goto('/'); await page.waitForFunction(() => window.fmdbState?.ready);
   await page.locator('#filter-input').fill('{ block_count: { lte: 7 } }'); await page.locator('#filter-input').press('ControlOrMeta+Enter');
-  await expect(page.locator('.machine-card')).toHaveCount(3);
-  const before = await page.evaluate(() => window.fmdbState!.visibleIds);
+  await expect.poll(() => page.evaluate(() => window.fmdbState!.visibleIds)).toEqual(expected);
   await page.locator('#filter-input').fill('{ unknown_field: { eq: 1 } }'); await page.getByRole('button', { name: 'Apply filter', exact: true }).click();
   await expect(page.locator('#filter-error')).toContainText('unknown filter field');
-  expect(await page.evaluate(() => window.fmdbState!.visibleIds)).toEqual(before);
+  expect(await page.evaluate(() => window.fmdbState!.visibleIds)).toEqual(expected);
 });
 
 test('a missing preview has an actionable retry and leaves downloads available', async ({ page }) => {

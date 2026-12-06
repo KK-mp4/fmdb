@@ -1,10 +1,11 @@
 --- simulator.h
 +++ simulator.h
-@@ -44,6 +44,7 @@
+@@ -44,6 +44,8 @@
      std::string debugPistonMove(const Candidate& candidate);
  
  private:
 +    friend struct FmdbAdapter;
++    unsigned* maxPistonLoad_ = nullptr;
      struct ShiftCycle {
          int start = 0;
          int end = 0;

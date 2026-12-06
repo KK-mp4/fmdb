@@ -4,17 +4,17 @@
   "fast_slimeless_flying_machine_00144.litematic": {"accepted": false, "error": "no exact moving cycle preserves every original machine block"},
   "Slimeless.litematic": {
     "accepted": true, "block_count": 30, "dimensions": [6,3,3],
-    "movement_modes": [{"x":1,"y":0,"z":0,"cycle_gt":25,"transformation_mask":584400799761}]
+    "movement_modes": [{"x":1,"y":0,"z":0,"cycle_gt":25,"transformation_mask":584400799761,"pinhole_size":7,"minimal_push_limit":4}]
   },
   "test_engine_1.schematic": {
     "accepted": true, "block_count": 7, "dimensions": [7,2,1],
-    "movement_modes": [{"x":-1,"y":0,"z":0,"cycle_gt":12,"transformation_mask":584400799761}]
+    "movement_modes": [{"x":-1,"y":0,"z":0,"cycle_gt":12,"transformation_mask":584400799761,"pinhole_size":5,"minimal_push_limit":4}]
   },
   "test_engine_2.schematic": {
     "accepted": true, "block_count": 6, "dimensions": [3,2,2],
     "movement_modes": [
-      {"x":-1,"y":0,"z":0,"cycle_gt":10,"transformation_mask":584400799761},
-      {"x":1,"y":0,"z":0,"cycle_gt":10,"transformation_mask":584400799761}
+      {"x":-1,"y":0,"z":0,"cycle_gt":10,"transformation_mask":584400799761,"pinhole_size":8,"minimal_push_limit":3},
+      {"x":1,"y":0,"z":0,"cycle_gt":10,"transformation_mask":584400799761,"pinhole_size":8,"minimal_push_limit":3}
     ]
   }
 }

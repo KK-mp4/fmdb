@@ -1,10 +1,13 @@
 use anyhow::{bail, ensure, Context, Result};
 use fmdb_core::{
-    transform::{transform_block, transformations},
+    transform::{direction, transform_block, transformations},
     Block, MovementMode, Pos,
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, ffi::CStr};
+use std::{
+    collections::{BTreeMap, HashSet},
+    ffi::CStr,
+};
 
 #[repr(C)]
 struct NativeBlock {
@@ -22,6 +25,7 @@ struct NativeTrial {
     x: i32,
     y: i32,
     z: i32,
+    minimal_push_limit: u32,
     error: [std::ffi::c_char; 256],
 }
 extern "C" {
@@ -33,6 +37,7 @@ extern "C" {
         tz: i32,
         max_ticks: u32,
         pulse: bool,
+        measure: bool,
         result: *mut NativeTrial,
     );
 }
@@ -44,6 +49,8 @@ pub struct Trial {
     pub start: u32,
     pub period: u32,
     pub shift: Pos,
+    pub pinhole_size: u32,
+    pub minimal_push_limit: u32,
 }
 
 fn property<'a>(b: &'a Block, k: &str, default: &'a str) -> &'a str {
@@ -97,6 +104,7 @@ pub fn legacy_state(b: &Block) -> Result<u32> {
         "minecraft:observer" => (218, facing()? | flag(b, "powered") << 3),
         "minecraft:redstone_lamp" => (if flag(b, "lit") == 1 { 124 } else { 123 }, 0),
         "minecraft:note_block" => (25, 0),
+        "minecraft:cyan_terracotta" => (159, 9),
         "minecraft:white_glazed_terracotta" => (235, horizontal()?),
         "minecraft:oak_fence_gate" => (
             107,
@@ -160,6 +168,20 @@ pub fn trial_activation(
     max_ticks: u32,
     pulse: bool,
 ) -> Result<Trial> {
+    let mut result = simulate(blocks, trigger, max_ticks, pulse, true)?;
+    if result.status == 1 {
+        result.pinhole_size = pinhole_size(blocks, result.shift)?;
+    }
+    Ok(result)
+}
+
+fn simulate(
+    blocks: &[Block],
+    trigger: Pos,
+    max_ticks: u32,
+    pulse: bool,
+    measure: bool,
+) -> Result<Trial> {
     ensure!(
         (1..=1_000_000).contains(&max_ticks),
         "tick budget must be between 1 and 1000000"
@@ -194,6 +216,7 @@ pub fn trial_activation(
         x: 0,
         y: 0,
         z: 0,
+        minimal_push_limit: 0,
         error: [0; 256],
     };
     unsafe {
@@ -205,6 +228,7 @@ pub fn trial_activation(
             trigger.z,
             max_ticks,
             pulse,
+            measure,
             &mut output,
         );
     }
@@ -226,7 +250,43 @@ pub fn trial_activation(
         start: output.start,
         period: output.period,
         shift: Pos::new(output.x, output.y, output.z),
+        pinhole_size: 0,
+        minimal_push_limit: output.minimal_push_limit,
     })
+}
+
+fn pinhole_size(blocks: &[Block], shift: Pos) -> Result<u32> {
+    let displacement = shift.components().map(i64::from);
+    let axis = (0..3).max_by_key(|&i| displacement[i].abs()).unwrap();
+    let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+    let scale = displacement[axis];
+    let step = scale.abs();
+    // Project along the movement onto the plane of the other two axes.
+    // Scaled integer coordinates keep diagonal projections exact.
+    let project = |pos: Pos| {
+        let p = pos.components().map(i64::from);
+        (
+            scale * p[u] - displacement[u] * p[axis],
+            scale * p[v] - displacement[v] * p[axis],
+        )
+    };
+
+    let mut opening = HashSet::new();
+    for block in blocks {
+        let (a, b) = project(block.pos);
+        opening.insert((a, b));
+        match block.name.as_str() {
+            "minecraft:slime_block" => {
+                opening.extend([(a - step, b), (a + step, b), (a, b - step), (a, b + step)]);
+            }
+            "minecraft:piston" | "minecraft:sticky_piston" => {
+                let (da, db) = project(direction(property(block, "facing", "north"))?);
+                opening.insert((a + da, b + db));
+            }
+            _ => {}
+        }
+    }
+    Ok(opening.len() as u32)
 }
 
 pub fn classify(blocks: &[Block], max_ticks: u32) -> Result<Vec<MovementMode>> {
@@ -252,7 +312,7 @@ pub fn classify(blocks: &[Block], max_ticks: u32) -> Result<Vec<MovementMode>> {
         !activations.is_empty(),
         "no piston or observer activation points"
     );
-    let mut modes = BTreeMap::<(i32, i32, i32, u32), u64>::new();
+    let mut modes = BTreeMap::<_, MovementMode>::new();
     for (index, transform) in transformations().into_iter().enumerate() {
         let transformed = blocks
             .iter()
@@ -267,19 +327,34 @@ pub fn classify(blocks: &[Block], max_ticks: u32) -> Result<Vec<MovementMode>> {
             Err(error) => return Err(error),
         };
         for &(activation, pulse) in &activations {
-            let result =
-                trial_activation(&transformed, transform.apply(activation), max_ticks, pulse)
-                    .with_context(|| format!("transformation {index}, piston pulse {pulse}"))?;
+            let result = simulate(
+                &transformed,
+                transform.apply(activation),
+                max_ticks,
+                pulse,
+                index == 0,
+            )
+            .with_context(|| format!("transformation {index}, piston pulse {pulse}"))?;
             if result.status != 1 {
                 continue;
             }
             let shift = transform.inverse().apply(result.shift);
             let key = (shift.x, shift.y, shift.z, result.period);
             if index == 0 {
-                modes.entry(key).or_insert(0);
+                let mode = modes.entry(key).or_insert(MovementMode {
+                    x: shift.x,
+                    y: shift.y,
+                    z: shift.z,
+                    cycle_gt: result.period,
+                    transformation_mask: 0,
+                    pinhole_size: None,
+                    minimal_push_limit: Some(result.minimal_push_limit),
+                });
+                mode.minimal_push_limit =
+                    mode.minimal_push_limit.max(Some(result.minimal_push_limit));
             }
-            if let Some(mask) = modes.get_mut(&key) {
-                *mask |= 1_u64 << index;
+            if let Some(mode) = modes.get_mut(&key) {
+                mode.transformation_mask |= 1_u64 << index;
             }
         }
         if index == 0 {
@@ -289,16 +364,10 @@ pub fn classify(blocks: &[Block], max_ticks: u32) -> Result<Vec<MovementMode>> {
             );
         }
     }
-    Ok(modes
-        .into_iter()
-        .map(|((x, y, z, cycle_gt), transformation_mask)| MovementMode {
-            x,
-            y,
-            z,
-            cycle_gt,
-            transformation_mask,
-        })
-        .collect())
+    for mode in modes.values_mut() {
+        mode.pinhole_size = Some(pinhole_size(blocks, Pos::new(mode.x, mode.y, mode.z))?);
+    }
+    Ok(modes.into_values().collect())
 }
 
 #[cfg(test)]

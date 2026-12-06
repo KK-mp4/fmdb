@@ -130,22 +130,24 @@ struct FmdbAdapter {
         return result;
     }
 
-    static void run(const Candidate& candidate,unsigned maxTicks,bool pulse,FmdbTrial& result) {
+    static void run(const Candidate& candidate,unsigned maxTicks,bool pulse,bool measure,FmdbTrial& result) {
         Simulator sim(nullptr);
         sim.loadCandidate(candidate);
         sim.structuralVerifyEnabled_ = false;
         const auto originalBody = bodySignature(sim);
-        sim.triggerPos_ = candidate.trigger;
-        const auto triggerState = sim.world_.getBlock(candidate.trigger);
+        if (measure) sim.maxPistonLoad_ = &result.minimal_push_limit;
+        const auto trigger = candidate.trigger;
+        sim.triggerPos_ = trigger;
+        const auto triggerState = sim.world_.getBlock(trigger);
         const auto triggerId = blockId(triggerState);
         if (triggerId == BLOCK_OBSERVER) {
-            if (!metaBit(triggerState,3) && !sim.isUpdateScheduled(candidate.trigger,BLOCK_OBSERVER))
-                sim.scheduleUpdate(candidate.trigger,BLOCK_OBSERVER,2);
+            if (!metaBit(triggerState,3) && !sim.isUpdateScheduled(trigger,BLOCK_OBSERVER))
+                sim.scheduleUpdate(trigger,BLOCK_OBSERVER,2);
         } else if (isPistonBlock(triggerId)) {
             // Unpowered extended pistons must also receive an update: their
             // natural retraction is a valid activation, without injected power.
-            if(pulse) sim.trigger(candidate.trigger);
-            else sim.neighborChanged(candidate.trigger,20,candidate.trigger);
+            if(pulse) sim.trigger(trigger);
+            else sim.neighborChanged(trigger,20,trigger);
         } else throw std::runtime_error("activation must target a piston or observer");
 
         struct Seen { unsigned tick; BlockPos anchor; };
@@ -179,7 +181,7 @@ struct FmdbAdapter {
 
 extern "C" void fmdb_trial(const FmdbBlock* blocks,std::size_t count,std::int32_t tx,
                            std::int32_t ty,std::int32_t tz,std::uint32_t maxTicks,bool pulse,
-                           FmdbTrial* result) noexcept {
+                           bool measure,FmdbTrial* result) noexcept {
     *result=FmdbTrial{};
     try {
         if (count==0 || count>16384 || maxTicks==0 || maxTicks>1000000)
@@ -188,7 +190,7 @@ extern "C" void fmdb_trial(const FmdbBlock* blocks,std::size_t count,std::int32_
         candidate.trigger={tx,ty,tz}; candidate.blocks.reserve(count);
         for (std::size_t i=0;i<count;++i) candidate.blocks.push_back({blocks[i].x,blocks[i].y,blocks[i].z,blocks[i].state});
         std::sort(candidate.blocks.begin(),candidate.blocks.end(),[](const auto& a,const auto& b){return std::tie(a.y,a.z,a.x)<std::tie(b.y,b.z,b.x);});
-        mcp1122::FmdbAdapter::run(candidate,maxTicks,pulse,*result);
+        mcp1122::FmdbAdapter::run(candidate,maxTicks,pulse,measure,*result);
     } catch (const std::exception& error) {
         result->status=4;
         std::strncpy(result->error,error.what(),sizeof(result->error)-1);

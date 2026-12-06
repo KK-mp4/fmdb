@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import type { AssumedMcjeVersionSupport, Catalog } from '../../web/types';
-import { expectProgrammerArtTextures } from './resource-pack';
+import { expectProgrammerArtTextures, expectVanillaTweaksModels } from './resource-pack';
 
 async function visibleGeometry(page: Page) {
   await expect(page.locator('#schematic-viewer')).toHaveAttribute('data-state', 'ready');
@@ -43,6 +43,7 @@ test('catalog, Rust filters, thumbnails, and versioned files load from static ho
 
 test('live previews use Programmer Art and retain it after reloading', async ({ page }) => {
   await page.goto('/?id=3'); await visibleGeometry(page); await expectProgrammerArtTextures(page);
+  await expectVanillaTweaksModels(page);
   await page.reload(); await visibleGeometry(page); await expectProgrammerArtTextures(page);
 });
 

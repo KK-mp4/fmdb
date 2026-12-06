@@ -4,7 +4,7 @@ import { get } from 'node:https';
 import { rootCertificates } from 'node:tls';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { unzipSync, zipSync, strToU8 } from 'fflate';
+import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const version = '1.20.4';
@@ -80,11 +80,38 @@ for (const [name, bytes] of Object.entries(overlay)) {
   if (name.startsWith('/') || name.includes('\\') || name.split('/').includes('..')) throw new Error(`Invalid resource-pack path: ${name}`);
   if (name.startsWith('assets/') || name === 'CREDITS.txt') merged[name] = bytes;
 }
+
+function editBlockModel(name, edit) {
+  const path = `assets/minecraft/models/block/${name}.json`;
+  const model = JSON.parse(strFromU8(merged[path]));
+  edit(model);
+  merged[path] = strToU8(JSON.stringify(model));
+}
+
+// The side sprite points right. The east face of the north-facing model needs
+// a horizontal mirror so both side arrows point south, toward the output.
+for (const name of ['observer', 'observer_on']) {
+  editBlockModel(name, model => {
+    const { east, west } = model.elements[0].faces;
+    east.uv = [16, 0, 0, 16];
+    west.uv = [0, 0, 16, 16];
+    delete east.rotation;
+    delete west.rotation;
+  });
+}
+editBlockModel('piston_head_sticky', model => {
+  const plate = model.elements[0].faces;
+  plate.south.texture = plate.north.texture;
+});
+editBlockModel('piston_head_short_sticky', model => {
+  model.textures.unsticky = model.textures.platform;
+});
+
 merged['pack.mcmeta'] = strToU8(JSON.stringify({ pack: { pack_format: 22, description: 'fmdb: Programmer Art with Vanilla Tweaks observer and sticky-piston details' } }));
 // Catch unresolved texture/parent references in the supplied models before rendering.
-for (const [name, bytes] of Object.entries(overlay)) {
+for (const name of Object.keys(overlay)) {
   if (!/^assets\/minecraft\/models\/.*\.json$/.test(name)) continue;
-  const model = JSON.parse(new TextDecoder().decode(bytes));
+  const model = JSON.parse(strFromU8(merged[name]));
   const path = (value, kind, extension) => {
     const [namespace, relative] = value.includes(':') ? value.split(':') : ['minecraft', value];
     return `assets/${namespace}/${kind}/${relative}.${extension}`;

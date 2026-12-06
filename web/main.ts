@@ -1,5 +1,5 @@
 import init, { filter_ids } from './pkg/fmdb_web.js';
-import { assumedMcjeVersions, type Catalog, type Machine, type MovementMode } from './types';
+import { assumedMcjeVersions, type Catalog, type Machine, type MovementMode, type TimelineEvent } from './types';
 import { mountViewer } from './viewer';
 import './style.css';
 
@@ -55,6 +55,16 @@ const blockCount = (machine: Machine) => machine.block_count;
 const fastestSpeed = (machine: Machine) => machine.movement_modes.length
   ? Math.max(...machine.movement_modes.map(speed))
   : null;
+
+function machineThumbnail(machine: Machine, alt: string) {
+  const image = el('img');
+  image.src = machine.thumbnail_url;
+  image.alt = alt;
+  image.loading = 'lazy';
+  image.width = 640;
+  image.height = 480;
+  return image;
+}
 
 const sortOptions: Record<string, {
   label: string;
@@ -166,7 +176,7 @@ function renderGrid() {
     const machine = machinesById.get(id)!, card = el('article', 'machine-card');
     const name = machine.name;
     const imageLink = archiveLink('', String(id), 'thumbnail-link'); imageLink.setAttribute('aria-label', `View ${name}`);
-    const image = el('img'); image.src = machine.thumbnail_url; image.alt = `Isometric preview of ${name}`; image.loading = 'lazy'; image.width = 640; image.height = 480; imageLink.append(image);
+    imageLink.append(machineThumbnail(machine, `Isometric preview of ${name}`));
     const content = el('div', 'card-content'); content.append(el('p', 'eyebrow', `FM / ${String(id).padStart(4, '0')}`));
     const title = el('h3'); title.append(archiveLink(name, String(id))); content.append(title, el('p', 'muted card-author', authors(machine)));
     const stats = el('p', 'card-stats'); stats.append(el('span', '', `${machine.block_count} blocks`), el('span', 'muted', dimensions(machine)));
@@ -259,16 +269,101 @@ function exportsPanel(machine: Machine) {
   } else choices.append(el('p', 'muted', 'No lossless exports are available for this record.'));
   section.append(choices, download('Download original file', machine.original_url, machine.original_filename, 'button')); return section;
 }
+type TimelineEntry = { timestamp: number } & ({ machine: Machine } | { event: TimelineEvent });
+const timelineDay = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+function timelineDate(date: Date, precision: TimelineEvent['date_precision'] = 'day') {
+  const iso = date.toISOString();
+  const time = el('time', 'timeline-date', timelineDay.format(date));
+  if (precision === 'day') {
+    time.dateTime = iso.split('T')[0];
+  } else {
+    const end = precision === 'minute' ? 16 : 19;
+    time.dateTime = `${iso.slice(0, end)}Z`;
+    time.append(el('span', 'timeline-time', `${iso.slice(11, end)} UTC`));
+  }
+  return time;
+}
+
+function timelineMachine(machine: Machine) {
+  const card = archiveLink('', String(machine.id), 'timeline-machine panel');
+  const info = el('div');
+  info.append(el('h3', '', machine.name), el('p', 'muted small', authors(machine)));
+  const arrow = el('span', 'timeline-arrow', '→');
+  arrow.setAttribute('aria-hidden', 'true');
+  card.append(machineThumbnail(machine, ''), info, arrow);
+  return card;
+}
+
+function timelineEvent(event: TimelineEvent) {
+  const card = el('article', 'timeline-milestone panel');
+  const info = el('div');
+  info.append(el('h3', '', event.title));
+  if (event.description) info.append(el('p', 'muted small', event.description));
+  card.append(info);
+  if (event.source_url) {
+    const source = link('Source ↗', event.source_url, 'small');
+    source.setAttribute('aria-label', `Source for ${event.title}`);
+    card.append(source);
+  }
+  return card;
+}
+
+function renderTimeline() {
+  const timeline = el('section', 'timeline');
+  const heading = el('header', 'hero timeline-heading');
+  heading.append(el('h1', '', 'Timeline'), el('p', 'muted', 'Minecraft milestones and flying machines in chronological order.'));
+  timeline.append(heading);
+
+  const entries: TimelineEntry[] = (catalog.timeline_events ?? []).map(event => ({ timestamp: event.occurred_at, event }));
+  for (const machine of catalog.machines) {
+    if (machine.creation_date !== null) entries.push({ timestamp: machine.creation_date, machine });
+  }
+  if (!entries.length) {
+    timeline.append(el('p', 'empty panel', 'No dated entries yet.'));
+    return timeline;
+  }
+  entries.sort((a, b) => a.timestamp - b.timestamp);
+
+  const years = el('div', 'timeline-years');
+  let currentYear: number | undefined;
+  let list: HTMLOListElement | undefined;
+  for (const entry of entries) {
+    const date = new Date(entry.timestamp * 1000);
+    const year = date.getUTCFullYear();
+    if (!list || currentYear !== year) {
+      currentYear = year;
+      const group = el('section', 'timeline-year');
+      list = el('ol', 'timeline-entries');
+      group.append(el('h2', '', String(year)), list);
+      years.append(group);
+    }
+    const item = el('li', 'timeline-entry');
+    if ('machine' in entry) {
+      item.classList.add('timeline-machine-entry');
+      item.append(timelineDate(date), timelineMachine(entry.machine));
+    } else {
+      item.append(timelineDate(date, entry.event.date_precision), timelineEvent(entry.event));
+    }
+    list.append(item);
+  }
+  timeline.append(years);
+  return timeline;
+}
+
 function render() {
   disposeViewer?.(); disposeViewer = undefined; viewerStatus = ''; root.replaceChildren();
   document.body.classList.remove('machine-page');
   const route = routeId(), page = routePage();
+  document.title = page === 'timeline' ? 'Timeline | Flying Machine DB' : 'Flying Machine DB';
   document.querySelectorAll<HTMLAnchorElement>('.site-nav a').forEach(item => {
     if (item.dataset.page === page) item.setAttribute('aria-current', 'page');
     else item.removeAttribute('aria-current');
   });
-  if (page === 'timeline' || page === 'about') {
-    root.append(el('h1', '', page === 'timeline' ? 'Timeline' : 'About'));
+  if (page === 'timeline') {
+    root.append(renderTimeline());
+  } else if (page === 'about') {
+    root.append(el('h1', '', 'About'));
   } else if (!route) {
     const hero = el('section', 'hero'); hero.append(el('h1', '', 'A collection in motion.'), el('p', 'muted', 'Explore flying machines with verified movement in Minecraft Java 1.12.2.'));
     root.append(hero, filterPanel(), resultsSection()); renderGrid();

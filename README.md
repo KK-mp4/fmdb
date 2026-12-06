@@ -159,13 +159,29 @@ scene staying fixed as the details scroll. The viewer supports retrying a failed
 An expandable download table below the details links directly to each supported
 Minecraft version and file format; unavailable pairs have no download link.
 
-The header links to the Catalog and empty Timeline (`?page=timeline`) and About
-(`?page=about`) pages. Configure the palette in `web/theme.css`: `--text`,
+The Timeline (`?page=timeline`) shows Minecraft milestones and machines with
+known creation dates, oldest first. Machine thumbnails link to their detail pages.
+Configure the palette in `web/theme.css`. `--text`,
 `--background`, `--primary`, `--secondary`, and `--accent` determine the interface
 colors. The interactive and thumbnail renderers also read `--background`.
 Header transparency and blur are set by `--header-background` and `--header-blur`;
 detail overlays use `--overlay-background` and `--overlay-blur`.
 After changing the palette, run `pnpm catalog:sync` to refresh stored thumbnails.
+
+Custom milestones live in the SQLite `timeline_events` table. To add a milestone,
+use SQLite 3.45+ to insert a row into `data/fmdb.sqlite3` and commit the updated
+database.
+
+```sql
+INSERT INTO timeline_events (title, occurred_at, date_precision, description, source_url)
+VALUES ('Event title', unixepoch('2020-01-15'), 'day', 'Optional context', NULL);
+```
+
+`occurred_at` stores UTC Unix seconds. Use `day` for dates stored at UTC midnight,
+`minute` or `second` for timed events. For a timed event, pass `unixepoch` an
+ISO timestamp with its original offset, such as `'2020-01-15T18:30:00-05:00'`.
+Run `cargo run --locked -p fmdb-native -- build-site --out .cache/site` to refresh
+the timeline in development.
 
 The grid accepts GraphQL **filter objects**, executed by shared Rust code in the
 browser. It is not an HTTP GraphQL service. For example:

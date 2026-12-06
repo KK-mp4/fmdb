@@ -1,5 +1,5 @@
 use crate::{
-    archive::{validate_thumbnail, Archive},
+    archive::{validate_thumbnail, Archive, TimelineEvent},
     export::{verified_export, TARGETS},
     write_atomic,
 };
@@ -11,6 +11,13 @@ use std::{
     path::{Component, Path},
     process::Command,
 };
+
+#[derive(serde::Serialize)]
+struct SiteCatalog<'a> {
+    #[serde(flatten)]
+    catalog: &'a Catalog,
+    timeline_events: Vec<TimelineEvent>,
+}
 
 pub fn render_thumbnail(viewer: &[u8]) -> Result<Vec<u8>> {
     let temp = tempfile::tempdir()?;
@@ -115,7 +122,10 @@ pub fn build(archive: &Archive, output: &Path) -> Result<()> {
     )?;
     write_atomic(
         &output.join("catalog.json"),
-        &serde_json::to_vec_pretty(&catalog)?,
+        &serde_json::to_vec_pretty(&SiteCatalog {
+            catalog: &catalog,
+            timeline_events: archive.timeline_events()?,
+        })?,
     )?;
     write_atomic(
         &output.join("transformations.json"),

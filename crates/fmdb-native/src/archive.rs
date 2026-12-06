@@ -4,7 +4,7 @@ use fmdb_core::{Author, Catalog, Machine};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::path::Path;
 
-const SCHEMA_VERSION: i32 = 2;
+const SCHEMA_VERSION: i32 = 3;
 
 pub struct Archive {
     pub connection: Connection,
@@ -19,6 +19,15 @@ pub struct Blobs {
     pub source_path: String,
     pub pipeline_revision: String,
     pub max_ticks: u32,
+}
+
+#[derive(serde::Serialize)]
+pub struct TimelineEvent {
+    pub title: String,
+    pub occurred_at: i64,
+    pub date_precision: String,
+    pub description: Option<String>,
+    pub source_url: Option<String>,
 }
 
 pub fn pipeline_revision() -> String {
@@ -94,6 +103,9 @@ impl Archive {
             tx.execute_batch(include_str!(
                 "../../../migrations/002_assumed_mcje_version_support.sql"
             ))?;
+        }
+        if version < 3 {
+            tx.execute_batch(include_str!("../../../migrations/003_timeline_events.sql"))?;
         }
         tx.commit()?;
         Ok(Self {
@@ -188,6 +200,25 @@ impl Archive {
             catalog.machines.push(machine);
         }
         Ok(catalog)
+    }
+    pub fn timeline_events(&self) -> Result<Vec<TimelineEvent>> {
+        if self.schema_version < 3 {
+            return Ok(Vec::new());
+        }
+        let mut statement = self.connection.prepare(
+            "SELECT title, occurred_at, date_precision, description, source_url
+             FROM timeline_events ORDER BY occurred_at, id",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(TimelineEvent {
+                title: row.get(0)?,
+                occurred_at: row.get(1)?,
+                date_precision: row.get(2)?,
+                description: row.get(3)?,
+                source_url: row.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
     pub fn blobs(&self, id: i64) -> Result<Blobs> {
         Ok(self.connection.query_row("SELECT original_file,ir,isometric,viewer,metadata_json,source_path,pipeline_revision,max_ticks FROM flying_machines WHERE id=?1",[id],|r| {

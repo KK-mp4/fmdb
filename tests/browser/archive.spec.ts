@@ -149,18 +149,18 @@ test('card navigation and browser history preserve the filter', async ({ page })
   await page.goForward(); await visibleGeometry(page); expect(errors).toEqual([]);
 });
 
-test('header navigation opens blank pages, preserves filters, and supports history', async ({ page }) => {
+test('header navigation opens each page, preserves filters, and supports history', async ({ page }) => {
   await page.goto('/'); await page.waitForFunction(() => window.fmdbState?.ready);
   const navigation = page.getByRole('navigation', { name: 'Primary navigation' });
   await page.locator('#filter-input').fill('{ block_count: { lte: 7 } }');
   await page.getByRole('button', { name: 'Apply filter', exact: true }).click();
   for (const name of ['Timeline', 'About']) {
     await navigation.getByRole('link', { name, exact: true }).click();
-    await expect(page.locator('#app')).toHaveText(name);
+    await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
     await expect(navigation.getByRole('link', { name, exact: true })).toHaveAttribute('aria-current', 'page');
     await expect(page.locator('#schematic-viewer, #filter-input')).toHaveCount(0);
   }
-  await page.goBack(); await expect(page.locator('#app')).toHaveText('Timeline');
+  await page.goBack(); await expect(page.getByRole('heading', { name: 'Timeline', level: 1 })).toBeVisible();
   await navigation.getByRole('link', { name: 'Catalog', exact: true }).click();
   await expect(page.locator('#filter-input')).toHaveValue('{ block_count: { lte: 7 } }');
   await expect(navigation.getByRole('link', { name: 'Catalog', exact: true })).toHaveAttribute('aria-current', 'page');
@@ -168,6 +168,40 @@ test('header navigation opens blank pages, preserves filters, and supports histo
   for (const name of ['Catalog', 'Timeline', 'About']) await expect(navigation.getByRole('link', { name, exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await page.goto('/?page=about'); await expect(page.locator('#app')).toHaveText('About');
+});
+
+test('timeline interleaves milestones and dated machines, with working thumbnails and detail links', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const events = catalog.timeline_events!;
+  expect(events.length).toBeGreaterThanOrEqual(9);
+  const datedMachines = catalog.machines
+    .filter(machine => machine.creation_date !== null)
+    .sort((a, b) => a.creation_date! - b.creation_date!);
+  const entries = [
+    ...events.map(event => ({ title: event.title, timestamp: event.occurred_at })),
+    ...datedMachines.map(machine => ({ title: machine.name, timestamp: machine.creation_date! })),
+  ].sort((a, b) => a.timestamp - b.timestamp);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/?page=timeline');
+  await expect(page).toHaveTitle('Timeline | Flying Machine DB');
+  await expect(page.locator('.timeline-entry h3')).toHaveText(entries.map(entry => entry.title));
+  expect(await page.locator('.timeline-machine img').evaluateAll(images => images.map(image => image.getAttribute('src'))))
+    .toEqual(datedMachines.map(machine => machine.thumbnail_url));
+  await expect(page.locator('time[datetime="2009-05-13T17:36Z"]')).toContainText('17:36 UTC');
+  await expect(page.locator('time[datetime="2011-03-27T23:49:36Z"]')).toContainText('23:49:36 UTC');
+  await expect(page.locator('time[datetime="2011-04-19"]')).toHaveText('Apr 19');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+
+  const machine = datedMachines[0];
+  const card = page.locator(`.timeline-machine[href="?id=${machine.id}"]`);
+  await card.scrollIntoViewIfNeeded();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  await expect.poll(() => card.locator('img').evaluate(image => image.naturalWidth)).toBe(640);
+  await card.click();
+  await expect(page.getByRole('heading', { name: machine.name, level: 1 })).toBeVisible();
+  await page.goBack();
+  await expect(card).toBeVisible();
 });
 
 test('the configured theme background also colors the schematic renderer', async ({ page, request }) => {

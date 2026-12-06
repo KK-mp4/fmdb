@@ -15,4 +15,8 @@ export interface Machine {
   minimal_push_limit?: number | null;
   thumbnail_url: string; viewer_url: string; original_url: string; exports: ExportCapability[]; simulation_version: string;
 }
-export interface Catalog { schema_version: number; machines: Machine[] }
+export interface TimelineEvent {
+  title: string; occurred_at: number; date_precision: 'day' | 'minute' | 'second';
+  description: string | null; source_url: string | null;
+}
+export interface Catalog { schema_version: number; machines: Machine[]; timeline_events?: TimelineEvent[] }

@@ -11,3 +11,4 @@
 *.sqlite3-wal
 *.sqlite3-shm
 /.vscode
+/schema_queue

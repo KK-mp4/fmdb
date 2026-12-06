@@ -22,6 +22,9 @@ if PowerShell's script policy prevents the pnpm PowerShell shim from loading.
 If your environment supplies a custom `SSL_CERT_FILE`, point Cargo's
 `CARGO_HTTP_CAINFO` at the same trusted bundle. Asset preparation uses that
 certificate bundle without disabling TLS verification.
+`pnpm assets` also overlays the supplied Vanilla Tweaks pack's Better Observers
+and Sticky Piston Sides assets onto the pinned vanilla pack. Run it again after
+changing files in `VanillaTweaks_r121731_MC1.20.x/`.
 
 ## Contributing machines
 
@@ -39,14 +42,15 @@ An optional same-stem `.json` sidecar accepts:
 {
   "authors": [{ "dc_username": "skyepk" }],
   "creation_date": "2022-04-24 04:17:00+03:00",
-  "source_url": "https://example.com/original-post",
-  "name": "Optional display name"
+  "source_url": "https://example.com/original-post"
 }
 ```
 
 Authors may also be username strings. All fields and the entire sidecar may be
 missing. No authors, timestamps, or URLs are inferred from embedded schematic
-credits or filesystem dates. Display names default to the filename stem. Dates
+credits or filesystem dates. Display names are generated from verified movement modes,
+orientation and the fastest Manhattan speed at 20 ticks per second; machines with
+movement along multiple axes in a single mode are labeled diagonal. Dates
 must include a timezone; RFC 3339 is also accepted. SQLite stores UTC seconds.
 
 ```sh

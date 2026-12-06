@@ -8,7 +8,7 @@ export async function createViewer(canvas: HTMLCanvasElement, bytes: ArrayBuffer
   const meshesReady = new Promise<void>(accept => { rendered = accept; });
   const instance = new SchematicRenderer(canvas, {}, {
     vanilla: async () => {
-      const response = await fetch('/assets/vanilla-1.20.4.zip');
+      const response = await fetch('/assets/vanilla-tweaks-1.20.4.zip');
       if (!response.ok) throw new Error('Vanilla resource pack is unavailable');
       return response.blob();
     },

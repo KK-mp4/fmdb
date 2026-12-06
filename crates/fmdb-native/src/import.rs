@@ -27,7 +27,6 @@ pub struct Metadata {
     pub authors: Vec<AuthorInput>,
     pub creation_date: Option<String>,
     pub source_url: Option<String>,
-    pub name: Option<String>,
 }
 impl Metadata {
     pub fn usernames(&self) -> Result<Vec<String>> {
@@ -67,12 +66,6 @@ impl Metadata {
             ensure!(
                 ["http", "https"].contains(&url.scheme()) && url.host_str().is_some(),
                 "source_url must be an http(s) URL"
-            );
-        }
-        if let Some(name) = &self.name {
-            ensure!(
-                !name.trim().is_empty() && name.len() <= 256,
-                "invalid display name"
             );
         }
         Ok(())
@@ -151,10 +144,6 @@ pub fn prepare(path: &Path, root: &Path, max_ticks: u32) -> Result<Prepared> {
         .and_then(|x| x.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    let name = metadata
-        .name
-        .clone()
-        .unwrap_or_else(|| path.file_stem().unwrap().to_string_lossy().into_owned());
     let (detected, mut input) = schematic::decode(&original)?;
     let source_data_version = if detected == "classic_schematic" {
         None
@@ -167,7 +156,7 @@ pub fn prepare(path: &Path, root: &Path, max_ticks: u32) -> Result<Prepared> {
     input.convert_to_canonical();
     let mut blocks = schematic::normalized_blocks(&input)?;
     let dimensions = schematic::rebase(&mut blocks)?;
-    let schematic = schematic::to_schematic(&blocks, &name);
+    let schematic = schematic::to_schematic(&blocks, &path.file_stem().unwrap().to_string_lossy());
     let mut legacy = schematic.clone();
     let losses = legacy.convert_to_data_version(1343);
     ensure!(
@@ -179,6 +168,7 @@ pub fn prepare(path: &Path, root: &Path, max_ticks: u32) -> Result<Prepared> {
         simulation::legacy_state(block)?;
     }
     let modes = simulation::classify(&blocks, max_ticks)?;
+    let name = fmdb_core::machine_name(&modes);
     let ir = to_snapshot(&schematic)?;
     let viewer = verified_export(&schematic, fmdb_core::VIEWER_MC_VERSION, "litematic")
         .context("prepare renderer interchange")?;
@@ -392,5 +382,6 @@ mod tests {
             serde_json::from_str(r#"{"creation_date":"2022-04-24T01:17:00Z"}"#).unwrap();
         assert_eq!(a.timestamp().unwrap(), b.timestamp().unwrap());
         assert!(serde_json::from_str::<Metadata>(r#"{"author":[]}"#).is_err());
+        assert!(serde_json::from_str::<Metadata>(r#"{"name":"custom"}"#).is_err());
     }
 }

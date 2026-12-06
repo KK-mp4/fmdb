@@ -41,6 +41,44 @@ pub struct MovementMode {
     pub transformation_mask: u64,
 }
 
+pub fn machine_name(modes: &[MovementMode]) -> String {
+    if modes.is_empty() {
+        return "Unknown movement".into();
+    }
+    let directionality = match modes.len() {
+        1 => "Unidirectional".into(),
+        2 => "Bidirectional".into(),
+        3 => "Tridirectional".into(),
+        4 => "Quadridirectional".into(),
+        5 => "Pentadirectional".into(),
+        6 => "Hexadirectional".into(),
+        n => format!("{n}-directional"),
+    };
+    let horizontal = modes.iter().any(|m| m.x != 0 || m.z != 0);
+    let vertical = modes.iter().any(|m| m.y != 0);
+    let orientation = match (horizontal, vertical) {
+        (true, true) => "Horizontal and Vertical",
+        (false, true) => "Vertical",
+        _ => "Horizontal",
+    };
+    let diagonal = modes
+        .iter()
+        .any(|m| [m.x, m.y, m.z].iter().filter(|&&v| v != 0).count() > 1);
+    let speed = modes
+        .iter()
+        .map(|m| {
+            20.0 * (i64::from(m.x).abs() + i64::from(m.y).abs() + i64::from(m.z).abs()) as f64
+                / f64::from(m.cycle_gt)
+        })
+        .fold(0.0, f64::max);
+    let formatted = format!("{speed:.3}");
+    let formatted = formatted.trim_end_matches('0').trim_end_matches('.');
+    format!(
+        "{}{directionality} {orientation} {formatted}m/s",
+        if diagonal { "Diagonal " } else { "" }
+    )
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PaletteEntry {
     pub block: String,
@@ -101,5 +139,38 @@ impl Default for Catalog {
             schema_version: CATALOG_VERSION,
             machines: Vec::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+    fn mode(x: i32, y: i32, z: i32, cycle_gt: u32) -> MovementMode {
+        MovementMode {
+            x,
+            y,
+            z,
+            cycle_gt,
+            transformation_mask: 1,
+        }
+    }
+    #[test]
+    fn names_use_manhattan_speed_and_diagonal_modes() {
+        assert_eq!(
+            machine_name(&[mode(-1, 0, -1, 10)]),
+            "Diagonal Unidirectional Horizontal 4m/s"
+        );
+        assert_eq!(
+            machine_name(&[mode(1, 0, 0, 10), mode(-1, 0, 0, 12)]),
+            "Bidirectional Horizontal 2m/s"
+        );
+        assert_eq!(
+            machine_name(&[mode(0, 1, 0, 12)]),
+            "Unidirectional Vertical 1.667m/s"
+        );
+        assert_eq!(
+            machine_name(&[mode(1, 0, 0, 10), mode(0, 1, 0, 10)]),
+            "Bidirectional Horizontal and Vertical 2m/s"
+        );
     }
 }

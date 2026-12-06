@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import type { Catalog } from '../../web/types';
 
 async function visibleGeometry(page: Page) {
   await expect(page.locator('#schematic-viewer')).toHaveAttribute('data-state', 'ready');
@@ -29,6 +30,44 @@ test('catalog, Rust filters, thumbnails, and versioned files load from static ho
     for (const capability of machine.exports) expect((await request.get(capability.url)).ok()).toBeTruthy();
   }
   expect((await request.get('/source.zip')).ok()).toBeTruthy();
+});
+
+test('catalog sorting uses creation dates, block counts, and fastest movement modes', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const machine = catalog.machines[0];
+  const mode = (x: number, z: number, cycle_gt: number) => ({ x, y: 0, z, cycle_gt, transformation_mask: 1 });
+  const machines = [
+    { ...machine, id: 1, creation_date: null, block_count: 9, size_x: 3, size_y: 3, size_z: 3, movement_modes: [] },
+    { ...machine, id: 2, creation_date: 0, block_count: 6, size_x: 8, size_y: 8, size_z: 8, movement_modes: [mode(1, 0, 20), mode(1, -1, 10)] },
+    { ...machine, id: 3, creation_date: 100, block_count: 7, size_x: 7, size_y: 1, size_z: 1, movement_modes: [mode(3, 0, 20)] },
+    { ...machine, id: 4, creation_date: null, block_count: 6, size_x: 6, size_y: 1, size_z: 1, movement_modes: [mode(1, 0, 20)] },
+  ];
+  await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
+  await page.goto('/');
+  const sort = page.getByRole('combobox', { name: 'Sort by' });
+  const cards = page.locator('.machine-card .eyebrow');
+  const expectOrder = (ids: number[]) => expect(cards).toHaveText(ids.map(id => `FM / 000${id}`));
+  await expect(sort).toHaveValue('archive');
+  await expectOrder([1, 2, 3, 4]);
+
+  const orders: [string, number[]][] = [
+    ['date-desc', [3, 2, 1, 4]],
+    ['date-asc', [2, 3, 1, 4]],
+    ['size-desc', [1, 3, 2, 4]],
+    ['size-asc', [2, 4, 3, 1]],
+    ['speed-desc', [2, 3, 4, 1]],
+    ['speed-asc', [4, 3, 2, 1]],
+  ];
+  for (const [option, ids] of orders) {
+    await sort.selectOption(option);
+    await expectOrder(ids);
+  }
+
+  await page.getByRole('textbox', { name: 'Filter the archive' }).fill('{ block_count: { lte: 7 } }');
+  await page.getByRole('button', { name: 'Apply filter' }).click();
+  await expectOrder([4, 3, 2]);
+  await sort.selectOption('archive');
+  await expectOrder([2, 3, 4]);
 });
 
 test('card navigation and browser history preserve the filter', async ({ page }) => {

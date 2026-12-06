@@ -50,6 +50,9 @@ pub fn build(archive: &Archive, output: &Path) -> Result<()> {
         "resource pack checksum mismatch"
     );
     write_atomic(&output.join("assets/vanilla-1.20.4.zip"), &pack)?;
+    let tweaks = std::fs::read(crate::project_root().join(".cache/assets/vanilla-tweaks-1.20.4.zip"))
+        .context("missing Vanilla Tweaks assets; run pnpm assets")?;
+    write_atomic(&output.join("assets/vanilla-tweaks-1.20.4.zip"), &tweaks)?;
     for machine in &mut catalog.machines {
         let blobs = archive.blobs(machine.id)?;
         ensure!(

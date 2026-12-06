@@ -65,6 +65,8 @@ enum Commands {
         #[arg(long, default_value = "{}")]
         filter: String,
     },
+    /// Regenerate stored display names from verified movement modes.
+    RenameMachines,
     /// Prepare checksum-pinned official vanilla assets.
     Assets {
         #[command(subcommand)]
@@ -263,6 +265,20 @@ fn run() -> Result<()> {
             let mut catalog = existing(&cli.db)?.catalog()?;
             catalog.machines.retain(|m| filter.matches(m));
             println!("{}", serde_json::to_string_pretty(&catalog)?);
+            Ok(())
+        }
+        Commands::RenameMachines => {
+            let mut archive = Archive::open(&cli.db)?;
+            let machines = archive.catalog()?.machines;
+            let tx = archive.connection.transaction()?;
+            for machine in &machines {
+                tx.execute(
+                    "UPDATE flying_machines SET name=?1, metadata_json=json_remove(metadata_json, '$.name') WHERE id=?2",
+                    rusqlite::params![fmdb_core::machine_name(&machine.movement_modes), machine.id],
+                )?;
+            }
+            tx.commit()?;
+            println!("Updated {} machine names", machines.len());
             Ok(())
         }
         Commands::Assets {

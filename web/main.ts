@@ -4,7 +4,8 @@ import { mountViewer } from './viewer';
 import './style.css';
 
 const root = document.querySelector<HTMLElement>('#app')!;
-let catalog: Catalog, catalogText = '', visibleIds: number[] = [];
+let catalog: Catalog, machinesById: Map<number, Machine>;
+let filteredIds: number[] = [], visibleIds: number[] = [], sortOrder = 'archive';
 let filter = '{}', filterError = '', pageNumber = 0, viewerStatus = '';
 let disposeViewer: (() => void) | undefined;
 const pageSize = 24;
@@ -37,6 +38,45 @@ const signed = (v: number) => `${v >= 0 ? '+' : ''}${v}`;
 const vector = (m: MovementMode) => `(${signed(m.x)}, ${signed(m.y)}, ${signed(m.z)})`;
 const authors = (m: Machine) => m.authors.map(a => a.dc_name || a.dc_username).join(', ') || 'Unknown author';
 const population = (mask: number) => BigInt(mask).toString(2).replaceAll('0', '').length;
+const speed = (mode: MovementMode) => 20 * (Math.abs(mode.x) + Math.abs(mode.y) + Math.abs(mode.z)) / mode.cycle_gt;
+const formatSpeed = (value: number) => String(Number(value.toFixed(3)));
+const creationDate = (machine: Machine) => machine.creation_date;
+const blockCount = (machine: Machine) => machine.block_count;
+const fastestSpeed = (machine: Machine) => machine.movement_modes.length
+  ? Math.max(...machine.movement_modes.map(speed))
+  : null;
+
+const sortOptions: Record<string, {
+  label: string;
+  key?: (machine: Machine) => number | null;
+  descending?: boolean;
+}> = {
+  archive: { label: 'Archive order' },
+  'date-desc': { label: 'Creation date (newest first)', key: creationDate, descending: true },
+  'date-asc': { label: 'Creation date (oldest first)', key: creationDate },
+  'size-asc': { label: 'Block count (fewest first)', key: blockCount },
+  'size-desc': { label: 'Block count (most first)', key: blockCount, descending: true },
+  'speed-desc': { label: 'Speed (fastest first, m/s)', key: fastestSpeed, descending: true },
+  'speed-asc': { label: 'Speed (slowest first, m/s)', key: fastestSpeed },
+};
+
+function sortIds() {
+  const { key, descending } = sortOptions[sortOrder];
+  if (!key) return filteredIds;
+  const direction = descending ? -1 : 1;
+  const entries = filteredIds.map(id => ({ id, value: key(machinesById.get(id)!) }));
+  entries.sort((a, b) => {
+    if (a.value === b.value) return 0;
+    if (a.value == null) return 1;
+    if (b.value == null) return -1;
+    return direction * (a.value - b.value);
+  });
+  return entries.map(entry => entry.id);
+}
+
+function directionality(modes: MovementMode[]) {
+  return ['Unknown directionality', 'Unidirectional', 'Bidirectional', 'Tridirectional', 'Quadridirectional', 'Pentadirectional', 'Hexadirectional'][modes.length] ?? `${modes.length}-directional`;
+}
 
 function filterPanel() {
   const panel = el('section', 'panel filter-panel'); panel.setAttribute('aria-label', 'Filter the archive');
@@ -45,7 +85,12 @@ function filterPanel() {
   input.setAttribute('aria-describedby', 'filter-help filter-error'); input.addEventListener('input', () => { filter = input.value; });
   const error = el('p', 'error', filterError); error.id = 'filter-error'; error.setAttribute('role', 'alert'); error.hidden = !filterError;
   function apply() {
-    try { visibleIds = window.fmdbFilterIds!(input.value); filterError = ''; pageNumber = 0; }
+    try {
+      filteredIds = window.fmdbFilterIds!(input.value);
+      visibleIds = sortIds();
+      filterError = '';
+      pageNumber = 0;
+    }
     catch (e) { filterError = String(e); }
     error.textContent = filterError; error.hidden = !filterError; input.setAttribute('aria-invalid', String(!!filterError));
     renderGrid(); publish();
@@ -62,23 +107,46 @@ function filterPanel() {
   help.append(el('p', 'muted', 'Authors, movement_modes, and block_palette accept some, none, and every. Transformation masks accept has_all and has_any. Ctrl+Enter applies your filter.'));
   panel.append(label, input, actions, error, help); return panel;
 }
-function renderGrid() {
-  const section = document.querySelector('#results')!; section.replaceChildren();
+
+function resultsSection() {
+  const section = el('section'); section.id = 'results'; section.setAttribute('aria-label', 'Machines');
   const heading = el('div', 'results-heading');
-  const count = el('h2', '', `${visibleIds.length} ${visibleIds.length === 1 ? 'machine' : 'machines'}`); count.id = 'archive-status'; count.setAttribute('role', 'status');
-  heading.append(count, el('span', 'muted', 'Normalized schematics · stable archive IDs')); section.append(heading);
-  const machines = new Map(catalog.machines.map(m => [m.id, m]));
+  const count = el('h2'); count.id = 'archive-status'; count.setAttribute('role', 'status');
+  const label = el('label', 'sort-control muted', 'Sort by');
+  const select = el('select');
+  for (const [value, { label }] of Object.entries(sortOptions)) {
+    const option = el('option', '', label); option.value = value; select.append(option);
+  }
+  select.value = sortOrder;
+  select.addEventListener('change', () => {
+    sortOrder = select.value;
+    visibleIds = sortIds();
+    pageNumber = 0;
+    renderGrid();
+    publish();
+  });
+  label.append(select); heading.append(count, label);
+  const content = el('div'); content.id = 'results-content';
+  section.append(heading, content);
+  return section;
+}
+
+function renderGrid() {
+  const section = document.querySelector('#results-content')!; section.replaceChildren();
+  const count = document.querySelector('#archive-status')!;
+  count.textContent = `${visibleIds.length} ${visibleIds.length === 1 ? 'machine' : 'machines'}`;
   if (!visibleIds.length) { section.append(el('div', 'empty panel', catalog.machines.length ? 'No machines match this filter. Reset it or broaden its conditions.' : 'The archive is ready for its first machine.')); return; }
   const grid = el('div', 'machine-grid');
   for (const id of visibleIds.slice(pageNumber * pageSize, (pageNumber + 1) * pageSize)) {
-    const machine = machines.get(id)!, card = el('article', 'machine-card');
-    const imageLink = archiveLink('', String(id), 'thumbnail-link'); imageLink.setAttribute('aria-label', `View ${machine.name}`);
-    const image = el('img'); image.src = machine.thumbnail_url; image.alt = `Isometric preview of ${machine.name}`; image.loading = 'lazy'; image.width = 640; image.height = 480; imageLink.append(image);
+    const machine = machinesById.get(id)!, card = el('article', 'machine-card');
+    const name = machine.name;
+    const imageLink = archiveLink('', String(id), 'thumbnail-link'); imageLink.setAttribute('aria-label', `View ${name}`);
+    const image = el('img'); image.src = machine.thumbnail_url; image.alt = `Isometric preview of ${name}`; image.loading = 'lazy'; image.width = 640; image.height = 480; imageLink.append(image);
     const content = el('div', 'card-content'); content.append(el('p', 'eyebrow', `FM / ${String(id).padStart(4, '0')}`));
-    const title = el('h3'); title.append(archiveLink(machine.name, String(id))); content.append(title, el('p', 'muted card-author', authors(machine)));
+    const title = el('h3'); title.append(archiveLink(name, String(id))); content.append(title, el('p', 'muted card-author', authors(machine)));
     const stats = el('p', 'card-stats'); stats.append(el('span', '', `${machine.block_count} blocks`), el('span', 'muted', dimensions(machine)));
-    const cycle = Math.min(...machine.movement_modes.map(m => m.cycle_gt));
-    content.append(stats, el('p', 'accent small', `${cycle} gt cycle · ${machine.movement_modes.length} movement ${machine.movement_modes.length === 1 ? 'mode' : 'modes'}`), archiveLink('View machine →', String(id), 'button card-open'));
+    const cycle = machine.movement_modes.length ? `${Math.min(...machine.movement_modes.map(m => m.cycle_gt))} gt cycle · ` : '';
+    content.append(stats, el('p', 'accent small', `${cycle}${directionality(machine.movement_modes)}`), archiveLink('View machine →', String(id), 'button card-open'));
     card.append(imageLink, content); grid.append(card);
   }
   section.append(grid);
@@ -113,8 +181,7 @@ function statistics(machine: Machine) {
   aside.append(el('h2', 'eyebrow', 'Movement modes'));
   machine.movement_modes.forEach((mode, index) => {
     const box = el('div', 'movement-mode panel');
-    const speed = 20 * Math.hypot(mode.x, mode.y, mode.z) / mode.cycle_gt;
-    box.append(el('p', 'accent mono', `${vector(mode)} / ${mode.cycle_gt} gt`), el('p', '', `${speed.toFixed(3)} blocks/s at 20 TPS`), el('p', 'muted small', `${population(mode.transformation_mask)} / 48 transformations`));
+    box.append(el('p', 'accent mono', `${vector(mode)} / ${mode.cycle_gt} gt`), el('p', '', `${formatSpeed(speed(mode))} blocks/s at 20 TPS`), el('p', 'muted small', `${population(mode.transformation_mask)} / 48 transformations`));
     const details = el('details'); details.append(el('summary', '', `Transformation mask ${index + 1}`), el('code', 'mask', `0x${BigInt(mode.transformation_mask).toString(16).padStart(12, '0')}`));
     const bits = el('div', 'mask-bits');
     for (let bit = 0; bit < 48; bit++) {
@@ -139,7 +206,7 @@ function exportsPanel(machine: Machine) {
   const exportLink = link('Download', '#', 'button primary'); exportLink.id = 'download-export';
   const updateDownload = () => {
     const capability = machine.exports.find(e => e.mc_version === version.value && e.format === format.value); exportLink.hidden = !capability;
-    if (capability) { exportLink.href = capability.url; exportLink.download = `${machine.name}-${capability.mc_version}.${capability.format}`; }
+    if (capability) { exportLink.href = capability.url; exportLink.download = `${machine.name}-${capability.mc_version}.${capability.format}`.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_'); }
   };
   const updateFormats = () => {
     const previous = format.value; format.replaceChildren();
@@ -156,7 +223,7 @@ function render() {
   const route = routeId();
   if (!route) {
     const hero = el('section', 'hero'); hero.append(el('h1', '', 'A collection in motion.'), el('p', 'muted', 'Explore flying machines with verified movement in Minecraft Java 1.12.2.'));
-    const results = el('section'); results.id = 'results'; results.setAttribute('aria-label', 'Machines'); root.append(hero, filterPanel(), results); renderGrid();
+    root.append(hero, filterPanel(), resultsSection()); renderGrid();
   } else {
     root.append(archiveLink('← All machines', '', 'button back-link'));
     const machine = catalog.machines.find(m => String(m.id) === route);
@@ -182,8 +249,10 @@ document.querySelector('#home-link')!.addEventListener('click', event => {
 });
 try {
   const response = await fetch('/catalog.json'); if (!response.ok) throw new Error(`Archive request failed (${response.status})`);
-  catalogText = await response.text(); catalog = JSON.parse(catalogText); await init();
-  window.fmdbFilterIds = input => JSON.parse(filter_ids(catalogText, input)); visibleIds = window.fmdbFilterIds('{}'); render();
+  const catalogText = await response.text(); catalog = JSON.parse(catalogText); await init();
+  machinesById = new Map(catalog.machines.map(machine => [machine.id, machine]));
+  window.fmdbFilterIds = input => JSON.parse(filter_ids(catalogText, input));
+  visibleIds = filteredIds = window.fmdbFilterIds('{}'); render();
 } catch (error) {
   console.error(error);
   const startup = el('section', 'empty panel'); startup.id = 'startup'; startup.setAttribute('role', 'alert');

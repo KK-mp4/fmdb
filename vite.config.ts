@@ -14,10 +14,10 @@ export default defineConfig({
     name: 'fmdb-local-assets',
     configureServer(server) {
       server.middlewares.use(async (request, response, next) => {
-        if (request.url?.split('?')[0] !== '/assets/vanilla-1.20.4.zip') return next();
+        if (request.url?.split('?')[0] !== '/assets/vanilla-tweaks-1.20.4.zip') return next();
         try {
           response.setHeader('Content-Type', 'application/zip');
-          response.end(await readFile(resolve(root, '.cache/assets/vanilla-1.20.4.zip')));
+          response.end(await readFile(resolve(root, '.cache/assets/vanilla-tweaks-1.20.4.zip')));
         } catch { response.statusCode = 404; response.end('Run pnpm assets first'); }
       });
     },

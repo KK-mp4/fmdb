@@ -1,4 +1,4 @@
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { get } from 'node:https';
 import { rootCertificates } from 'node:tls';
@@ -10,6 +10,8 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const version = '1.20.4';
 const lockPath = resolve(root, 'assets.lock.json');
 const output = resolve(root, '.cache/assets/vanilla-1.20.4.zip');
+const combinedOutput = resolve(root, '.cache/assets/vanilla-tweaks-1.20.4.zip');
+const tweaks = resolve(root, 'VanillaTweaks_r121731_MC1.20.x');
 const hash = (bytes, algorithm = 'sha256') => createHash(algorithm).update(bytes).digest('hex');
 const ca = process.env.SSL_CERT_FILE ? [await readFile(process.env.SSL_CERT_FILE, 'utf8'), ...rootCertificates] : undefined;
 
@@ -34,11 +36,12 @@ async function download(url, redirects = 0) {
 
 let lock;
 try { lock = JSON.parse(await readFile(lockPath, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+let verified = false;
 if (lock) {
   if (lock.mc_version !== version) throw new Error('Unexpected locked resource-pack version');
   try {
     const bytes = await readFile(output);
-    if (hash(bytes) === lock.pack_sha256) { console.log(`Vanilla ${version} assets verified (${bytes.length} bytes)`); process.exit(0); }
+    if (hash(bytes) === lock.pack_sha256) { console.log(`Vanilla ${version} assets verified (${bytes.length} bytes)`); verified = true; }
   } catch (error) { if (error.code !== 'ENOENT') throw error; }
 } else {
   const manifest = JSON.parse(await download('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json'));
@@ -49,6 +52,7 @@ if (lock) {
   const client = JSON.parse(metadata).downloads.client;
   lock = { mc_version: version, client_url: client.url, client_sha1: client.sha1, pack_sha256: '' };
 }
+if (!verified) {
 const client = await download(lock.client_url);
 if (hash(client, 'sha1') !== lock.client_sha1) throw new Error('Minecraft client checksum mismatch');
 const contents = unzipSync(client, { filter: entry => /^assets\/minecraft\/(blockstates\/|models\/block\/|textures\/(block|colormap)\/)/.test(entry.name) });
@@ -64,3 +68,21 @@ await mkdir(dirname(output), { recursive: true });
 await writeFile(output, packed);
 await writeFile(lockPath, JSON.stringify(lock, null, 2) + '\n');
 console.log(`Prepared pinned vanilla ${version} block assets (${packed.length} bytes)`);
+}
+
+// Merge the supplied pack into the pinned base so all renderer paths see the
+// same models and textures, without relying on resource-pack priority state.
+const merged = unzipSync(await readFile(output));
+async function overlay(directory, prefix = '') {
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) throw new Error('Resource pack cannot contain symlinks');
+    const name = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) await overlay(resolve(directory, entry.name), name);
+    else merged[`assets/${name}`] = await readFile(resolve(directory, entry.name));
+  }
+}
+await overlay(resolve(tweaks, 'assets'));
+const combined = {};
+for (const name of Object.keys(merged).sort()) combined[name] = [merged[name], { mtime: new Date(2000, 0, 1), level: 6 }];
+await writeFile(combinedOutput, zipSync(combined));
+console.log('Prepared vanilla assets with Vanilla Tweaks overrides');

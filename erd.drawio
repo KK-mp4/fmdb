@@ -1,0 +1,120 @@
+<mxfile host="65bd71144e">
+    <diagram id="rlqGodax42yf9hehF1HO" name="Page-1">
+        <mxGraphModel dx="658" dy="544" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="850" pageHeight="1100" math="0" shadow="0">
+            <root>
+                <mxCell id="0" />
+                <mxCell id="1" parent="0" />
+                <mxCell id="lsz9z2Mv0nPWR8iGI5Zu-1" parent="1" style="swimlane;swimlaneCorners=1;fontStyle=0;childLayout=stackLayout;horizontal=1;startSize=30;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;fillColor=default;gradientColor=none;" value="Authors" vertex="1">
+                    <mxGeometry height="210" width="210" x="100" y="220" as="geometry" />
+                </mxCell>
+                <mxCell id="lsz9z2Mv0nPWR8iGI5Zu-17" parent="lsz9z2Mv0nPWR8iGI5Zu-1" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="PK id: INTEGER" vertex="1">
+                    <mxGeometry height="30" width="210" y="30" as="geometry" />
+                </mxCell>
+                <mxCell id="lsz9z2Mv0nPWR8iGI5Zu-2" parent="lsz9z2Mv0nPWR8iGI5Zu-1" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="dc_username: TEXT" vertex="1">
+                    <mxGeometry height="30" width="210" y="60" as="geometry" />
+                </mxCell>
+                <mxCell id="lsz9z2Mv0nPWR8iGI5Zu-3" parent="lsz9z2Mv0nPWR8iGI5Zu-1" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="dc_name: TEXT" vertex="1">
+                    <mxGeometry height="30" width="210" y="90" as="geometry" />
+                </mxCell>
+                <mxCell id="lsz9z2Mv0nPWR8iGI5Zu-9" parent="lsz9z2Mv0nPWR8iGI5Zu-1" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="mc_uuid: TEXT" vertex="1">
+                    <mxGeometry height="30" width="210" y="120" as="geometry" />
+                </mxCell>
+                <mxCell id="lsz9z2Mv0nPWR8iGI5Zu-4" parent="lsz9z2Mv0nPWR8iGI5Zu-1" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="mc_name: TEXT" vertex="1">
+                    <mxGeometry height="30" width="210" y="150" as="geometry" />
+                </mxCell>
+                <mxCell id="lsz9z2Mv0nPWR8iGI5Zu-10" parent="lsz9z2Mv0nPWR8iGI5Zu-1" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="avatar: BLOB" vertex="1">
+                    <mxGeometry height="30" width="210" y="180" as="geometry" />
+                </mxCell>
+                <mxCell id="lsz9z2Mv0nPWR8iGI5Zu-11" parent="1" style="swimlane;swimlaneCorners=1;fontStyle=0;childLayout=stackLayout;horizontal=1;startSize=30;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;fillColor=default;gradientColor=none;" value="Flying Machines" vertex="1">
+                    <mxGeometry height="720" width="360" x="480" y="220" as="geometry" />
+                </mxCell>
+                <mxCell id="machine-link" edge="1" parent="1" source="3Zy0--I9FK9u2BkE9S89-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;startArrow=ERone;startFill=0;endArrow=ERzeroToMany;endFill=0;exitX=0;exitY=0.5;exitDx=0;exitDy=0;" target="lsz9z2Mv0nPWR8iGI5Zu-17">
+                    <mxGeometry relative="1" x="0.1525" as="geometry">
+                        <mxPoint x="640" y="295" as="targetPoint" />
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="3Zy0--I9FK9u2BkE9S89-2" parent="1" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;rounded=0;" value="1" vertex="1">
+                    <mxGeometry height="30" width="60" x="300" y="230" as="geometry" />
+                </mxCell>
+                <mxCell id="3Zy0--I9FK9u2BkE9S89-3" parent="1" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;rounded=0;" value="N" vertex="1">
+                    <mxGeometry height="30" width="60" x="430" y="380" as="geometry" />
+                </mxCell>
+                <mxCell id="movement-modes-description" parent="1" style="shape=note;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;" value="movement_modes: objects with integer x, y, z, positive cycle_gt, and a 48-bit transformation_mask. Runtime state repeats exactly after startup; the complete persistent machine body must survive." vertex="1">
+                    <mxGeometry x="900" y="220" width="260" height="170" as="geometry" />
+                </mxCell>
+                <mxCell id="lsz9z2Mv0nPWR8iGI5Zu-19" parent="lsz9z2Mv0nPWR8iGI5Zu-11" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="PK id: INTEGER" vertex="1">
+                    <mxGeometry height="30" width="360" y="30" as="geometry" />
+                </mxCell>
+                <mxCell id="machine-column-name" parent="lsz9z2Mv0nPWR8iGI5Zu-11" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="name: TEXT" vertex="1">
+                    <mxGeometry height="30" width="360" y="60" as="geometry" />
+                </mxCell>
+                <mxCell id="machine-column-original_filename" parent="lsz9z2Mv0nPWR8iGI5Zu-11" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="original_filename: TEXT" vertex="1">
+                    <mxGeometry height="30" width="360" y="90" as="geometry" />
+                </mxCell>
+                <mxCell id="machine-column-original_format" parent="lsz9z2Mv0nPWR8iGI5Zu-11" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="original_format: TEXT" vertex="1">
+                    <mxGeometry height="30" width="360" y="120" as="geometry" />
+                </mxCell>
+                <mxCell id="machine-column-original_sha256" parent="lsz9z2Mv0nPWR8iGI5Zu-11" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="original_sha256: TEXT UNIQUE" vertex="1">
+                    <mxGeometry height="30" width="360" y="150" as="geometry" />
+                </mxCell>
+                <mxCell id="machine-column-source_path" parent="lsz9z2Mv0nPWR8iGI5Zu-11" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="source_path: TEXT" vertex="1">
+                    <mxGeometry height="30" width="360" y="180" as="geometry" />
+                </mxCell>
+                <mxCell id="machine-column-source_data_version" parent="lsz9z2Mv0nPWR8iGI5Zu-11" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="source_data_version: INTEGER NULL" vertex="1">
+                    <mxGeometry height="30" width="360" y="210" as="geometry" />
+                </mxCell>
+                <mxCell id="lsz9z2Mv0nPWR8iGI5Zu-12" parent="lsz9z2Mv0nPWR8iGI5Zu-11" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="original_file: BLOB" vertex="1">
+                    <mxGeometry height="30" width="360" y="240" as="geometry" />
+                </mxCell>
+                <mxCell id="lsz9z2Mv0nPWR8iGI5Zu-13" parent="lsz9z2Mv0nPWR8iGI5Zu-11" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="ir: BLOB (Nucleation snapshot)" vertex="1">
+                    <mxGeometry height="30" width="360" y="270" as="geometry" />
+                </mxCell>
+                <mxCell id="lsz9z2Mv0nPWR8iGI5Zu-18" parent="lsz9z2Mv0nPWR8iGI5Zu-11" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="isometric: BLOB (WebP 640x480)" vertex="1">
+                    <mxGeometry height="30" width="360" y="300" as="geometry" />
+                </mxCell>
+                <mxCell id="machine-column-viewer" parent="lsz9z2Mv0nPWR8iGI5Zu-11" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="viewer: BLOB (.litematic)" vertex="1">
+                    <mxGeometry height="30" width="360" y="330" as="geometry" />
+                </mxCell>
+                <mxCell id="3Zy0--I9FK9u2BkE9S89-1" parent="lsz9z2Mv0nPWR8iGI5Zu-11" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="authors: BLOB (JSONB author ID array)" vertex="1">
+                    <mxGeometry height="30" width="360" y="360" as="geometry" />
+                </mxCell>
+                <mxCell id="3Zy0--I9FK9u2BkE9S89-4" parent="lsz9z2Mv0nPWR8iGI5Zu-11" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="creation_date: INTEGER NULL (UTC Unix seconds)" vertex="1">
+                    <mxGeometry height="30" width="360" y="390" as="geometry" />
+                </mxCell>
+                <mxCell id="3Zy0--I9FK9u2BkE9S89-5" parent="lsz9z2Mv0nPWR8iGI5Zu-11" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="source_url: TEXT NULL" vertex="1">
+                    <mxGeometry height="30" width="360" y="420" as="geometry" />
+                </mxCell>
+                <mxCell id="3Zy0--I9FK9u2BkE9S89-6" parent="lsz9z2Mv0nPWR8iGI5Zu-11" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="block_palette: BLOB (JSONB)" vertex="1">
+                    <mxGeometry height="30" width="360" y="450" as="geometry" />
+                </mxCell>
+                <mxCell id="movement-modes-jsonb" parent="lsz9z2Mv0nPWR8iGI5Zu-11" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="movement_modes: BLOB (JSONB array)" vertex="1">
+                    <mxGeometry height="30" width="360" y="480" as="geometry" />
+                </mxCell>
+                <mxCell id="machine-column-size_x" parent="lsz9z2Mv0nPWR8iGI5Zu-11" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="size_x: INTEGER" vertex="1">
+                    <mxGeometry height="30" width="360" y="510" as="geometry" />
+                </mxCell>
+                <mxCell id="machine-column-size_y" parent="lsz9z2Mv0nPWR8iGI5Zu-11" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="size_y: INTEGER" vertex="1">
+                    <mxGeometry height="30" width="360" y="540" as="geometry" />
+                </mxCell>
+                <mxCell id="machine-column-size_z" parent="lsz9z2Mv0nPWR8iGI5Zu-11" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="size_z: INTEGER" vertex="1">
+                    <mxGeometry height="30" width="360" y="570" as="geometry" />
+                </mxCell>
+                <mxCell id="machine-column-block_count" parent="lsz9z2Mv0nPWR8iGI5Zu-11" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="block_count: INTEGER" vertex="1">
+                    <mxGeometry height="30" width="360" y="600" as="geometry" />
+                </mxCell>
+                <mxCell id="machine-column-metadata_json" parent="lsz9z2Mv0nPWR8iGI5Zu-11" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="metadata_json: TEXT (JSON)" vertex="1">
+                    <mxGeometry height="30" width="360" y="630" as="geometry" />
+                </mxCell>
+                <mxCell id="machine-column-pipeline_revision" parent="lsz9z2Mv0nPWR8iGI5Zu-11" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="pipeline_revision: TEXT" vertex="1">
+                    <mxGeometry height="30" width="360" y="660" as="geometry" />
+                </mxCell>
+                <mxCell id="machine-column-max_ticks" parent="lsz9z2Mv0nPWR8iGI5Zu-11" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=4;spacingRight=4;overflow=hidden;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;rotatable=0;whiteSpace=wrap;html=1;" value="max_ticks: INTEGER" vertex="1">
+                    <mxGeometry height="30" width="360" y="690" as="geometry" />
+                </mxCell>
+                <mxCell id="archive-meta-note" parent="1" style="shape=note;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;" value="archive_meta: key TEXT PRIMARY KEY, value TEXT. Schema version is also recorded by PRAGMA user_version. JSONB author references are maintained transactionally by the importer." vertex="1">
+                    <mxGeometry x="900" y="430" width="260" height="150" as="geometry" />
+                </mxCell>
+            </root>
+        </mxGraphModel>
+    </diagram>
+</mxfile>

@@ -1,0 +1,11 @@
+[package]
+name = "fmdb-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+graphql-parser = "0.4"

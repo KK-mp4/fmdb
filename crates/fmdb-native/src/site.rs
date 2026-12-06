@@ -1,0 +1,238 @@
+use crate::{
+    archive::{validate_thumbnail, Archive},
+    export::{verified_export, TARGETS},
+    write_atomic,
+};
+use anyhow::{ensure, Context, Result};
+use fmdb_core::{Catalog, ExportCapability};
+use nucleation::formats::snapshot::from_snapshot;
+use std::{
+    collections::BTreeSet,
+    path::{Component, Path},
+    process::Command,
+};
+
+pub fn render_thumbnail(viewer: &[u8]) -> Result<Vec<u8>> {
+    let temp = tempfile::tempdir()?;
+    let input = temp.path().join("machine.litematic");
+    let output = temp.path().join("thumbnail.webp");
+    std::fs::write(&input, viewer)?;
+    let status=Command::new("node").arg(crate::project_root().join("scripts/render.mjs"))
+        .arg("--input").arg(&input).arg("--output").arg(&output).current_dir(crate::project_root())
+        .output().context("launch thumbnail worker (run pnpm install, pnpm assets, and pnpm exec playwright install chromium)")?;
+    ensure!(
+        status.status.success(),
+        "thumbnail rendering failed: {}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+    let bytes = std::fs::read(output)?;
+    validate_thumbnail(&bytes)?;
+    Ok(bytes)
+}
+
+pub fn build(archive: &Archive, output: &Path) -> Result<()> {
+    let previous = match std::fs::read(output.join("catalog.json")) {
+        Ok(bytes) => {
+            serde_json::from_slice::<Catalog>(&bytes).context("read previous generated catalog")?
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Catalog::default(),
+        Err(error) => return Err(error.into()),
+    };
+    let mut catalog = archive.catalog()?;
+    let pack_path = crate::project_root().join(".cache/assets/vanilla-1.20.4.zip");
+    let pack =
+        std::fs::read(&pack_path).context("missing pinned vanilla assets; run pnpm assets")?;
+    let lock: serde_json::Value = serde_json::from_slice(&std::fs::read(
+        crate::project_root().join("assets.lock.json"),
+    )?)?;
+    ensure!(
+        lock["pack_sha256"].as_str() == Some(crate::sha256(&pack).as_str()),
+        "resource pack checksum mismatch"
+    );
+    write_atomic(&output.join("assets/vanilla-1.20.4.zip"), &pack)?;
+    for machine in &mut catalog.machines {
+        let blobs = archive.blobs(machine.id)?;
+        ensure!(
+            crate::sha256(&blobs.original) == machine.original_sha256,
+            "original BLOB checksum mismatch for {}",
+            machine.id
+        );
+        validate_thumbnail(&blobs.isometric)?;
+        let folder = output.join("files").join(machine.id.to_string());
+        write_atomic(&folder.join("thumbnail.webp"), &blobs.isometric)?;
+        write_atomic(&folder.join("viewer.litematic"), &blobs.viewer)?;
+        write_atomic(
+            &folder.join(format!("original.{}", machine.original_format)),
+            &blobs.original,
+        )?;
+        let schematic = from_snapshot(&blobs.ir)?;
+        for &(version, data_version) in TARGETS {
+            for format in ["litematic", "schem"] {
+                if format == "schem" && data_version < 1631 {
+                    continue;
+                }
+                match verified_export(&schematic, version, format) {
+                    Ok(bytes) => {
+                        let filename = format!("{version}.{format}");
+                        write_atomic(&folder.join("exports").join(&filename), &bytes)?;
+                        machine.exports.push(ExportCapability {
+                            mc_version: version.into(),
+                            data_version,
+                            format: format.into(),
+                            url: format!("/files/{}/exports/{filename}", machine.id),
+                        });
+                    }
+                    Err(error) => eprintln!(
+                        "export unavailable: {} {version}/{format}: {error:#}",
+                        machine.name
+                    ),
+                }
+            }
+        }
+    }
+    let mut authors = archive
+        .connection
+        .prepare("SELECT id,avatar FROM authors WHERE avatar IS NOT NULL")?;
+    for row in authors.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?)))? {
+        let (id, bytes) = row?;
+        if !catalog
+            .machines
+            .iter()
+            .any(|m| m.authors.iter().any(|a| a.id == id))
+        {
+            continue;
+        }
+        ensure!(
+            bytes.len() > 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP",
+            "author {id} avatar is not WebP"
+        );
+        write_atomic(&output.join(format!("files/authors/{id}.webp")), &bytes)?;
+    }
+    prune_generated_files(
+        output,
+        &catalog_assets(&previous),
+        &catalog_assets(&catalog),
+    )?;
+    write_atomic(
+        &output.join("catalog.json"),
+        &serde_json::to_vec_pretty(&catalog)?,
+    )?;
+    write_atomic(
+        &output.join("transformations.json"),
+        &serde_json::to_vec_pretty(&fmdb_core::transform::transformations())?,
+    )?;
+    let status = Command::new("node")
+        .arg(crate::project_root().join("scripts/package-source.mjs"))
+        .arg(
+            output
+                .join("source.zip")
+                .canonicalize()
+                .unwrap_or_else(|_| {
+                    std::env::current_dir()
+                        .unwrap()
+                        .join(output)
+                        .join("source.zip")
+                }),
+        )
+        .current_dir(crate::project_root())
+        .status()
+        .context("package corresponding source")?;
+    ensure!(status.success(), "source archive packaging failed");
+    println!(
+        "Built static archive: {} machines -> {}",
+        catalog.machines.len(),
+        output.display()
+    );
+    Ok(())
+}
+
+fn catalog_assets(catalog: &Catalog) -> BTreeSet<String> {
+    catalog
+        .machines
+        .iter()
+        .flat_map(|machine| {
+            let mut paths = vec![
+                machine.thumbnail_url.clone(),
+                machine.viewer_url.clone(),
+                machine.original_url.clone(),
+            ];
+            paths.extend(machine.exports.iter().map(|e| e.url.clone()));
+            paths.extend(machine.authors.iter().filter_map(|a| a.avatar_url.clone()));
+            paths
+        })
+        .collect()
+}
+
+/// Remove only previously advertised generated files, leaving unrelated output
+/// files intact. A removal PR must not leave an old direct-download URL alive.
+fn prune_generated_files(
+    output: &Path,
+    previous: &BTreeSet<String>,
+    current: &BTreeSet<String>,
+) -> Result<()> {
+    let files = output.join("files");
+    if !files.exists() {
+        return Ok(());
+    }
+    let root = output.canonicalize()?;
+    let files_root = files.canonicalize()?;
+    ensure!(
+        files_root == root.join("files"),
+        "generated files directory escapes output"
+    );
+    for url in previous.difference(current) {
+        let Some(relative) = url.strip_prefix("/files/") else {
+            continue;
+        };
+        let relative = Path::new(relative);
+        ensure!(
+            relative
+                .components()
+                .all(|c| matches!(c, Component::Normal(_))),
+            "unsafe generated asset path"
+        );
+        let candidate = files.join(relative);
+        let actual = match candidate.canonicalize() {
+            Ok(path) => path,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        ensure!(
+            actual.starts_with(&files_root),
+            "generated asset resolves outside output files"
+        );
+        std::fs::remove_file(&candidate)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn removed_records_and_exports_disappear_without_deleting_unrelated_files() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        std::fs::create_dir_all(root.join("files/1/exports"))?;
+        std::fs::write(root.join("files/1/exports/1.12.2.litematic"), b"old")?;
+        std::fs::write(root.join("files/1/viewer.litematic"), b"keep")?;
+        std::fs::write(root.join("unrelated.txt"), b"keep")?;
+        let old = BTreeSet::from([
+            "/files/1/exports/1.12.2.litematic".into(),
+            "/files/1/viewer.litematic".into(),
+        ]);
+        let new = BTreeSet::from(["/files/1/viewer.litematic".into()]);
+        prune_generated_files(root, &old, &new)?;
+        assert!(!root.join("files/1/exports/1.12.2.litematic").exists());
+        assert!(root.join("files/1/viewer.litematic").exists());
+        assert!(root.join("unrelated.txt").exists());
+        assert!(prune_generated_files(
+            root,
+            &BTreeSet::from(["/files/../unrelated.txt".into()]),
+            &BTreeSet::new()
+        )
+        .is_err());
+        assert!(root.join("unrelated.txt").exists());
+        Ok(())
+    }
+}

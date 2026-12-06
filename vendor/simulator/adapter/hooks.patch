@@ -1,0 +1,10 @@
+--- simulator.h
++++ simulator.h
+@@ -44,6 +44,7 @@
+     std::string debugPistonMove(const Candidate& candidate);
+ 
+ private:
++    friend struct FmdbAdapter;
+     struct ShiftCycle {
+         int start = 0;
+         int end = 0;

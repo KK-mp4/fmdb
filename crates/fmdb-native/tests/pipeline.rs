@@ -1,0 +1,263 @@
+use anyhow::Result;
+use fmdb_core::{Block, Pos, TRANSFORMATION_BITS};
+use fmdb_native::{
+    archive::Archive,
+    export::{verified_export, TARGETS},
+    import, schematic,
+};
+use std::path::PathBuf;
+
+fn sample(name: &str) -> PathBuf {
+    fmdb_native::project_root().join("schemas").join(name)
+}
+fn prepared(name: &str) -> import::Prepared {
+    import::prepare(
+        &sample(name),
+        &fmdb_native::project_root().join("schemas"),
+        6000,
+    )
+    .unwrap()
+}
+
+#[test]
+fn supplied_engines_move_and_unknown_metadata_is_valid() {
+    let one = prepared("test_engine_1.schematic");
+    assert_eq!(one.modes.len(), 1);
+    assert!(one.modes[0].x < 0);
+    assert_eq!((one.modes[0].y, one.modes[0].z), (0, 0));
+    let two = prepared("test_engine_2.schematic");
+    assert_eq!(two.modes.len(), 2);
+    assert!(two.modes.iter().any(|m| m.x > 0));
+    assert!(two.modes.iter().any(|m| m.x < 0));
+    for p in [&one, &two] {
+        assert!(p.metadata.usernames().unwrap().is_empty());
+        assert!(p.metadata.timestamp().unwrap().is_none());
+        assert!(p.metadata.source_url.is_none());
+        assert_eq!(p.source_data_version, None); // MCEdit containers do not identify a game version.
+        for m in &p.modes {
+            assert!(m.cycle_gt > 0);
+            assert_eq!(m.transformation_mask & 1, 1);
+            assert_eq!(m.transformation_mask & !TRANSFORMATION_BITS, 0);
+        }
+    }
+}
+
+#[test]
+fn supplied_corpus_has_explicit_acceptance_and_rejection_expectations() -> Result<()> {
+    let expectations: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/sample_expectations.json"
+    ))?;
+    for (name, expected) in expectations.as_object().unwrap() {
+        let result = import::prepare(
+            &sample(name),
+            &fmdb_native::project_root().join("schemas"),
+            6000,
+        );
+        if expected["accepted"] == true {
+            let p = result.unwrap_or_else(|e| panic!("{name}: {e:#}"));
+            assert_eq!(
+                serde_json::json!(p.blocks.len()),
+                expected["block_count"],
+                "{name}"
+            );
+            assert_eq!(
+                serde_json::json!(p.dimensions),
+                expected["dimensions"],
+                "{name}"
+            );
+            assert_eq!(
+                serde_json::to_value(p.modes)?,
+                expected["movement_modes"],
+                "{name}"
+            );
+        } else {
+            let error = match result {
+                Ok(_) => panic!("unexpected acceptance: {name}"),
+                Err(error) => format!("{error:#}"),
+            };
+            assert!(
+                error.contains(expected["error"].as_str().unwrap()),
+                "{name}: {error}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn classic_reader_preserves_observers_slime_and_legacy_states() {
+    let (_, mut s) =
+        schematic::decode(&std::fs::read(sample("test_engine_2.schematic")).unwrap()).unwrap();
+    s.convert_to_canonical();
+    let blocks = schematic::normalized_blocks(&s).unwrap();
+    assert_eq!(
+        blocks
+            .iter()
+            .filter(|b| b.name == "minecraft:observer")
+            .count(),
+        2
+    );
+    assert_eq!(
+        blocks
+            .iter()
+            .filter(|b| b.name == "minecraft:slime_block")
+            .count(),
+        2
+    );
+    let observer = blocks
+        .iter()
+        .find(|b| b.name == "minecraft:observer")
+        .unwrap();
+    assert_ne!(observer.properties.get("facing").unwrap(), "up");
+}
+
+#[test]
+fn normalization_keeps_functional_blocks_and_rejects_unsupported_content() {
+    let block = |name: &str| Block {
+        pos: Pos::default(),
+        name: format!("minecraft:{name}"),
+        properties: Default::default(),
+    };
+    assert_eq!(
+        schematic::normalize(block("iron_block")).unwrap().name,
+        "minecraft:stone"
+    );
+    assert_eq!(
+        schematic::normalize(block("white_stained_glass"))
+            .unwrap()
+            .name,
+        "minecraft:glass"
+    );
+    for name in [
+        "piston",
+        "observer",
+        "redstone_block",
+        "slime_block",
+        "powered_rail",
+        "redstone_lamp",
+        "note_block",
+    ] {
+        assert_eq!(
+            schematic::normalize(block(name)).unwrap().name,
+            format!("minecraft:{name}")
+        );
+    }
+    for name in [
+        "water",
+        "lava",
+        "sand",
+        "red_sand",
+        "gravel",
+        "honey_block",
+        "redstone_wire",
+    ] {
+        assert!(schematic::normalize(block(name)).is_err(), "{name}");
+    }
+    let mut wet = block("oak_slab");
+    wet.properties.insert("waterlogged".into(), "true".into());
+    assert!(schematic::normalize(wet).is_err());
+    assert_eq!(
+        schematic::normalize(block("oak_trapdoor")).unwrap().name,
+        "minecraft:iron_trapdoor"
+    );
+}
+
+fn test_image() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let image = image::RgbImage::from_fn(640, 480, |x, y| {
+        image::Rgb([(x % 256) as u8, (y % 256) as u8, 64])
+    });
+    image::codecs::webp::WebPEncoder::new_lossless(&mut bytes)
+        .encode(image.as_raw(), 640, 480, image::ExtendedColorType::Rgb8)
+        .unwrap();
+    bytes
+}
+
+#[test]
+fn transactions_deduplicate_and_roll_back_authors_and_updates() -> Result<()> {
+    let mut archive = Archive::memory()?;
+    let mut p = prepared("test_engine_1.schematic");
+    p.metadata.authors = vec![import::AuthorInput::Username("unknown.engine".into())];
+    let webp = test_image();
+    let first = archive.put(&p, &webp, 6000)?;
+    p.metadata.source_url = Some("https://example.com/engine".into());
+    assert_eq!(archive.put(&p, &webp, 6000)?, first);
+    assert_eq!(archive.catalog()?.machines.len(), 1);
+    let before = archive.blobs(first)?.original;
+    p.metadata.authors = vec![import::AuthorInput::Username("rolled.back".into())];
+    p.original_format = "nbt".into();
+    assert!(archive.put(&p, &webp, 6000).is_err());
+    assert_eq!(
+        archive
+            .connection
+            .query_row("SELECT count(*) FROM authors", [], |r| r.get::<_, i64>(0))?,
+        1
+    );
+    assert_eq!(archive.blobs(first)?.original, before);
+    assert_eq!(
+        archive.catalog()?.machines[0].authors[0].dc_username,
+        "unknown.engine"
+    );
+    assert!(archive.put(&p, b"not webp", 6000).is_err());
+    Ok(())
+}
+
+#[test]
+fn all_advertised_export_targets_round_trip() {
+    let p = prepared("test_engine_2.schematic");
+    for &(version, data_version) in TARGETS {
+        for format in ["litematic", "schem"] {
+            if format == "schem" && data_version < 1631 {
+                continue;
+            }
+            let bytes = verified_export(&p.schematic, version, format)
+                .unwrap_or_else(|e| panic!("{version}/{format}: {e:#}"));
+            let (_, decoded) = schematic::decode(&bytes).unwrap();
+            assert_eq!(decoded.metadata.mc_version, Some(data_version));
+        }
+    }
+    assert!(verified_export(&p.schematic, "1.12.2", "schem").is_err());
+    assert!(verified_export(&p.schematic, "1.20.4", "schematic").is_err());
+}
+
+#[test]
+fn invalid_metadata_fails_before_any_database_changes() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("engine.schematic");
+    std::fs::copy(sample("test_engine_1.schematic"), &path)?;
+    std::fs::write(
+        path.with_extension("json"),
+        r#"{"creation_date":"not-a-date"}"#,
+    )?;
+    assert!(import::prepare(&path, temp.path(), 6000).is_err());
+    Ok(())
+}
+
+#[test]
+fn stationary_and_budget_exhausted_trials_are_not_movement() {
+    let mut piston = Block {
+        pos: Pos::default(),
+        name: "minecraft:piston".into(),
+        properties: Default::default(),
+    };
+    piston.properties.insert("facing".into(), "east".into());
+    let piston = schematic::normalize(piston).unwrap();
+    assert!(fmdb_native::simulation::classify(&[piston], 6000).is_err());
+    let p = prepared("test_engine_2.schematic");
+    let observer = p
+        .blocks
+        .iter()
+        .find(|b| b.name == "minecraft:observer")
+        .unwrap();
+    assert!(fmdb_native::simulation::trial(&p.blocks, observer.pos, 1).is_err());
+    let mut launch = p.blocks.clone();
+    launch.push(Block {
+        pos: Pos::new(50, 0, 0),
+        name: "minecraft:obsidian".into(),
+        properties: Default::default(),
+    });
+    assert!(
+        fmdb_native::simulation::classify(&launch, 100).is_err(),
+        "a moving subassembly cannot leave a stationary launch block behind"
+    );
+}

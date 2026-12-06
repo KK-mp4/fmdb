@@ -1,0 +1,190 @@
+# Flying Machine DB
+
+A GitOps archive for Minecraft Java Edition flying machines. Rust computes and
+stores archive records in SQLite; an egui WebAssembly interface and
+schematic-renderer provide a static, server-free website.
+
+## Setup
+
+Install Rust 1.96.0, a C++17 toolchain (Visual Studio C++ Build Tools on Windows,
+or GCC/Clang on Linux), Node.js 24+, pnpm 11.20.0, Python 3, and wasm-pack 0.13.1.
+The Rust toolchain file includes `wasm32-unknown-unknown`. No CMake is required.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm exec playwright install chromium
+pnpm assets
+```
+
+Linux browser dependencies can be installed with
+`pnpm exec playwright install --with-deps chromium`. On Windows, use `pnpm.cmd`
+if PowerShell's script policy prevents the pnpm PowerShell shim from loading.
+If your environment supplies a custom `SSL_CERT_FILE`, point Cargo's
+`CARGO_HTTP_CAINFO` at the same trusted bundle. Asset preparation uses that
+certificate bundle without disabling TLS verification.
+
+## Contributing machines
+
+`catalog/` contains publishable source files. Commit changes there **and** the
+generated `data/fmdb.sqlite3`. `schemas/` is a regression corpus, not the
+production source directory. Source files may be `.schematic`, `.schem`, or
+`.litematic`; `.nbt` is deferred.
+
+The database requires SQLite 3.45+ for JSONB and validation flags. The CLI bundles
+a compatible SQLite; use `fmdb list` or a recent SQLite tool for inspection.
+
+An optional same-stem `.json` sidecar accepts:
+
+```json
+{
+  "authors": [{ "dc_username": "skyepk" }],
+  "creation_date": "2022-04-24 04:17:00+03:00",
+  "source_url": "https://example.com/original-post",
+  "name": "Optional display name"
+}
+```
+
+Authors may also be username strings. All fields and the entire sidecar may be
+missing. No authors, timestamps, or URLs are inferred from embedded schematic
+credits or filesystem dates. Display names default to the filename stem. Dates
+must include a timezone; RFC 3339 is also accepted. SQLite stores UTC seconds.
+
+```sh
+cargo run -p fmdb-native -- import catalog
+cargo run -p fmdb-native -- verify catalog
+```
+
+Imports stage decoding, normalization, simulation, IR, and a real rendered WebP
+before committing one machine and its authors in a transaction. Failures leave
+existing records intact, continue to other files, print diagnostics, and produce
+a failing exit status. Exact source hashes identify records, so metadata edits
+and renames preserve IDs. Duplicate input bytes in one directory are rejected.
+
+For intentional removals or a complete rebuild, run:
+
+```sh
+cargo run -p fmdb-native -- sync catalog
+```
+
+`sync` stages a database copy, preserves known IDs, removes records missing from
+the source directory, and replaces the committed database only after every input
+succeeds. `verify` opens the database read-only and compares semantic content,
+recomputed statistics, IR, viewer files, thumbnail pixels, and SQLite integrity.
+`--skip-render` omits only fresh thumbnail generation for faster local checks.
+Static generation also removes previously advertised downloads for deleted
+records or unavailable export pairs, while preserving unrelated output files.
+
+## Movement classification
+
+The normalized machine preserves supported functional blocks; eligible passive
+materials become stone/glass, and trapdoors become iron trapdoors. Original file
+bytes are retained separately. Entities, block-entity data, fluids/waterlogging,
+falling blocks, and unsupported mechanics fail explicitly. Conflicting occupied
+regions are rejected; negative Litematica dimensions and offsets are honored.
+
+Limits are 16 MiB compressed input, 64 MiB decompressed NBT, 16,384 occupied
+blocks, and 128 blocks per occupied axis. The default simulation budget is 6,000
+game ticks per independent activation, configurable with `--max-ticks`. Budget
+exhaustion rejects the machine rather than silently clearing unknown mask bits.
+
+Every piston receives one natural neighbor update, including unpowered extended
+pistons; each observer receives one front-change notification. Trials start
+from fresh worlds and never inject external piston power. Tests run in the
+interior of the 1.12.2 world height, away from immediate height-boundary effects.
+
+A mode is `(x, y, z, cycle_gt, transformation_mask)`. Startup may change operating
+states. Acceptance requires exact runtime-state recurrence under a nonzero
+translation, including ordered event queues, scheduled tick delays, and moving
+piston phases. All original persistent machine blocks and their orientations
+must survive; piston heads/placeholders are derived parts of the mechanism.
+Stationary launch structures prevent full-world translation and cannot qualify.
+Hashes never substitute for exact state equality.
+
+Mask format v1 uses identity at bit 0, the other 23 proper rotations sorted by
+row-major matrix entries, then `rotation[i] * mirror-X` at bits 24–47. Matrices
+act on column vectors. Each transformed trial must reproduce the original mode's
+inverse-transformed displacement and duration. Unrepresentable states (such as
+sideways rails) are incompatible. `transformations.json` publishes the full table.
+
+The pinned Nucleation classic reader has an incomplete ID table. fmdb instead
+uses Nucleation's complete vanilla flattening tables after bounded validation,
+preserving observers, slime, rails, trapdoors, and piston metadata. Unknown legacy
+IDs never silently become stone or air.
+
+## Website and exports
+
+```sh
+pnpm build:wasm
+cargo run -p fmdb-native -- build-site --out .cache/site
+pnpm dev
+```
+
+The dev server prints its local URL. The website uses `?id=<integer>` detail links.
+The grid accepts GraphQL **filter objects**, executed by shared Rust code in the
+browser. It is not an HTTP GraphQL service. For example:
+
+```graphql
+{
+  authors: { some: { dc_username: { eq: "skyepk" } } }
+  movement_modes: { some: { cycle_gt: { lte: 18 } } }
+}
+```
+
+Numbers support `eq/ne/in/lt/lte/gt/gte`; strings also support
+`contains/starts_with`. Nullable fields support `is_null`. Combine predicates
+with `and/or/not`; collections support `some/none/every`; transformation masks
+support `has_all/has_any`. Invalid filters retain the previous results.
+
+The viewer, thumbnails, and generated exports use normalized blocks. Thumbnails
+use the same renderer as the website, pinned Chromium, and fixed isometric
+settings. Rendering waits for completed meshes and rejects blank output.
+Vanilla 1.20.4 assets and `.litematic` interchange avoid sharing incompatible
+internal IR between independently versioned native/browser libraries.
+
+```sh
+cargo run -p fmdb-native -- export 1 --mc-version 1.12.2 --format litematic --output engine.litematic
+cargo run -p fmdb-native -- list --filter '{ block_count: { lte: 32 } }'
+cargo run -p fmdb-native -- analyze schemas
+```
+
+Initial target versions span 1.12.2–1.21.4 (the explicit list is in
+`crates/fmdb-native/src/export.rs`). Each advertised download passes a loss check
+and normalized block/state round trip. `.litematic` uses the correct versioned
+header; `.schem` uses Sponge v2 and is offered from 1.13.2 onward. Legacy
+`.schematic` is import-only. Export conversion availability does not certify
+gameplay compatibility; movement is verified only for Java 1.12.2.
+
+## Verification and deployment
+
+```sh
+cargo test --workspace --locked
+pnpm build
+pnpm exec tsc --noEmit
+pnpm test:browser
+pnpm package:vercel
+```
+
+CI performs native and browser regression tests, verifies source/SQLite
+consistency, and builds static artifacts. Configure `VERCEL_TOKEN` as a GitHub
+secret, and `VERCEL_ORG_ID` / `VERCEL_PROJECT_ID` as repository variables to deploy
+validated pushes to `main`. Pull requests do not receive deployment secrets.
+Without credentials, CI still produces a downloadable deployment artifact.
+
+There is no runtime database service or write endpoint. SQLite is the archive
+store; builds extract catalog JSON and lazy-loaded binary files. Generated web
+assets and caches are ignored. The website includes corresponding source code.
+
+To update the simulator:
+
+```sh
+cargo run -p fmdb-native -- simulator update --ref main
+```
+
+Only the simulator source subset is downloaded. The candidate must apply the
+adapter hook and pass regression tests before sources/lockfile are replaced.
+Normal builds never fetch upstream sources. Review the update and resync the
+archive in the same PR. `cargo run -p fmdb-native --example probe -- <file>` prints
+individual activation outcomes for debugging without database changes.
+
+fmdb code is AGPL-3.0-only. See `LICENSE` and `THIRD_PARTY_NOTICES.md` for dependency
+and schematic attribution.

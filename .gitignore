@@ -1,0 +1,13 @@
+/target/
+/dist/
+/node_modules/
+/web/pkg/
+/.cache/
+/test-results/
+/playwright-report/
+/artifacts/
+/.vercel/
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+/.vscode

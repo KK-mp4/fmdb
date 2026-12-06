@@ -1,0 +1,65 @@
+name: Validate archive and build website
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: fmdb-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.96.0
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm assets
+      - name: Native regression tests
+        run: |
+          python scripts/check_simulator.py
+          cargo test --workspace --locked
+      - name: Verify committed source and SQLite content
+        run: cargo run --locked -p fmdb-native -- verify catalog
+      - name: Build WASM and static website
+        run: |
+          cargo install wasm-pack --version 0.13.1 --locked
+          pnpm build
+          pnpm exec tsc --noEmit
+      - name: Browser regression tests
+        run: pnpm test:browser
+      - name: Package Vercel static output
+        run: pnpm package:vercel
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fmdb-static-output
+          path: |
+            dist
+            .vercel/output
+          include-hidden-files: true
+      - name: Deploy validated main branch
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+        run: |
+          if [ -n "$VERCEL_TOKEN" ] && [ -n "$VERCEL_ORG_ID" ] && [ -n "$VERCEL_PROJECT_ID" ]; then
+            pnpm dlx vercel deploy --prebuilt --prod --token "$VERCEL_TOKEN"
+          else
+            echo "Vercel is not configured; validated deployment artifact is available."
+          fi

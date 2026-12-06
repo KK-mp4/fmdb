@@ -1,0 +1,192 @@
+use crate::import::Prepared;
+use anyhow::{ensure, Context, Result};
+use fmdb_core::{Author, Catalog, Machine};
+use rusqlite::{params, Connection, OptionalExtension};
+use std::path::Path;
+
+pub struct Archive {
+    pub connection: Connection,
+}
+pub struct Blobs {
+    pub original: Vec<u8>,
+    pub ir: Vec<u8>,
+    pub isometric: Vec<u8>,
+    pub viewer: Vec<u8>,
+    pub metadata: String,
+    pub source_path: String,
+    pub pipeline_revision: String,
+    pub max_ticks: u32,
+}
+
+pub fn pipeline_revision() -> String {
+    let mut content = Vec::new();
+    for bytes in [
+        include_bytes!("schematic.rs").as_slice(),
+        include_bytes!("simulation.rs").as_slice(),
+        include_bytes!("export.rs").as_slice(),
+        include_bytes!("../../fmdb-core/src/transform.rs").as_slice(),
+        include_bytes!("import.rs").as_slice(),
+        include_bytes!("../../../Cargo.lock").as_slice(),
+        include_bytes!("../../../pnpm-lock.yaml").as_slice(),
+        include_bytes!("../../../package.json").as_slice(),
+        include_bytes!("../../../vendor/simulator/adapter/adapter.cpp").as_slice(),
+        include_bytes!("../../../vendor/simulator/adapter/hooks.patch").as_slice(),
+        include_bytes!("../../../web/renderer.ts").as_slice(),
+        include_bytes!("../../../web/render.ts").as_slice(),
+        include_bytes!("../../../scripts/render.mjs").as_slice(),
+        include_bytes!("../../../vendor/simulator/upstream.lock.json").as_slice(),
+    ] {
+        content.extend_from_slice(bytes);
+    }
+    content.extend_from_slice(
+        b"fmdb-schema1/nucleation0.14.1/renderer1.6.1/chromium-playwright1.57/isometric640x480-v1",
+    );
+    if let Ok(lock) = std::fs::read(crate::project_root().join("assets.lock.json")) {
+        content.extend(lock);
+    }
+    crate::sha256(&content)
+}
+
+impl Archive {
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)?;
+        }
+        let connection = Connection::open(path)?;
+        Self::initialize(connection)
+    }
+    pub fn memory() -> Result<Self> {
+        Self::initialize(Connection::open_in_memory()?)
+    }
+    pub fn read_only(path: &Path) -> Result<Self> {
+        let connection =
+            Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let version: i32 = connection.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        ensure!(version == 1, "unsupported database schema {version}");
+        Ok(Self { connection })
+    }
+    fn initialize(connection: Connection) -> Result<Self> {
+        connection.busy_timeout(std::time::Duration::from_secs(5))?;
+        let version: i32 = connection.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        ensure!(
+            version <= 1,
+            "database schema is newer than this fmdb build"
+        );
+        if version == 0 {
+            connection.execute_batch(include_str!("../../../migrations/001_archive.sql"))?;
+        } else {
+            connection.pragma_update(None, "foreign_keys", "ON")?;
+        }
+        Ok(Self { connection })
+    }
+    pub fn by_hash(&self, hash: &str) -> Result<Option<i64>> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT id FROM flying_machines WHERE original_sha256=?1",
+                [hash],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+    pub fn put(&mut self, p: &Prepared, webp: &[u8], max_ticks: u32) -> Result<i64> {
+        validate_thumbnail(webp)?;
+        ensure!(
+            !p.modes.is_empty(),
+            "cannot store a machine without verified movement"
+        );
+        let tx = self.connection.transaction()?;
+        let mut author_ids = Vec::new();
+        for username in p.metadata.usernames()? {
+            tx.execute(
+                "INSERT INTO authors(dc_username) VALUES(?1) ON CONFLICT(dc_username) DO NOTHING",
+                [&username],
+            )?;
+            author_ids.push(tx.query_row(
+                "SELECT id FROM authors WHERE dc_username=?1",
+                [&username],
+                |r| r.get::<_, i64>(0),
+            )?);
+        }
+        tx.execute("INSERT INTO flying_machines(name,original_filename,original_format,original_sha256,source_path,source_data_version,
+            original_file,ir,isometric,viewer,authors,creation_date,source_url,block_palette,movement_modes,size_x,size_y,size_z,
+            block_count,metadata_json,pipeline_revision,max_ticks)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,jsonb(?11),?12,?13,jsonb(?14),jsonb(?15),?16,?17,?18,?19,?20,?21,?22)
+            ON CONFLICT(original_sha256) DO UPDATE SET name=excluded.name,original_filename=excluded.original_filename,
+            original_format=excluded.original_format,source_path=excluded.source_path,source_data_version=excluded.source_data_version,
+            original_file=excluded.original_file,ir=excluded.ir,isometric=excluded.isometric,viewer=excluded.viewer,authors=excluded.authors,
+            creation_date=excluded.creation_date,source_url=excluded.source_url,block_palette=excluded.block_palette,
+            movement_modes=excluded.movement_modes,size_x=excluded.size_x,size_y=excluded.size_y,size_z=excluded.size_z,
+            block_count=excluded.block_count,metadata_json=excluded.metadata_json,pipeline_revision=excluded.pipeline_revision,max_ticks=excluded.max_ticks",
+            params![p.name,p.original_filename,p.original_format,p.original_sha256,p.source_path,p.source_data_version,p.original,p.ir,webp,p.viewer,
+                serde_json::to_string(&author_ids)?,p.metadata.timestamp()?,p.metadata.source_url,serde_json::to_string(&p.palette)?,
+                serde_json::to_string(&p.modes)?,p.dimensions[0],p.dimensions[1],p.dimensions[2],p.blocks.len() as u32,
+                serde_json::to_string(&p.metadata)?,pipeline_revision(),max_ticks])?;
+        let id = tx.query_row(
+            "SELECT id FROM flying_machines WHERE original_sha256=?1",
+            [&p.original_sha256],
+            |r| r.get(0),
+        )?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    pub fn catalog(&self) -> Result<Catalog> {
+        let mut statement=self.connection.prepare("SELECT json_object('id',id,'name',name,'original_filename',original_filename,
+            'original_format',original_format,'original_sha256',original_sha256,'source_data_version',source_data_version,
+            'creation_date',creation_date,'source_url',source_url,'authors',json('[]'),
+            'size_x',size_x,'size_y',size_y,'size_z',size_z,'block_count',block_count,
+            'block_palette',json(block_palette),'movement_modes',json(movement_modes),
+            'thumbnail_url','','viewer_url','','original_url','','exports',json('[]'),'simulation_version','1.12.2'),json(authors)
+            FROM flying_machines ORDER BY id")?;
+        let mut rows = statement.query([])?;
+        let mut catalog = Catalog::default();
+        while let Some(row) = rows.next()? {
+            let mut machine: Machine = serde_json::from_str(&row.get::<_, String>(0)?)?;
+            let author_ids: Vec<i64> = serde_json::from_str(&row.get::<_, String>(1)?)?;
+            for id in author_ids {
+                machine.authors.push(self.connection.query_row("SELECT id,dc_username,dc_name,mc_uuid,mc_name,avatar IS NOT NULL FROM authors WHERE id=?1",[id],|r| {
+                    let has_avatar:bool=r.get(5)?;
+                    Ok(Author{id:r.get(0)?,dc_username:r.get(1)?,dc_name:r.get(2)?,mc_uuid:r.get(3)?,mc_name:r.get(4)?,
+                        avatar_url:has_avatar.then(||format!("/files/authors/{id}.webp"))})
+                }).with_context(||format!("missing author {id}"))?);
+            }
+            machine.thumbnail_url = format!("/files/{}/thumbnail.webp", machine.id);
+            machine.viewer_url = format!("/files/{}/viewer.litematic", machine.id);
+            machine.original_url =
+                format!("/files/{}/original.{}", machine.id, machine.original_format);
+            catalog.machines.push(machine);
+        }
+        Ok(catalog)
+    }
+    pub fn blobs(&self, id: i64) -> Result<Blobs> {
+        Ok(self.connection.query_row("SELECT original_file,ir,isometric,viewer,metadata_json,source_path,pipeline_revision,max_ticks FROM flying_machines WHERE id=?1",[id],|r| {
+            Ok(Blobs{original:r.get(0)?,ir:r.get(1)?,isometric:r.get(2)?,viewer:r.get(3)?,metadata:r.get(4)?,source_path:r.get(5)?,pipeline_revision:r.get(6)?,max_ticks:r.get(7)?})
+        }).with_context(||format!("unknown machine id {id}"))?)
+    }
+    pub fn prune_to(&mut self, hashes: &[String]) -> Result<()> {
+        let tx = self.connection.transaction()?;
+        tx.execute_batch("CREATE TEMP TABLE keep_hashes(hash TEXT PRIMARY KEY);")?;
+        for hash in hashes {
+            tx.execute("INSERT INTO keep_hashes VALUES(?1)", [hash])?;
+        }
+        tx.execute("DELETE FROM flying_machines WHERE original_sha256 NOT IN (SELECT hash FROM keep_hashes)",[])?;
+        tx.execute_batch("DROP TABLE keep_hashes;")?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+pub fn validate_thumbnail(bytes: &[u8]) -> Result<()> {
+    ensure!(
+        bytes.len() > 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP",
+        "thumbnail is not WebP"
+    );
+    let image = image::load_from_memory_with_format(bytes, image::ImageFormat::WebP)
+        .context("decode thumbnail")?;
+    ensure!(
+        image.width() == 640 && image.height() == 480,
+        "thumbnail must be 640x480"
+    );
+    Ok(())
+}

@@ -1,0 +1,29 @@
+{
+  "repository": "https://github.com/X-com/slimestone-AI",
+  "commit": "e568aade0f77c947aa4afe019ac428b2d134b620",
+  "files": {
+    "CMakeLists.txt": "bd5f796f4bce4880d780a39d4fc94b36177f0e801d503c93b9f4b32ad874ee81",
+    "LICENSE": "f561ee1932bfbbfdb8ec0610774b5f45996031d01ace124f4c800b9cd86d8a69",
+    "README.md": "a2decc27050996b574a2dcd52728593465efeec4dc89b9b95d58adbfed833bd7",
+    "VERIFICATION.md": "8da6f33d9d461e44427b1bfbe09076c29ef936b329a1f8e595596fb2eecc4621",
+    "src/block_registry.cpp": "9cce002529d2d69e64c3b6c04e5dcda5941698bdd32e04d4c2d271dda2b566e9",
+    "src/block_registry.h": "0c359555243e725f515ea45f262903e76514110bfe78f106f024b2ed1796dc80",
+    "src/facing.h": "d7df77f47a0b038ec4a399e24e68af26962d97182cb03ecc140f122d70bdd98b",
+    "src/json_stream.cpp": "8f1e4ff4aff4a762721cf089e5be238542cd0e254c7934ac6ae0054844e29d3a",
+    "src/json_stream.h": "186c5c4d85806c9c893601382f5ee62cdefbfd674def35bef7b3645c5beb30ff",
+    "src/main.cpp": "b990283bf535f182bbd09e980159628bb75d87176eb0866bee14d91742e51501",
+    "src/packed_pos.h": "c63f25cfb730539b146013f02b6c24a88149a8b5247e9ac4e9ebd5c82cc5f148",
+    "src/piston.cpp": "183a83fdf0b99b1e60720c9a7a608efa325f43965c9e2a58a2c91b64e4e6f6d0",
+    "src/piston.h": "7a8dbe900d48c6737b5962494e27f6366b13f428389654394022b6b814ab6a14",
+    "src/profiler.cpp": "446681a2a8b0afa2494055c2eb9a9098c5415702295587c03c2c82501f8def9f",
+    "src/profiler.h": "ed93ceb18086304d70c0e7c968bb85a7ae70615f33bc075f2e5a1fb3731b0ea3",
+    "src/sim_event_log.cpp": "821915fcc8637e1a7de9b1e04ecf34796c1334ffd55ab0f15b28c93b9fe6ff6f",
+    "src/sim_event_log.h": "9e0384bfc4cdb5f1b57556fe964b8f7ef7abe779e6a0220f201566097ed368d8",
+    "src/simulator.cpp": "3f43debee3801d281a042363c3bd99749fdc7c6cb47459e11b001c555aa1e667",
+    "src/simulator.h": "cc7f5a37cbb316e4484deb721a0d4181a7ef09349dcc250ee02b43f9b26cbe08",
+    "src/trace.cpp": "4911cce3d98c3fcac7c4df3ee759e3ccf7dca069cc6157eb3f680861ffb8f3f2",
+    "src/trace.h": "4b21af230735d2c932e120c63ff17f649a4fd109b7f479a3062dd0247dd49dec",
+    "src/world.cpp": "062a496466ab1df02757a171431317ed923d17b985b05aef67852389b1fe8219",
+    "src/world.h": "626edb2b3a3642c3b27d4d09e806c51fa5e791e1b58ea9fac28e8bf4709d15e9"
+  }
+}

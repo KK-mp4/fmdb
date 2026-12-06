@@ -1,0 +1,29 @@
+{
+  "name": "fmdb",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@11.20.0",
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build:wasm": "wasm-pack build crates/fmdb-web --target web --out-dir ../../web/pkg --release",
+    "build:web": "vite build",
+    "build": "pnpm build:wasm && pnpm build:web && cargo run --release --locked -p fmdb-native -- build-site",
+    "assets": "node scripts/assets.mjs",
+    "test:browser": "playwright test",
+    "package:vercel": "node scripts/vercel.mjs"
+  },
+  "dependencies": {
+    "schematic-renderer": "1.6.1",
+    "three": "0.184.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.57.0",
+    "@types/three": "0.184.0",
+    "fflate": "0.8.2",
+    "typescript": "5.9.3",
+    "vite": "6.4.1",
+    "vite-plugin-wasm": "3.5.0"
+  }
+}

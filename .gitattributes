@@ -1,0 +1,8 @@
+* text=auto eol=lf
+*.sqlite3 binary
+*.schematic binary
+*.schem binary
+*.litematic binary
+*.webp binary
+*.zip binary
+vendor/simulator/upstream/** -text

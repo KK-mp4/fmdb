@@ -1,0 +1,291 @@
+use anyhow::{bail, ensure, Context, Result};
+use clap::{Parser, Subcommand};
+use fmdb_native::{archive::Archive, export, import, site};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+#[derive(Parser)]
+#[command(
+    name = "fmdb",
+    version,
+    about = "GitOps archive for Minecraft Java flying machines"
+)]
+struct Cli {
+    #[arg(long, global = true, default_value = "data/fmdb.sqlite3")]
+    db: PathBuf,
+    #[command(subcommand)]
+    command: Commands,
+}
+#[derive(Subcommand)]
+enum Commands {
+    /// Import successes atomically per machine; report and skip failed machines.
+    Import {
+        directory: PathBuf,
+        #[arg(long, default_value_t = 6000)]
+        max_ticks: u32,
+    },
+    /// Match the database exactly to the source directory. A failure changes nothing.
+    Sync {
+        directory: PathBuf,
+        #[arg(long, default_value_t = 6000)]
+        max_ticks: u32,
+    },
+    /// Recompute all source-derived fields and check database integrity.
+    Verify {
+        #[arg(default_value = "catalog")]
+        directory: PathBuf,
+        #[arg(long)]
+        skip_render: bool,
+    },
+    /// Analyze without database changes or thumbnail generation.
+    Analyze {
+        path: PathBuf,
+        #[arg(long, default_value_t = 6000)]
+        max_ticks: u32,
+    },
+    /// Export a normalized record, rejecting lossy or unverified conversions.
+    Export {
+        id: i64,
+        #[arg(long)]
+        mc_version: String,
+        #[arg(long)]
+        format: String,
+        #[arg(long)]
+        output: PathBuf,
+    },
+    /// Extract static data into the already-built website (or a development public directory).
+    BuildSite {
+        #[arg(long, default_value = "dist")]
+        out: PathBuf,
+    },
+    /// Print the metadata catalog, optionally applying a GraphQL filter object.
+    List {
+        #[arg(long, default_value = "{}")]
+        filter: String,
+    },
+    /// Prepare checksum-pinned official vanilla assets.
+    Assets {
+        #[command(subcommand)]
+        command: AssetsCommand,
+    },
+    /// Fetch and validate upstream simulator changes before replacing the pinned copy.
+    Simulator {
+        #[command(subcommand)]
+        command: SimulatorCommand,
+    },
+}
+#[derive(Subcommand)]
+enum AssetsCommand {
+    Prepare,
+}
+#[derive(Subcommand)]
+enum SimulatorCommand {
+    Update {
+        #[arg(long, default_value = "main")]
+        r#ref: String,
+    },
+}
+
+fn existing(path: &Path) -> Result<Archive> {
+    ensure!(
+        path.is_file(),
+        "database does not exist: {}; import or sync first",
+        path.display()
+    );
+    Archive::read_only(path)
+}
+fn report(report: &import::ImportReport) -> Result<()> {
+    println!(
+        "{} imported, {} rejected",
+        report.imported,
+        report.failed.len()
+    );
+    ensure!(
+        report.failed.is_empty(),
+        "one or more machines failed; no partial records were stored"
+    );
+    Ok(())
+}
+
+fn sync(database: &Path, directory: &Path, max_ticks: u32) -> Result<()> {
+    let parent = database
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    std::fs::create_dir_all(parent)?;
+    let temp = tempfile::NamedTempFile::new_in(parent)?;
+    if database.exists() {
+        let current = existing(database)?;
+        current
+            .connection
+            .backup(rusqlite::DatabaseName::Main, temp.path(), None)?;
+    }
+    let mut candidate = Archive::open(temp.path())?;
+    let imported = import::import_directory(&mut candidate, directory, max_ticks)?;
+    report(&imported)?;
+    candidate.prune_to(&imported.hashes)?;
+    drop(candidate);
+    temp.persist(database)
+        .context("replace archive after successful sync")?;
+    Ok(())
+}
+
+fn update_simulator(reference: &str) -> Result<()> {
+    let root = fmdb_native::project_root().canonicalize()?;
+    let parent = root.join("vendor/simulator").canonicalize()?;
+    ensure!(
+        parent.starts_with(&root),
+        "simulator directory escapes project root"
+    );
+    let incoming = tempfile::Builder::new()
+        .prefix(".update-")
+        .tempdir_in(&parent)?;
+    let upstream = incoming.path().join("upstream");
+    ensure!(
+        Command::new("python")
+            .arg(root.join("scripts/vendor_simulator.py"))
+            .arg("--ref")
+            .arg(reference)
+            .arg("--output")
+            .arg(&upstream)
+            .status()?
+            .success(),
+        "upstream fetch failed"
+    );
+    ensure!(
+        Command::new("cargo")
+            .args(["test", "--workspace", "--locked"])
+            .env("FMDB_SIMULATOR_SOURCE", &upstream)
+            .current_dir(&root)
+            .status()?
+            .success(),
+        "candidate simulator failed regression checks; pinned sources are unchanged"
+    );
+    let current = parent.join("upstream");
+    let previous = incoming.path().join("previous");
+    ensure!(
+        current.canonicalize()?.starts_with(&parent)
+            && incoming.path().canonicalize()?.starts_with(&parent),
+        "unsafe simulator replacement path"
+    );
+    std::fs::rename(&current, &previous)?;
+    if let Err(error) = std::fs::rename(&upstream, &current) {
+        std::fs::rename(&previous, &current)?;
+        return Err(error.into());
+    }
+    let lock = std::fs::read(incoming.path().join("upstream.lock.json"))?;
+    if let Err(error) = fmdb_native::write_atomic(&parent.join("upstream.lock.json"), &lock) {
+        std::fs::rename(&current, &upstream)?;
+        std::fs::rename(&previous, &current)?;
+        return Err(error);
+    }
+    println!("Simulator updated; review and commit sources and upstream.lock.json, then resync the archive.");
+    Ok(())
+}
+
+fn run() -> Result<()> {
+    let cli = Cli::parse();
+    match cli.command {
+        Commands::Import {
+            directory,
+            max_ticks,
+        } => {
+            let mut archive = Archive::open(&cli.db)?;
+            report(&import::import_directory(
+                &mut archive,
+                &directory,
+                max_ticks,
+            )?)
+        }
+        Commands::Sync {
+            directory,
+            max_ticks,
+        } => sync(&cli.db, &directory, max_ticks),
+        Commands::Verify {
+            directory,
+            skip_render,
+        } => import::verify(&existing(&cli.db)?, &directory, !skip_render),
+        Commands::Analyze { path, max_ticks } => {
+            let paths = if path.is_dir() {
+                import::sources(&path)?
+            } else {
+                vec![path.clone()]
+            };
+            let root = if path.is_dir() {
+                path.clone()
+            } else {
+                path.parent().unwrap_or(Path::new(".")).to_owned()
+            };
+            let mut failed = false;
+            for file in paths {
+                match import::prepare(&file, &root, max_ticks) {
+                    Ok(p) => println!(
+                        "{}",
+                        serde_json::json!({"path":file,"accepted":true,"block_count":p.blocks.len(),"dimensions":p.dimensions,"movement_modes":p.modes})
+                    ),
+                    Err(error) => {
+                        failed = true;
+                        println!(
+                            "{}",
+                            serde_json::json!({"path":file,"accepted":false,"error":format!("{error:#}")})
+                        );
+                    }
+                }
+            }
+            if failed {
+                bail!("one or more sources were rejected");
+            }
+            Ok(())
+        }
+        Commands::Export {
+            id,
+            mc_version,
+            format,
+            output,
+        } => {
+            let archive = existing(&cli.db)?;
+            let source = nucleation::formats::snapshot::from_snapshot(&archive.blobs(id)?.ir)?;
+            fmdb_native::write_atomic(
+                &output,
+                &export::verified_export(&source, &mc_version, &format)?,
+            )?;
+            println!(
+                "Exported #{id} for Minecraft {mc_version} to {}",
+                output.display()
+            );
+            Ok(())
+        }
+        Commands::BuildSite { out } => site::build(&existing(&cli.db)?, &out),
+        Commands::List { filter } => {
+            let filter = fmdb_core::MachineFilter::parse(&filter)?;
+            let mut catalog = existing(&cli.db)?.catalog()?;
+            catalog.machines.retain(|m| filter.matches(m));
+            println!("{}", serde_json::to_string_pretty(&catalog)?);
+            Ok(())
+        }
+        Commands::Assets {
+            command: AssetsCommand::Prepare,
+        } => {
+            ensure!(
+                Command::new("node")
+                    .arg(fmdb_native::project_root().join("scripts/assets.mjs"))
+                    .current_dir(fmdb_native::project_root())
+                    .status()?
+                    .success(),
+                "asset preparation failed"
+            );
+            Ok(())
+        }
+        Commands::Simulator {
+            command: SimulatorCommand::Update { r#ref },
+        } => update_simulator(&r#ref),
+    }
+}
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("error: {error:#}");
+        std::process::exit(1);
+    }
+}

@@ -133,10 +133,12 @@ impl AssumedMcjeVersionSupport {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Author {
     pub id: i64,
-    pub dc_username: String,
+    pub dc_username: Option<String>,
     pub dc_name: Option<String>,
     pub mc_uuid: Option<String>,
     pub mc_name: Option<String>,
+    pub youtube_name: Option<String>,
+    pub youtube_username: Option<String>,
     pub avatar_url: Option<String>,
 }
 

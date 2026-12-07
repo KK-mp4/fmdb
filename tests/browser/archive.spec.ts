@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import type { AssumedMcjeVersionSupport, Catalog } from '../../web/types';
+import type { AssumedMcjeVersionSupport, Author, Catalog } from '../../web/types';
 import { expectProgrammerArtTextures, expectVanillaTweaksModels } from './resource-pack';
 
 async function visibleGeometry(page: Page) {
@@ -39,6 +39,35 @@ test('catalog, Rust filters, thumbnails, and versioned files load from static ho
   await expect(page.getByText('Pinhole size · 2 blocks', { exact: true })).toBeVisible();
   await expect(page.locator('dt:has-text("Minimal push limit") + dd')).toHaveText('4');
   await expect(page.locator('dt:has-text("Assumed MCJE version support") + dd')).toHaveText('1.11+');
+});
+
+test('author names follow profile priority and detail avatars use custom and default WebPs', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const machine = catalog.machines.find(entry => entry.id === 21)!;
+  const customAvatar = machine.authors[0].avatar_url!;
+  expect(customAvatar).toBeTruthy();
+  const names = ['YouTube name', 'Discord name', 'Minecraft name', '@youtube', 'discord.user', 'minecraft-uuid'];
+  machine.authors = names.map((_, index): Author => ({
+    id: index,
+    youtube_name: index === 0 ? names[0] : ' ',
+    dc_name: index <= 1 ? names[1] : null,
+    mc_name: index <= 2 ? names[2] : null,
+    youtube_username: index <= 3 ? names[3] : null,
+    dc_username: index <= 4 ? names[4] : null,
+    mc_uuid: names[5],
+    avatar_url: index === 0 ? customAvatar : null,
+  }));
+  await page.route('**/catalog.json', route => route.fulfill({ json: catalog }));
+  await page.goto('/');
+  await expect(page.locator('.machine-card', { has: page.locator('h3 a[href="?id=21"]') }).locator('.card-author'))
+    .toHaveText(names.join(', '));
+  await page.goto('/?id=21');
+  await expect(page.locator('.author p')).toHaveText(names);
+  const avatars = page.locator('.author img');
+  await expect(avatars.first()).toHaveAttribute('src', customAvatar);
+  await expect(avatars.nth(1)).toHaveAttribute('src', /default-avatar.*\.webp$/);
+  await expect.poll(() => avatars.evaluateAll(images => images.map(image => (image as HTMLImageElement).naturalWidth)))
+    .toEqual(names.map(() => 16));
 });
 
 test('live previews use Programmer Art and retain it after reloading', async ({ page }) => {

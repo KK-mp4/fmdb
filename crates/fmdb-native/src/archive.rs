@@ -1,10 +1,10 @@
-use crate::import::{Metadata, Prepared};
+use crate::import::{AuthorProfile, Metadata, Prepared};
 use anyhow::{ensure, Context, Result};
 use fmdb_core::{Author, Catalog, Machine};
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use std::path::Path;
 
-const SCHEMA_VERSION: i32 = 4;
+const SCHEMA_VERSION: i32 = 5;
 
 pub struct Archive {
     pub connection: Connection,
@@ -26,7 +26,6 @@ pub(crate) struct ImportState {
     pub source_path: String,
     pub pipeline_revision: String,
     pub max_ticks: u32,
-    pub metadata_sha256: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -70,8 +69,12 @@ pub fn pipeline_revision() -> String {
         content.extend(lock);
     }
     let revision = crate::sha256(&content);
-    // Preserve the existing revision for the equivalent split-out preparation pipeline.
-    if revision == "233dff670765c7c33a0683d4bcb06a09d9d001b64b9efcb2456f3cafd169a6fc" {
+    // These hashes differ only in equivalent preparation code or author metadata.
+    if matches!(
+        revision.as_str(),
+        "233dff670765c7c33a0683d4bcb06a09d9d001b64b9efcb2456f3cafd169a6fc"
+            | "a508e45abc251350430187c2878c715a4988d5e9cc3b1ab6ca7523c5e6dc220a"
+    ) {
         return "3a9edd17bdac16045ec78b88868e3bee5a5bbb9409a962ae96271cd0c062f2f4".into();
     }
     revision
@@ -124,6 +127,9 @@ impl Archive {
         if version < 4 {
             tx.execute_batch(include_str!("../../../migrations/004_metadata_sha256.sql"))?;
         }
+        if version < 5 {
+            tx.execute_batch(include_str!("../../../migrations/005_author_profiles.sql"))?;
+        }
         tx.commit()?;
         Ok(Self {
             connection,
@@ -145,7 +151,7 @@ impl Archive {
         Ok(self
             .connection
             .query_row(
-                "SELECT id, source_path, pipeline_revision, max_ticks, metadata_sha256
+                "SELECT id, source_path, pipeline_revision, max_ticks
                  FROM flying_machines WHERE original_sha256=?1",
                 [hash],
                 |row| {
@@ -154,7 +160,6 @@ impl Archive {
                         source_path: row.get(1)?,
                         pipeline_revision: row.get(2)?,
                         max_ticks: row.get(3)?,
-                        metadata_sha256: row.get(4)?,
                     })
                 },
             )
@@ -188,13 +193,16 @@ impl Archive {
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let previous: String = tx.query_row(
-            "SELECT metadata_json FROM flying_machines WHERE id=?1 AND source_path=?2",
-            params![id, source_path],
-            |row| row.get(0),
-        )?;
-        let json = serde_json::to_string(metadata)?;
-        let changed = previous != json;
+        let (previous_metadata, previous_authors, previous_hash): (String, String, Option<String>) =
+            tx.query_row(
+                "SELECT metadata_json, json(authors), metadata_sha256
+             FROM flying_machines WHERE id=?1 AND source_path=?2",
+                params![id, source_path],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+        let metadata_json = serde_json::to_string(metadata)?;
+        let authors_json = store_author_ids(&tx, metadata)?;
+        let changed = previous_metadata != metadata_json || previous_authors != authors_json;
         if changed {
             tx.execute(
                 "UPDATE flying_machines
@@ -202,15 +210,15 @@ impl Archive {
                      metadata_json=?4, metadata_sha256=?5
                  WHERE id=?6",
                 params![
-                    author_ids(&tx, metadata)?,
+                    authors_json,
                     metadata.timestamp()?,
                     metadata.source_url,
-                    json,
+                    metadata_json,
                     hash,
                     id,
                 ],
             )?;
-        } else {
+        } else if previous_hash.as_deref() != Some(hash) {
             tx.execute(
                 "UPDATE flying_machines SET metadata_sha256=?1 WHERE id=?2",
                 params![hash, id],
@@ -237,7 +245,9 @@ impl Archive {
             !p.modes.is_empty(),
             "cannot store a machine without verified movement"
         );
-        let tx = self.connection.transaction()?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute("INSERT INTO flying_machines(name,original_filename,original_format,original_sha256,source_path,source_data_version,
             original_file,ir,isometric,viewer,authors,creation_date,source_url,block_palette,movement_modes,size_x,size_y,size_z,
             block_count,metadata_json,pipeline_revision,max_ticks,assumed_mcje_version_support,metadata_sha256)
@@ -250,7 +260,7 @@ impl Archive {
             block_count=excluded.block_count,metadata_json=excluded.metadata_json,pipeline_revision=excluded.pipeline_revision,max_ticks=excluded.max_ticks,
             assumed_mcje_version_support=excluded.assumed_mcje_version_support,metadata_sha256=excluded.metadata_sha256",
             params![p.name,p.original_filename,p.original_format,p.original_sha256,p.source_path,p.source_data_version,p.original,p.ir,webp,p.viewer,
-                author_ids(&tx, &p.metadata)?,p.metadata.timestamp()?,p.metadata.source_url,serde_json::to_string(&p.palette)?,
+                store_author_ids(&tx, &p.metadata)?,p.metadata.timestamp()?,p.metadata.source_url,serde_json::to_string(&p.palette)?,
                 serde_json::to_string(&p.modes)?,p.dimensions[0],p.dimensions[1],p.dimensions[2],p.blocks.len() as u32,
                 serde_json::to_string(&p.metadata)?,revision,max_ticks,p.assumed_mcje_version_support.as_str(),metadata_sha256])?;
         let id = tx.query_row(
@@ -276,6 +286,11 @@ impl Archive {
             'block_palette',json(block_palette),'movement_modes',json(movement_modes),
             'thumbnail_url','','viewer_url','','original_url','','exports',json('[]'),'simulation_version','1.12.2'),json(authors)
             FROM flying_machines ORDER BY id"))?;
+        let youtube_columns = author_youtube_columns(self.schema_version);
+        let mut author = self.connection.prepare(&format!(
+            "SELECT dc_username, dc_name, mc_uuid, mc_name, {youtube_columns}, avatar IS NOT NULL
+             FROM authors WHERE id=?1"
+        ))?;
         let mut rows = statement.query([])?;
         let mut catalog = Catalog::default();
         while let Some(row) = rows.next()? {
@@ -283,11 +298,22 @@ impl Archive {
             machine.minimal_push_limit = fmdb_core::minimal_push_limit(&machine.movement_modes);
             let author_ids: Vec<i64> = serde_json::from_str(&row.get::<_, String>(1)?)?;
             for id in author_ids {
-                machine.authors.push(self.connection.query_row("SELECT id,dc_username,dc_name,mc_uuid,mc_name,avatar IS NOT NULL FROM authors WHERE id=?1",[id],|r| {
-                    let has_avatar:bool=r.get(5)?;
-                    Ok(Author{id:r.get(0)?,dc_username:r.get(1)?,dc_name:r.get(2)?,mc_uuid:r.get(3)?,mc_name:r.get(4)?,
-                        avatar_url:has_avatar.then(||format!("/files/authors/{id}.webp"))})
-                }).with_context(||format!("missing author {id}"))?);
+                let profile = author
+                    .query_row([id], |row| {
+                        let has_avatar: bool = row.get(6)?;
+                        Ok(Author {
+                            id,
+                            dc_username: row.get(0)?,
+                            dc_name: row.get(1)?,
+                            mc_uuid: row.get(2)?,
+                            mc_name: row.get(3)?,
+                            youtube_name: row.get(4)?,
+                            youtube_username: row.get(5)?,
+                            avatar_url: has_avatar.then(|| format!("/files/authors/{id}.webp")),
+                        })
+                    })
+                    .with_context(|| format!("missing author {id}"))?;
+                machine.authors.push(profile);
             }
             machine.thumbnail_url = format!("/files/{}/thumbnail.webp", machine.id);
             machine.viewer_url = format!("/files/{}/viewer.litematic", machine.id);
@@ -296,6 +322,18 @@ impl Archive {
             catalog.machines.push(machine);
         }
         Ok(catalog)
+    }
+    pub(crate) fn resolve_author_ids(&self, metadata: &Metadata) -> Result<Vec<i64>> {
+        let mut ids = Vec::new();
+        for input in &metadata.authors {
+            let profile = input.profile();
+            let id = match_author(&self.connection, self.schema_version, &profile)?
+                .with_context(|| format!("no author matches {profile:?}"))?;
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        Ok(ids)
     }
     pub fn timeline_events(&self) -> Result<Vec<TimelineEvent>> {
         if self.schema_version < 3 {
@@ -334,18 +372,83 @@ impl Archive {
     }
 }
 
-fn author_ids(tx: &Transaction<'_>, metadata: &Metadata) -> Result<String> {
+fn author_youtube_columns(schema_version: i32) -> &'static str {
+    if schema_version >= 5 {
+        "youtube_name, youtube_username"
+    } else {
+        "NULL AS youtube_name, NULL AS youtube_username"
+    }
+}
+
+fn match_author(
+    connection: &Connection,
+    schema_version: i32,
+    profile: &AuthorProfile,
+) -> Result<Option<i64>> {
+    profile.validate()?;
+    let youtube_columns = author_youtube_columns(schema_version);
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT id FROM (SELECT id, dc_username, dc_name, mc_name, {youtube_columns} FROM authors)
+         WHERE dc_username=?1 OR dc_name=?2 OR mc_name=?3 OR youtube_name=?4 OR youtube_username=?5
+         ORDER BY id LIMIT 2"
+    ))?;
+    let mut rows = statement.query(params![
+        profile.dc_username,
+        profile.dc_name,
+        profile.mc_name,
+        profile.youtube_name,
+        profile.youtube_username,
+    ])?;
+    let first = rows.next()?.map(|row| row.get::<_, i64>(0)).transpose()?;
+    if let (Some(first), Some(second)) = (first, rows.next()?) {
+        let second: i64 = second.get(0)?;
+        anyhow::bail!("more than one author matches {profile:?} (IDs {first} and {second})");
+    }
+    Ok(first)
+}
+
+fn store_author_ids(tx: &Transaction<'_>, metadata: &Metadata) -> Result<String> {
     let mut ids = Vec::new();
-    for username in metadata.usernames()? {
-        tx.execute(
-            "INSERT INTO authors(dc_username) VALUES(?1) ON CONFLICT(dc_username) DO NOTHING",
-            [&username],
-        )?;
-        ids.push(tx.query_row(
-            "SELECT id FROM authors WHERE dc_username=?1",
-            [&username],
-            |r| r.get::<_, i64>(0),
-        )?);
+    for input in &metadata.authors {
+        let profile = input.profile();
+        let values = params![
+            profile.dc_username,
+            profile.dc_name,
+            profile.mc_name,
+            profile.youtube_name,
+            profile.youtube_username,
+        ];
+        let id = if let Some(id) = match_author(tx, SCHEMA_VERSION, &profile)? {
+            tx.execute(
+                "UPDATE authors SET dc_username=coalesce(dc_username,?1), dc_name=coalesce(dc_name,?2),
+                    mc_name=coalesce(mc_name,?3), youtube_name=coalesce(youtube_name,?4),
+                    youtube_username=coalesce(youtube_username,?5)
+                 WHERE id=?6 AND (
+                    (dc_username IS NULL AND ?1 IS NOT NULL) OR (dc_name IS NULL AND ?2 IS NOT NULL)
+                    OR (mc_name IS NULL AND ?3 IS NOT NULL) OR (youtube_name IS NULL AND ?4 IS NOT NULL)
+                    OR (youtube_username IS NULL AND ?5 IS NOT NULL)
+                 )",
+                params![
+                    profile.dc_username,
+                    profile.dc_name,
+                    profile.mc_name,
+                    profile.youtube_name,
+                    profile.youtube_username,
+                    id,
+                ],
+            )?;
+            id
+        } else {
+            tx.execute(
+                "INSERT INTO authors(dc_username, dc_name, mc_name, youtube_name, youtube_username)
+                 VALUES(?1, ?2, ?3, ?4, ?5)",
+                values,
+            )?;
+            tx.last_insert_rowid()
+        };
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
     }
     Ok(serde_json::to_string(&ids)?)
 }

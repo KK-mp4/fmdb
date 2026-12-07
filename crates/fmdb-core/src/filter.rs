@@ -130,7 +130,10 @@ fn field_type(kind: Kind, field: &str) -> Result<FieldType> {
         (Kind::Author, "id")
         | (Kind::Mode, "x" | "y" | "z" | "cycle_gt" | "pinhole_size" | "minimal_push_limit")
         | (Kind::Palette, "count") => Integer,
-        (Kind::Author, "dc_username" | "dc_name" | "mc_uuid" | "mc_name")
+        (
+            Kind::Author,
+            "dc_username" | "dc_name" | "mc_uuid" | "mc_name" | "youtube_name" | "youtube_username",
+        )
         | (Kind::Palette, "block") => Text,
         (Kind::Mode, "transformation_mask") => Mask,
         _ => bail!("unknown filter field '{field}'"),

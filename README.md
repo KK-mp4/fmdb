@@ -50,12 +50,18 @@ An optional same-stem `.json` sidecar accepts:
 }
 ```
 
-Authors may also be username strings. All fields and the entire sidecar may be
-missing. No authors, timestamps, or URLs are inferred from embedded schematic
-credits or filesystem dates. Display names are generated from verified movement modes,
-orientation and the fastest Manhattan speed at 20 ticks per second; machines with
-movement along multiple axes in a single mode are labeled diagonal. Dates
-must include a timezone; RFC 3339 is also accepted. SQLite stores UTC seconds.
+Each author may be a Discord username string or an object with at least one of
+`youtube_name`, `dc_name`, `mc_name`, `youtube_username`, and `dc_username`.
+The importer matches exact values in the corresponding SQLite columns. If the
+fields match more than one author, the import fails for that schematic. A unique
+match reuses the author and fills missing fields from the sidecar. If none match,
+the importer creates an author from the supplied fields. The sidecar and its
+top-level fields are optional. No authors, timestamps, or URLs are inferred from
+embedded schematic credits or filesystem dates. Machine names are generated from
+verified movement modes, orientation, and the fastest Manhattan speed at 20 ticks
+per second. Machines with movement along multiple axes in a single mode are
+labeled diagonal. Dates must include a timezone. RFC 3339 is also accepted.
+SQLite stores UTC seconds.
 
 ```sh
 cargo run -p fmdb-native -- import catalog

@@ -1,5 +1,6 @@
 import init, { filter_ids } from './pkg/fmdb_web.js';
-import { assumedMcjeVersions, type Catalog, type Machine, type MovementMode, type TimelineEvent } from './types';
+import defaultAvatarUrl from './default-avatar.webp?no-inline';
+import { assumedMcjeVersions, type Author, type Catalog, type Machine, type MovementMode, type TimelineEvent } from './types';
 import { mountViewer } from './viewer';
 import './style.css';
 
@@ -46,7 +47,11 @@ function publish() { window.fmdbState = { ready: true, visibleIds: [...visibleId
 const dimensions = (m: Machine) => `${m.size_x} × ${m.size_y} × ${m.size_z}`;
 const signed = (v: number) => `${v >= 0 ? '+' : ''}${v}`;
 const vector = (m: MovementMode) => `(${signed(m.x)}, ${signed(m.y)}, ${signed(m.z)})`;
-const authors = (m: Machine) => m.authors.map(a => a.dc_name || a.dc_username).join(', ') || 'Unknown author';
+function authorName(author: Author) {
+  const names = [author.youtube_name, author.dc_name, author.mc_name, author.youtube_username, author.dc_username, author.mc_uuid];
+  return names.find(name => name?.trim())?.trim() || 'Unknown author';
+}
+const authors = (m: Machine) => m.authors.map(authorName).join(', ') || 'Unknown author';
 const population = (mask: number) => BigInt(mask).toString(2).replaceAll('0', '').length;
 const speed = (mode: MovementMode) => 20 * (Math.abs(mode.x) + Math.abs(mode.y) + Math.abs(mode.z)) / mode.cycle_gt;
 const formatSpeed = (value: number) => String(Number(value.toFixed(3)));
@@ -208,11 +213,13 @@ function statistics(machine: Machine) {
   if (!machine.authors.length) aside.append(el('p', 'muted', 'Unknown'));
   for (const author of machine.authors) {
     const item = el('div', 'author');
-    if (author.avatar_url) { const image = el('img'); image.src = author.avatar_url; image.alt = ''; image.width = 32; image.height = 32; item.append(image); }
-    const info = el('div'); info.append(el('p', '', author.dc_name || author.dc_username));
-    if (author.dc_name) info.append(el('p', 'muted small', author.dc_username));
-    if (author.mc_name || author.mc_uuid) info.append(el('p', 'muted small', author.mc_name || author.mc_uuid!));
-    item.append(info); aside.append(item);
+    const image = el('img');
+    image.src = author.avatar_url || defaultAvatarUrl;
+    image.alt = '';
+    image.width = 28;
+    image.height = 28;
+    item.append(image, el('p', '', authorName(author)));
+    aside.append(item);
   }
   if (machine.source_url) { const source = link('Original source ↗', machine.source_url); source.target = '_blank'; source.rel = 'noopener noreferrer'; aside.append(source); }
   aside.append(el('h2', 'eyebrow', 'Movement modes'));

@@ -22,10 +22,60 @@ pub enum AuthorInput {
     Username(String),
     Profile(AuthorProfile),
 }
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+
+impl AuthorInput {
+    pub(crate) fn profile(&self) -> AuthorProfile {
+        match self {
+            Self::Username(username) => AuthorProfile {
+                dc_username: Some(username.clone()),
+                ..AuthorProfile::default()
+            },
+            Self::Profile(profile) => profile.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct AuthorProfile {
-    pub dc_username: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dc_username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dc_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mc_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub youtube_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub youtube_username: Option<String>,
+}
+
+impl AuthorProfile {
+    pub(crate) fn validate(&self) -> Result<()> {
+        let fields = [
+            ("dc_username", &self.dc_username),
+            ("dc_name", &self.dc_name),
+            ("mc_name", &self.mc_name),
+            ("youtube_name", &self.youtube_name),
+            ("youtube_username", &self.youtube_username),
+        ];
+        ensure!(
+            fields.iter().any(|(_, value)| value.is_some()),
+            "author must specify at least one identity field"
+        );
+        for (field, value) in fields {
+            if let Some(value) = value {
+                ensure!(
+                    !value.is_empty()
+                        && value.trim() == value
+                        && !value.chars().any(char::is_control)
+                        && (field != "dc_username" || value.len() <= 64),
+                    "invalid author {field}"
+                );
+            }
+        }
+        Ok(())
+    }
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -36,27 +86,6 @@ pub struct Metadata {
     pub source_url: Option<String>,
 }
 impl Metadata {
-    pub fn usernames(&self) -> Result<Vec<String>> {
-        let mut seen = BTreeSet::new();
-        let mut names = Vec::new();
-        for author in &self.authors {
-            let name = match author {
-                AuthorInput::Username(x) => x,
-                AuthorInput::Profile(x) => &x.dc_username,
-            };
-            ensure!(
-                !name.is_empty()
-                    && name.len() <= 64
-                    && name.trim() == name
-                    && !name.chars().any(char::is_control),
-                "invalid Discord username"
-            );
-            if seen.insert(name.clone()) {
-                names.push(name.clone());
-            }
-        }
-        Ok(names)
-    }
     pub fn timestamp(&self) -> Result<Option<i64>> {
         self.creation_date.as_ref().map(|s| {
             let legacy=format_description!("[year]-[month]-[day] [hour]:[minute]:[second][offset_hour sign:mandatory]:[offset_minute]");
@@ -66,7 +95,9 @@ impl Metadata {
         }).transpose()
     }
     pub fn validate(&self) -> Result<()> {
-        self.usernames()?;
+        for author in &self.authors {
+            author.profile().validate()?;
+        }
         self.timestamp()?;
         if let Some(url) = &self.source_url {
             let url = reqwest::Url::parse(url).context("invalid source_url")?;
@@ -225,10 +256,6 @@ pub fn import_directory(
                     && record.pipeline_revision == revision
                     && record.max_ticks == max_ticks
             }) {
-                if existing.metadata_sha256.as_deref() == Some(metadata_sha256.as_str()) {
-                    seen.insert(hash.clone());
-                    return Ok((hash, ImportOutcome::Unchanged));
-                }
                 let metadata = sidecar.parse()?;
                 seen.insert(hash.clone());
                 let changed = archive.update_metadata(
@@ -349,13 +376,9 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
                 && machine.source_url == prepared.metadata.source_url,
             "source metadata mismatch"
         );
-        let authors: Vec<_> = machine
-            .authors
-            .iter()
-            .map(|a| a.dc_username.clone())
-            .collect();
+        let authors: Vec<_> = machine.authors.iter().map(|a| a.id).collect();
         ensure!(
-            authors == prepared.metadata.usernames()?,
+            authors == archive.resolve_author_ids(&prepared.metadata)?,
             "author metadata mismatch"
         );
         ensure!(
@@ -416,7 +439,7 @@ mod tests {
     fn sidecar_formats_and_dates() {
         let a:Metadata=serde_json::from_str(r#"{"authors":[{"dc_username":"skyepk"},"skyepk"],"creation_date":"2022-04-24 04:17:00+03:00"}"#).unwrap();
         a.validate().unwrap();
-        assert_eq!(a.usernames().unwrap(), vec!["skyepk"]);
+        assert_eq!(a.authors[0].profile(), a.authors[1].profile());
         let b: Metadata =
             serde_json::from_str(r#"{"creation_date":"2022-04-24T01:17:00Z"}"#).unwrap();
         assert_eq!(a.timestamp().unwrap(), b.timestamp().unwrap());

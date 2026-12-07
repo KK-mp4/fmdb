@@ -6,7 +6,7 @@ use serde_json::Value;
 #[derive(Debug, Clone, Copy)]
 enum Kind {
     Machine,
-    Author,
+    Designer,
     Mode,
     Palette,
 }
@@ -124,15 +124,16 @@ fn field_type(kind: Kind, field: &str) -> Result<FieldType> {
             | "simulation_version"
             | "assumed_mcje_version_support",
         ) => Text,
-        (Kind::Machine, "authors") => Collection(Kind::Author),
+        (Kind::Machine, "designers") => Collection(Kind::Designer),
         (Kind::Machine, "movement_modes") => Collection(Kind::Mode),
         (Kind::Machine, "block_palette") => Collection(Kind::Palette),
-        (Kind::Author, "id")
+        (Kind::Designer, "id")
         | (Kind::Mode, "x" | "y" | "z" | "cycle_gt" | "pinhole_size" | "minimal_push_limit")
         | (Kind::Palette, "count") => Integer,
         (
-            Kind::Author,
-            "dc_username" | "dc_name" | "mc_uuid" | "mc_name" | "youtube_name" | "youtube_username",
+            Kind::Designer,
+            "dc_username" | "dc_user_id" | "dc_name" | "mc_uuid" | "mc_name" | "youtube_name"
+            | "youtube_username",
         )
         | (Kind::Palette, "block") => Text,
         (Kind::Mode, "transformation_mask") => Mask,
@@ -162,6 +163,10 @@ fn compile(value: &Value, kind: Kind) -> Result<Expr> {
         } else if key == "not" {
             nodes.push(Expr::Not(Box::new(compile(value, kind)?)));
         } else {
+            let key = match (kind, key.as_str()) {
+                (Kind::Machine, "authors") => "designers",
+                (_, key) => key,
+            };
             let ty = field_type(kind, key)?;
             let conditions = value
                 .as_object()
@@ -177,7 +182,7 @@ fn compile(value: &Value, kind: Kind) -> Result<Expr> {
                         "unknown collection predicate '{quantifier}'"
                     );
                     nodes.push(Expr::Collection(
-                        key.clone(),
+                        key.to_owned(),
                         quantifier.clone(),
                         Box::new(compile(predicate, nested)?),
                     ));
@@ -210,7 +215,7 @@ fn compile(value: &Value, kind: Kind) -> Result<Expr> {
                 ensure!(valid, "invalid operator or value for '{key}.{operator}'");
                 comparisons.push((operator.clone(), operand.clone()));
             }
-            nodes.push(Expr::Compare(key.clone(), comparisons));
+            nodes.push(Expr::Compare(key.to_owned(), comparisons));
         }
     }
     Ok(Expr::And(nodes))
@@ -287,14 +292,14 @@ mod tests {
     }
     #[test]
     fn boolean_and_empty_collection_semantics() {
-        let f = MachineFilter::parse("{ or: [{name: {contains: \"slime\"}}, {authors: {none: {dc_username: {eq: \"a\"}}}}] }").unwrap();
+        let f = MachineFilter::parse("{ or: [{name: {contains: \"slime\"}}, {designers: {none: {dc_username: {eq: \"a\"}}}}] }").unwrap();
         assert!(evaluate(
             &f.0,
-            &serde_json::json!({"name":"engine","authors":[]})
+            &serde_json::json!({"name":"engine","designers":[]})
         ));
         assert!(!evaluate(
             &f.0,
-            &serde_json::json!({"name":"engine","authors":[{"dc_username":"a"}]})
+            &serde_json::json!({"name":"engine","designers":[{"dc_username":"a"}]})
         ));
     }
 }

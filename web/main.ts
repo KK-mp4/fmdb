@@ -1,6 +1,6 @@
 import init, { filter_ids } from './pkg/fmdb_web.js';
 import defaultAvatarUrl from './default-avatar.webp?no-inline';
-import { assumedMcjeVersions, type Author, type Catalog, type Machine, type MovementMode, type TimelineEvent } from './types';
+import { assumedMcjeVersions, type Designer, type Catalog, type Machine, type MovementMode, type TimelineEvent } from './types';
 import { mountViewer } from './viewer';
 import './style.css';
 
@@ -11,12 +11,14 @@ const updateHeaderHeight = () => document.documentElement.style.setProperty('--s
 updateHeaderHeight();
 new ResizeObserver(updateHeaderHeight).observe(siteHeader);
 let catalog: Catalog, machinesById: Map<number, Machine>;
-let filteredIds: number[] = [], visibleIds: number[] = [], sortOrder = 'archive';
+const designerProfiles = new Map<string, { designer: Designer; contributions: Machine[] }>();
+let filteredIds: number[] = [], visibleIds: number[] = [], sortOrder = 'date-desc';
 let filter = '{}', filterError = '', pageNumber = 0, viewerStatus = '';
 let disposeViewer: (() => void) | undefined;
 const pageSize = 24;
 const routeId = () => new URLSearchParams(location.search).get('id') ?? '';
 const routePage = () => {
+  if (/^\/designers\/?$/.test(location.pathname)) return 'designers';
   const page = new URLSearchParams(location.search).get('page');
   return page === 'timeline' || page === 'about' ? page : 'catalog';
 };
@@ -30,15 +32,23 @@ function button(text: string, action: () => void, className = '') {
 function link(text: string, url: string, className = '') {
   const node = el('a', className, text); node.href = url; return node;
 }
-function archiveLink(text: string, id: string, className = '') {
-  const node = link(text, id ? `?id=${id}` : location.pathname, className);
-  node.addEventListener('click', event => {
-    if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-    event.preventDefault(); const url = new URL(location.href);
-    url.searchParams.delete('page');
-    id ? url.searchParams.set('id', id) : url.searchParams.delete('id');
-    history.pushState({}, '', url); render(); window.scrollTo(0, 0);
-  }); return node;
+function navigate(event: MouseEvent) {
+  if (!catalog || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  history.pushState({}, '', (event.currentTarget as HTMLAnchorElement).href);
+  render();
+  window.scrollTo(0, 0);
+}
+function internalLink(text: string, url: string, className = '') {
+  const node = link(text, url, className);
+  node.addEventListener('click', navigate);
+  return node;
+}
+function archiveLink(text: string, id: number, className = '') {
+  return internalLink(text, `/?id=${id}`, className);
+}
+function designerLink(text: string, designer: Designer, className = '') {
+  return internalLink(text, `/designers?id=${designer.id}`, className);
 }
 function download(text: string, url: string, filename: string, className = '') {
   const node = link(text, url, className); node.download = filename.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_'); return node;
@@ -47,11 +57,20 @@ function publish() { window.fmdbState = { ready: true, visibleIds: [...visibleId
 const dimensions = (m: Machine) => `${m.size_x} × ${m.size_y} × ${m.size_z}`;
 const signed = (v: number) => `${v >= 0 ? '+' : ''}${v}`;
 const vector = (m: MovementMode) => `(${signed(m.x)}, ${signed(m.y)}, ${signed(m.z)})`;
-function authorName(author: Author) {
-  const names = [author.youtube_name, author.dc_name, author.mc_name, author.youtube_username, author.dc_username, author.mc_uuid];
-  return names.find(name => name?.trim())?.trim() || 'Unknown author';
+function designerName(designer: Designer) {
+  const names = [designer.youtube_name, designer.dc_name, designer.mc_name, designer.youtube_username, designer.dc_username, designer.mc_uuid];
+  return names.find(name => name?.trim())?.trim() || 'Unknown designer';
 }
-const authors = (m: Machine) => m.authors.map(authorName).join(', ') || 'Unknown author';
+const designerNames = (m: Machine) => m.designers.map(designerName).join(', ') || 'Unknown designer';
+const machineCount = (count: number) => `${count} ${count === 1 ? 'machine' : 'machines'}`;
+function designerAvatar(designer: Designer, size: number) {
+  const image = el('img', 'designer-avatar');
+  image.src = designer.avatar_url || defaultAvatarUrl;
+  image.alt = '';
+  image.width = size;
+  image.height = size;
+  return image;
+}
 const population = (mask: number) => BigInt(mask).toString(2).replaceAll('0', '').length;
 const speed = (mode: MovementMode) => 20 * (Math.abs(mode.x) + Math.abs(mode.y) + Math.abs(mode.z)) / mode.cycle_gt;
 const formatSpeed = (value: number) => String(Number(value.toFixed(3)));
@@ -81,8 +100,8 @@ const sortOptions: Record<string, {
   'date-asc': { label: 'Creation date (oldest first)', key: creationDate },
   'size-asc': { label: 'Block count (fewest first)', key: blockCount },
   'size-desc': { label: 'Block count (most first)', key: blockCount, descending: true },
-  'speed-desc': { label: 'Speed (fastest first, m/s)', key: fastestSpeed, descending: true },
-  'speed-asc': { label: 'Speed (slowest first, m/s)', key: fastestSpeed },
+  'speed-desc': { label: 'Speed (fastest first, blocks/s)', key: fastestSpeed, descending: true },
+  'speed-asc': { label: 'Speed (slowest first, blocks/s)', key: fastestSpeed },
 };
 
 function sortIds() {
@@ -144,7 +163,7 @@ function filterPanel() {
   }
   const help = el('details'); help.id = 'filter-help'; help.append(el('summary', '', 'Filter syntax'));
   help.append(el('p', 'muted', 'Combine fields with and, or, and not. Numbers: eq, ne, in, lt, lte, gt, gte. Text also supports contains and starts_with. Unknown values: is_null.'));
-  help.append(el('p', 'muted', 'Authors, movement_modes, and block_palette accept some, none, and every. Transformation masks accept has_all and has_any. Ctrl+Enter applies your filter.'));
+  help.append(el('p', 'muted', 'Designers, movement_modes, and block_palette accept some, none, and every. Transformation masks accept has_all and has_any. Ctrl+Enter applies your filter.'));
   panel.append(label, input, actions, versions, error, help); return panel;
 }
 
@@ -174,20 +193,11 @@ function resultsSection() {
 function renderGrid() {
   const section = document.querySelector('#results-content')!; section.replaceChildren();
   const count = document.querySelector('#archive-status')!;
-  count.textContent = `${visibleIds.length} ${visibleIds.length === 1 ? 'machine' : 'machines'}`;
+  count.textContent = machineCount(visibleIds.length);
   if (!visibleIds.length) { section.append(el('div', 'empty panel', catalog.machines.length ? 'No machines match this filter. Reset it or broaden its conditions.' : 'The archive is ready for its first machine.')); return; }
   const grid = el('div', 'machine-grid');
   for (const id of visibleIds.slice(pageNumber * pageSize, (pageNumber + 1) * pageSize)) {
-    const machine = machinesById.get(id)!, card = el('article', 'machine-card');
-    const name = machine.name;
-    const imageLink = archiveLink('', String(id), 'thumbnail-link'); imageLink.setAttribute('aria-label', `View ${name}`);
-    imageLink.append(machineThumbnail(machine, `Isometric preview of ${name}`));
-    const content = el('div', 'card-content'); content.append(el('p', 'eyebrow', `FM / ${String(id).padStart(4, '0')}`));
-    const title = el('h3'); title.append(archiveLink(name, String(id))); content.append(title, el('p', 'muted card-author', authors(machine)));
-    const stats = el('p', 'card-stats'); stats.append(el('span', '', `${machine.block_count} blocks`), el('span', 'muted', dimensions(machine)));
-    const cycle = machine.movement_modes.length ? `${Math.min(...machine.movement_modes.map(m => m.cycle_gt))} gt cycle · ` : '';
-    content.append(stats, el('p', 'accent small', `${cycle}${directionality(machine.movement_modes)}`), archiveLink('View machine →', String(id), 'button card-open'));
-    card.append(imageLink, content); grid.append(card);
+    grid.append(machineCard(machinesById.get(id)!));
   }
   section.append(grid);
   const pages = Math.ceil(visibleIds.length / pageSize);
@@ -198,6 +208,88 @@ function renderGrid() {
     pagination.append(previous, el('span', 'muted', `Page ${pageNumber + 1} of ${pages}`), next); section.append(pagination);
   }
 }
+function machineCard(machine: Machine) {
+  const { id, name } = machine;
+  const card = el('article', 'machine-card');
+  const imageLink = archiveLink('', id, 'thumbnail-link'); imageLink.setAttribute('aria-label', `View ${name}`);
+  imageLink.append(machineThumbnail(machine, `Isometric preview of ${name}`));
+  const content = el('div', 'card-content'); content.append(el('p', 'eyebrow', `FM / ${String(id).padStart(4, '0')}`));
+  const title = el('h3'); title.append(archiveLink(name, id)); content.append(title, el('p', 'muted card-designer', designerNames(machine)));
+  const stats = el('p', 'card-stats'); stats.append(el('span', '', `${machine.block_count} blocks`), el('span', 'muted', dimensions(machine)));
+  const cycle = machine.movement_modes.length ? `${Math.min(...machine.movement_modes.map(m => m.cycle_gt))} gt cycle · ` : '';
+  content.append(stats, el('p', 'accent small', `${cycle}${directionality(machine.movement_modes)}`), archiveLink('View machine →', id, 'button card-open'));
+  card.append(imageLink, content);
+  return card;
+}
+
+function renderDesignerDirectory() {
+  const section = el('section', 'designer-directory');
+  section.append(el('h1', '', 'Designers'));
+  const entries = [...designerProfiles.values()].sort((a, b) =>
+    b.contributions.length - a.contributions.length ||
+    designerName(a.designer).localeCompare(designerName(b.designer)) || a.designer.id - b.designer.id);
+  if (!entries.length) {
+    section.append(el('p', 'empty panel', 'No designers in the archive yet.'));
+    return section;
+  }
+  const list = el('ol', 'designer-list');
+  for (const { designer, contributions } of entries) {
+    const item = el('li');
+    const row = designerLink('', designer, 'designer-list-link panel');
+    row.append(designerAvatar(designer, 40), el('span', 'designer-name', designerName(designer)),
+      el('span', 'muted small', machineCount(contributions.length)));
+    item.append(row);
+    list.append(item);
+  }
+  section.append(list);
+  return section;
+}
+
+function renderDesignerProfile(route: string) {
+  const section = el('section', 'designer-profile');
+  section.append(internalLink('← Designers', '/designers', 'back-link'));
+  const profile = designerProfiles.get(route);
+  if (!profile) {
+    section.append(el('h1', 'designer-profile-title', 'Designer not found'));
+    return section;
+  }
+  const { designer, contributions } = profile;
+  const name = designerName(designer);
+  document.title = `${name} | Flying Machine DB`;
+  const header = el('header', 'designer-profile-header panel');
+  const info = el('div');
+  info.append(el('h1', '', name), el('p', 'muted', machineCount(contributions.length)));
+  header.append(designerAvatar(designer, 64), info);
+  const accounts = el('div', 'actions designer-accounts');
+  const youtube = designer.youtube_username?.trim().replace(/^@/, '');
+  const discord = designer.dc_user_id?.match(/^\d{1,20}$/)?.[0];
+  const minecraft = designer.mc_uuid?.trim() || designer.mc_name?.trim();
+  for (const [label, url] of [
+    ['YouTube', youtube && `https://www.youtube.com/@${encodeURIComponent(youtube)}`],
+    ['Discord', discord && `https://discord.com/users/${discord}`],
+    ['NameMC', minecraft && `https://namemc.com/profile/${encodeURIComponent(minecraft)}`],
+  ] as const) {
+    if (!url) continue;
+    const account = link(label, url, 'button');
+    account.target = '_blank';
+    account.rel = 'noopener noreferrer';
+    accounts.append(account);
+  }
+  if (!discord && designer.dc_username) {
+    accounts.append(el('span', 'muted small', `Discord · ${designer.dc_username}`));
+  }
+  if (accounts.childElementCount) info.append(accounts);
+  section.append(header, el('h2', '', 'Contributions'));
+  if (contributions.length) {
+    const grid = el('div', 'machine-grid');
+    for (const machine of contributions) grid.append(machineCard(machine));
+    section.append(grid);
+  } else {
+    section.append(el('p', 'empty panel', 'No credited machines yet.'));
+  }
+  return section;
+}
+
 function statistics(machine: Machine) {
   const aside = el('aside', 'statistics'); aside.append(el('h2', 'eyebrow', 'Machine details'));
   const list = el('dl', 'stats');
@@ -209,16 +301,11 @@ function statistics(machine: Machine) {
     ['Assumed MCJE version support', machine.assumed_mcje_version_support ?? 'Unknown'],
     ['Movement verified', `Java ${machine.simulation_version}`],
   ]) list.append(el('dt', '', name), el('dd', '', value));
-  aside.append(list, el('h2', 'eyebrow', 'Authors'));
-  if (!machine.authors.length) aside.append(el('p', 'muted', 'Unknown'));
-  for (const author of machine.authors) {
-    const item = el('div', 'author');
-    const image = el('img');
-    image.src = author.avatar_url || defaultAvatarUrl;
-    image.alt = '';
-    image.width = 28;
-    image.height = 28;
-    item.append(image, el('p', '', authorName(author)));
+  aside.append(list, el('h2', 'eyebrow', 'Designers'));
+  if (!machine.designers.length) aside.append(el('p', 'muted', 'Unknown'));
+  for (const designer of machine.designers) {
+    const item = designerLink('', designer, 'designer');
+    item.append(designerAvatar(designer, 28), el('span', '', designerName(designer)));
     aside.append(item);
   }
   if (machine.source_url) { const source = link('Original source ↗', machine.source_url); source.target = '_blank'; source.rel = 'noopener noreferrer'; aside.append(source); }
@@ -293,9 +380,9 @@ function timelineDate(date: Date, precision: TimelineEvent['date_precision'] = '
 }
 
 function timelineMachine(machine: Machine) {
-  const card = archiveLink('', String(machine.id), 'timeline-machine panel');
+  const card = archiveLink('', machine.id, 'timeline-machine panel');
   const info = el('div');
-  info.append(el('h3', '', machine.name), el('p', 'muted small', authors(machine)));
+  info.append(el('h3', '', machine.name), el('p', 'muted small', designerNames(machine)));
   const arrow = el('span', 'timeline-arrow', '→');
   arrow.setAttribute('aria-hidden', 'true');
   card.append(machineThumbnail(machine, ''), info, arrow);
@@ -362,12 +449,14 @@ function render() {
   disposeViewer?.(); disposeViewer = undefined; viewerStatus = ''; root.replaceChildren();
   document.body.classList.remove('machine-page');
   const route = routeId(), page = routePage();
-  document.title = page === 'timeline' ? 'Timeline | Flying Machine DB' : 'Flying Machine DB';
+  document.title = page === 'designers' ? 'Designers | Flying Machine DB' : page === 'timeline' ? 'Timeline | Flying Machine DB' : 'Flying Machine DB';
   document.querySelectorAll<HTMLAnchorElement>('.site-nav a').forEach(item => {
     if (item.dataset.page === page) item.setAttribute('aria-current', 'page');
     else item.removeAttribute('aria-current');
   });
-  if (page === 'timeline') {
+  if (page === 'designers') {
+    root.append(route ? renderDesignerProfile(route) : renderDesignerDirectory());
+  } else if (page === 'timeline') {
     root.append(renderTimeline());
   } else if (page === 'about') {
     root.append(el('h1', '', 'About'));
@@ -399,17 +488,20 @@ addEventListener('popstate', render);
 addEventListener('pagehide', () => disposeViewer?.());
 addEventListener('pageshow', event => { if (event.persisted && catalog) render(); });
 document.querySelectorAll<HTMLAnchorElement>('#home-link, .site-nav a').forEach(item => {
-  item.addEventListener('click', event => {
-    if (!catalog || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault(); history.pushState({}, '', item.href); render(); window.scrollTo(0, 0);
-  });
+  item.addEventListener('click', navigate);
 });
 try {
   const response = await fetch('/catalog.json'); if (!response.ok) throw new Error(`Archive request failed (${response.status})`);
   const catalogText = await response.text(); catalog = JSON.parse(catalogText); await init();
   machinesById = new Map(catalog.machines.map(machine => [machine.id, machine]));
+  for (const designer of catalog.designers) designerProfiles.set(String(designer.id), { designer, contributions: [] });
+  for (const machine of catalog.machines) {
+    for (const id of new Set(machine.designers.map(designer => designer.id))) {
+      designerProfiles.get(String(id))?.contributions.push(machine);
+    }
+  }
   window.fmdbFilterIds = input => JSON.parse(filter_ids(catalogText, input));
-  visibleIds = filteredIds = window.fmdbFilterIds('{}'); render();
+  filteredIds = window.fmdbFilterIds('{}'); visibleIds = sortIds(); render();
 } catch (error) {
   console.error(error);
   const startup = el('section', 'empty panel'); startup.id = 'startup'; startup.setAttribute('role', 'alert');

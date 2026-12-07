@@ -97,23 +97,12 @@ pub fn build(archive: &Archive, output: &Path) -> Result<()> {
             }
         }
     }
-    let mut authors = archive
-        .connection
-        .prepare("SELECT id,avatar FROM authors WHERE avatar IS NOT NULL")?;
-    for row in authors.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?)))? {
-        let (id, bytes) = row?;
-        if !catalog
-            .machines
-            .iter()
-            .any(|m| m.authors.iter().any(|a| a.id == id))
-        {
-            continue;
-        }
+    for (id, bytes) in archive.designer_avatars()? {
         ensure!(
             bytes.len() > 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP",
-            "author {id} avatar is not WebP"
+            "designer {id} avatar is not WebP"
         );
-        write_atomic(&output.join(format!("files/authors/{id}.webp")), &bytes)?;
+        write_atomic(&output.join(format!("files/designers/{id}.webp")), &bytes)?;
     }
     prune_generated_files(
         output,
@@ -167,9 +156,20 @@ fn catalog_assets(catalog: &Catalog) -> BTreeSet<String> {
                 machine.original_url.clone(),
             ];
             paths.extend(machine.exports.iter().map(|e| e.url.clone()));
-            paths.extend(machine.authors.iter().filter_map(|a| a.avatar_url.clone()));
+            paths.extend(
+                machine
+                    .designers
+                    .iter()
+                    .filter_map(|a| a.avatar_url.clone()),
+            );
             paths
         })
+        .chain(
+            catalog
+                .designers
+                .iter()
+                .filter_map(|d| d.avatar_url.clone()),
+        )
         .collect()
 }
 

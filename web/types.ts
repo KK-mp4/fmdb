@@ -2,13 +2,14 @@ export interface MovementMode {
   x: number; y: number; z: number; cycle_gt: number; transformation_mask: number;
   pinhole_size?: number | null; minimal_push_limit?: number | null;
 }
-export interface Author {
+export interface Designer {
   id: number;
   youtube_name: string | null;
   dc_name: string | null;
   mc_name: string | null;
   youtube_username: string | null;
   dc_username: string | null;
+  dc_user_id: string | null;
   mc_uuid: string | null;
   avatar_url: string | null;
 }
@@ -19,7 +20,7 @@ export interface Machine {
   id: number; name: string; original_filename: string; original_format: string; original_sha256: string;
   source_data_version: number | null; creation_date: number | null; source_url: string | null;
   assumed_mcje_version_support?: AssumedMcjeVersionSupport | null;
-  authors: Author[]; size_x: number; size_y: number; size_z: number; block_count: number;
+  designers: Designer[]; size_x: number; size_y: number; size_z: number; block_count: number;
   block_palette: { block: string; count: number }[]; movement_modes: MovementMode[];
   minimal_push_limit?: number | null;
   thumbnail_url: string; viewer_url: string; original_url: string; exports: ExportCapability[]; simulation_version: string;
@@ -28,4 +29,4 @@ export interface TimelineEvent {
   title: string; occurred_at: number; date_precision: 'day' | 'minute' | 'second';
   description: string | null; source_url: string | null;
 }
-export interface Catalog { schema_version: number; machines: Machine[]; timeline_events?: TimelineEvent[] }
+export interface Catalog { schema_version: number; machines: Machine[]; designers: Designer[]; timeline_events?: TimelineEvent[] }

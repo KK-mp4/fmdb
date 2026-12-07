@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import type { AssumedMcjeVersionSupport, Author, Catalog } from '../../web/types';
+import type { AssumedMcjeVersionSupport, Designer, Catalog } from '../../web/types';
 import { expectProgrammerArtTextures, expectVanillaTweaksModels } from './resource-pack';
 
 async function visibleGeometry(page: Page) {
@@ -41,33 +41,69 @@ test('catalog, Rust filters, thumbnails, and versioned files load from static ho
   await expect(page.locator('dt:has-text("Assumed MCJE version support") + dd')).toHaveText('1.11+');
 });
 
-test('author names follow profile priority and detail avatars use custom and default WebPs', async ({ page, request }) => {
+test('designer names follow profile priority and detail avatars use custom and default WebPs', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
   const machine = catalog.machines.find(entry => entry.id === 21)!;
-  const customAvatar = machine.authors[0].avatar_url!;
+  const customAvatar = machine.designers[0].avatar_url!;
   expect(customAvatar).toBeTruthy();
   const names = ['YouTube name', 'Discord name', 'Minecraft name', '@youtube', 'discord.user', 'minecraft-uuid'];
-  machine.authors = names.map((_, index): Author => ({
+  machine.designers = names.map((_, index): Designer => ({
     id: index,
     youtube_name: index === 0 ? names[0] : ' ',
     dc_name: index <= 1 ? names[1] : null,
     mc_name: index <= 2 ? names[2] : null,
     youtube_username: index <= 3 ? names[3] : null,
     dc_username: index <= 4 ? names[4] : null,
+    dc_user_id: null,
     mc_uuid: names[5],
     avatar_url: index === 0 ? customAvatar : null,
   }));
   await page.route('**/catalog.json', route => route.fulfill({ json: catalog }));
   await page.goto('/');
-  await expect(page.locator('.machine-card', { has: page.locator('h3 a[href="?id=21"]') }).locator('.card-author'))
+  await expect(page.locator('.machine-card', { has: page.locator('h3 a[href="/?id=21"]') }).locator('.card-designer'))
     .toHaveText(names.join(', '));
   await page.goto('/?id=21');
-  await expect(page.locator('.author p')).toHaveText(names);
-  const avatars = page.locator('.author img');
+  await expect(page.locator('.designer span')).toHaveText(names);
+  const avatars = page.locator('.designer img');
   await expect(avatars.first()).toHaveAttribute('src', customAvatar);
   await expect(avatars.nth(1)).toHaveAttribute('src', /default-avatar.*\.webp$/);
   await expect.poll(() => avatars.evaluateAll(images => images.map(image => (image as HTMLImageElement).naturalWidth)))
     .toEqual(names.map(() => 16));
+});
+
+test('designer directory ranks contributions and opens profiles with account links', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const designer = catalog.designers.find(entry => entry.id === 9)!;
+  designer.dc_user_id = '123456789012345678';
+  const contributions = catalog.machines.filter(machine => machine.designers.some(entry => entry.id === designer.id));
+  const counts = catalog.designers.map(entry => catalog.machines.filter(machine =>
+    machine.designers.some(credit => credit.id === entry.id)).length).sort((a, b) => b - a);
+  await page.route('**/catalog.json', route => route.fulfill({ json: catalog }));
+  await page.goto('/');
+  const nav = page.getByRole('navigation', { name: 'Primary navigation' });
+  await nav.getByRole('link', { name: 'Designers' }).click();
+  await expect(page).toHaveURL('/designers');
+  await expect(nav.getByRole('link', { name: 'Designers' })).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('.designer-list .small')).toHaveText(counts.map(count => `${count} machine${count === 1 ? '' : 's'}`));
+
+  await page.locator(`.designer-list a[href="/designers?id=${designer.id}"]`).click();
+  await expect(page).toHaveURL(`/designers?id=${designer.id}`);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: designer.youtube_name!, level: 1 })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'YouTube', exact: true })).toHaveAttribute('href', `https://www.youtube.com/@${designer.youtube_username}`);
+  await expect(page.getByRole('link', { name: 'Discord', exact: true })).toHaveAttribute('href', `https://discord.com/users/${designer.dc_user_id}`);
+  await expect(page.getByRole('link', { name: 'NameMC', exact: true })).toHaveAttribute('href', `https://namemc.com/profile/${designer.mc_uuid}`);
+  await page.setViewportSize({ width: 320, height: 720 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await expect(page.locator('.sort-control')).toHaveCount(0);
+  const cards = page.locator('.designer-profile .machine-card');
+  await expect(cards.locator('h3')).toHaveText(contributions.map(machine => machine.name));
+  await cards.first().locator('.card-open').click();
+  await expect(page).toHaveURL(`/?id=${contributions[0].id}`);
+  await page.locator(`.designer[href="/designers?id=${designer.id}"]`).click();
+  await expect(page).toHaveURL(`/designers?id=${designer.id}`);
+  await page.goto('/designers?id=999999999');
+  await expect(page.getByRole('heading', { name: 'Designer not found' })).toBeVisible();
 });
 
 test('live previews use Programmer Art and retain it after reloading', async ({ page }) => {
@@ -143,8 +179,8 @@ test('catalog sorting uses creation dates, block counts, and fastest movement mo
   const sort = page.getByRole('combobox', { name: 'Sort by' });
   const cards = page.locator('.machine-card .eyebrow');
   const expectOrder = (ids: number[]) => expect(cards).toHaveText(ids.map(id => `FM / 000${id}`));
-  await expect(sort).toHaveValue('archive');
-  await expectOrder([1, 2, 3, 4]);
+  await expect(sort).toHaveValue('date-desc');
+  await expectOrder([3, 2, 1, 4]);
 
   const orders: [string, number[]][] = [
     ['date-desc', [3, 2, 1, 4]],
@@ -183,7 +219,7 @@ test('header navigation opens each page, preserves filters, and supports history
   const navigation = page.getByRole('navigation', { name: 'Primary navigation' });
   await page.locator('#filter-input').fill('{ block_count: { lte: 7 } }');
   await page.getByRole('button', { name: 'Apply filter', exact: true }).click();
-  for (const name of ['Timeline', 'About']) {
+  for (const name of ['Designers', 'Timeline', 'About']) {
     await navigation.getByRole('link', { name, exact: true }).click();
     await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
     await expect(navigation.getByRole('link', { name, exact: true })).toHaveAttribute('aria-current', 'page');
@@ -194,7 +230,7 @@ test('header navigation opens each page, preserves filters, and supports history
   await expect(page.locator('#filter-input')).toHaveValue('{ block_count: { lte: 7 } }');
   await expect(navigation.getByRole('link', { name: 'Catalog', exact: true })).toHaveAttribute('aria-current', 'page');
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const name of ['Catalog', 'Timeline', 'About']) await expect(navigation.getByRole('link', { name, exact: true })).toBeVisible();
+  for (const name of ['Catalog', 'Designers', 'Timeline', 'About']) await expect(navigation.getByRole('link', { name, exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await page.goto('/?page=about'); await expect(page.locator('#app')).toHaveText('About');
 });
@@ -223,7 +259,7 @@ test('timeline interleaves milestones and dated machines, with working thumbnail
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 
   const machine = datedMachines[0];
-  const card = page.locator(`.timeline-machine[href="?id=${machine.id}"]`);
+  const card = page.locator(`.timeline-machine[href="/?id=${machine.id}"]`);
   await card.scrollIntoViewIfNeeded();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
   await expect.poll(() => card.locator('img').evaluate(image => image.naturalWidth)).toBe(640);

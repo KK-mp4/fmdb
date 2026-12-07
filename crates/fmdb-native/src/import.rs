@@ -18,17 +18,17 @@ pub use crate::prepare::Prepared;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(untagged)]
-pub enum AuthorInput {
+pub enum DesignerInput {
     Username(String),
-    Profile(AuthorProfile),
+    Profile(DesignerProfile),
 }
 
-impl AuthorInput {
-    pub(crate) fn profile(&self) -> AuthorProfile {
+impl DesignerInput {
+    pub(crate) fn profile(&self) -> DesignerProfile {
         match self {
-            Self::Username(username) => AuthorProfile {
+            Self::Username(username) => DesignerProfile {
                 dc_username: Some(username.clone()),
-                ..AuthorProfile::default()
+                ..DesignerProfile::default()
             },
             Self::Profile(profile) => profile.clone(),
         }
@@ -37,7 +37,7 @@ impl AuthorInput {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct AuthorProfile {
+pub struct DesignerProfile {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dc_username: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -48,9 +48,11 @@ pub struct AuthorProfile {
     pub youtube_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub youtube_username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dc_user_id: Option<String>,
 }
 
-impl AuthorProfile {
+impl DesignerProfile {
     pub(crate) fn validate(&self) -> Result<()> {
         let fields = [
             ("dc_username", &self.dc_username),
@@ -58,10 +60,11 @@ impl AuthorProfile {
             ("mc_name", &self.mc_name),
             ("youtube_name", &self.youtube_name),
             ("youtube_username", &self.youtube_username),
+            ("dc_user_id", &self.dc_user_id),
         ];
         ensure!(
             fields.iter().any(|(_, value)| value.is_some()),
-            "author must specify at least one identity field"
+            "designer must specify at least one identity field"
         );
         for (field, value) in fields {
             if let Some(value) = value {
@@ -70,9 +73,15 @@ impl AuthorProfile {
                         && value.trim() == value
                         && !value.chars().any(char::is_control)
                         && (field != "dc_username" || value.len() <= 64),
-                    "invalid author {field}"
+                    "invalid designer {field}"
                 );
             }
+        }
+        if let Some(id) = &self.dc_user_id {
+            ensure!(
+                id.len() <= 20 && id.bytes().all(|digit| digit.is_ascii_digit()),
+                "dc_user_id must contain only digits and be at most 20 characters"
+            );
         }
         Ok(())
     }
@@ -80,8 +89,8 @@ impl AuthorProfile {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Metadata {
-    #[serde(default)]
-    pub authors: Vec<AuthorInput>,
+    #[serde(default, alias = "authors")]
+    pub designers: Vec<DesignerInput>,
     pub creation_date: Option<String>,
     pub source_url: Option<String>,
 }
@@ -95,8 +104,8 @@ impl Metadata {
         }).transpose()
     }
     pub fn validate(&self) -> Result<()> {
-        for author in &self.authors {
-            author.profile().validate()?;
+        for designer in &self.designers {
+            designer.profile().validate()?;
         }
         self.timestamp()?;
         if let Some(url) = &self.source_url {
@@ -376,10 +385,10 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
                 && machine.source_url == prepared.metadata.source_url,
             "source metadata mismatch"
         );
-        let authors: Vec<_> = machine.authors.iter().map(|a| a.id).collect();
+        let designers: Vec<_> = machine.designers.iter().map(|a| a.id).collect();
         ensure!(
-            authors == archive.resolve_author_ids(&prepared.metadata)?,
-            "author metadata mismatch"
+            designers == archive.resolve_designer_ids(&prepared.metadata)?,
+            "designer metadata mismatch"
         );
         ensure!(
             serde_json::from_str::<Metadata>(&blobs.metadata)? == prepared.metadata,
@@ -437,13 +446,13 @@ mod tests {
     use super::*;
     #[test]
     fn sidecar_formats_and_dates() {
-        let a:Metadata=serde_json::from_str(r#"{"authors":[{"dc_username":"skyepk"},"skyepk"],"creation_date":"2022-04-24 04:17:00+03:00"}"#).unwrap();
+        let a:Metadata=serde_json::from_str(r#"{"designers":[{"dc_username":"skyepk"},"skyepk"],"creation_date":"2022-04-24 04:17:00+03:00"}"#).unwrap();
         a.validate().unwrap();
-        assert_eq!(a.authors[0].profile(), a.authors[1].profile());
+        assert_eq!(a.designers[0].profile(), a.designers[1].profile());
         let b: Metadata =
             serde_json::from_str(r#"{"creation_date":"2022-04-24T01:17:00Z"}"#).unwrap();
         assert_eq!(a.timestamp().unwrap(), b.timestamp().unwrap());
-        assert!(serde_json::from_str::<Metadata>(r#"{"author":[]}"#).is_err());
+        assert!(serde_json::from_str::<Metadata>(r#"{"designer":[]}"#).is_err());
         assert!(serde_json::from_str::<Metadata>(r#"{"name":"custom"}"#).is_err());
     }
 }

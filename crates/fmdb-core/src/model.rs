@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const CATALOG_VERSION: u32 = 1;
+pub const CATALOG_VERSION: u32 = 2;
 pub const TRANSFORMATION_BITS: u64 = (1_u64 << 48) - 1;
 pub const VIEWER_MC_VERSION: &str = "1.20.4";
 pub const VIEWER_DATA_VERSION: i32 = 3700;
@@ -86,7 +86,7 @@ pub fn machine_name(modes: &[MovementMode]) -> String {
     let formatted = format!("{speed:.3}");
     let formatted = formatted.trim_end_matches('0').trim_end_matches('.');
     format!(
-        "{}{directionality} {orientation} {formatted}m/s",
+        "{}{directionality} {orientation} {formatted} blocks/s",
         if diagonal { "Diagonal " } else { "" }
     )
 }
@@ -131,9 +131,10 @@ impl AssumedMcjeVersionSupport {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct Author {
+pub struct Designer {
     pub id: i64,
     pub dc_username: Option<String>,
+    pub dc_user_id: Option<String>,
     pub dc_name: Option<String>,
     pub mc_uuid: Option<String>,
     pub mc_name: Option<String>,
@@ -162,7 +163,8 @@ pub struct Machine {
     pub assumed_mcje_version_support: Option<AssumedMcjeVersionSupport>,
     pub creation_date: Option<i64>,
     pub source_url: Option<String>,
-    pub authors: Vec<Author>,
+    #[serde(alias = "authors")]
+    pub designers: Vec<Designer>,
     pub size_x: u32,
     pub size_y: u32,
     pub size_z: u32,
@@ -182,6 +184,8 @@ pub struct Machine {
 pub struct Catalog {
     pub schema_version: u32,
     pub machines: Vec<Machine>,
+    #[serde(default)]
+    pub designers: Vec<Designer>,
 }
 
 impl Default for Catalog {
@@ -189,6 +193,7 @@ impl Default for Catalog {
         Self {
             schema_version: CATALOG_VERSION,
             machines: Vec::new(),
+            designers: Vec::new(),
         }
     }
 }
@@ -211,19 +216,19 @@ mod name_tests {
     fn names_use_manhattan_speed_and_diagonal_modes() {
         assert_eq!(
             machine_name(&[mode(-1, 0, -1, 10)]),
-            "Diagonal Unidirectional Horizontal 4m/s"
+            "Diagonal Unidirectional Horizontal 4 blocks/s"
         );
         assert_eq!(
             machine_name(&[mode(1, 0, 0, 10), mode(-1, 0, 0, 12)]),
-            "Bidirectional Horizontal 2m/s"
+            "Bidirectional Horizontal 2 blocks/s"
         );
         assert_eq!(
             machine_name(&[mode(0, 1, 0, 12)]),
-            "Unidirectional Vertical 1.667m/s"
+            "Unidirectional Vertical 1.667 blocks/s"
         );
         assert_eq!(
             machine_name(&[mode(1, 0, 0, 10), mode(0, 1, 0, 10)]),
-            "Bidirectional Horizontal and Vertical 2m/s"
+            "Bidirectional Horizontal and Vertical 2 blocks/s"
         );
     }
 }

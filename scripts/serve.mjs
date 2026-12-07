@@ -13,7 +13,8 @@ const server = createServer(async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   try {
     const url = new URL(request.url, `http://127.0.0.1:${port}`);
-    const path = decodeURIComponent(url.pathname) === '/' ? '/index.html' : decodeURIComponent(url.pathname);
+    const pathname = decodeURIComponent(url.pathname);
+    const path = ['/', '/designers', '/designers/'].includes(pathname) ? '/index.html' : pathname;
     const candidate = resolve(root, '.' + path);
     const actual = await realpath(candidate);
     const rel = relative(root, actual);

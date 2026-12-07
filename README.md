@@ -44,19 +44,22 @@ An optional same-stem `.json` sidecar accepts:
 
 ```json
 {
-  "authors": [{ "dc_username": "skyepk" }],
+  "designers": [{ "dc_username": "skyepk" }],
   "creation_date": "2022-04-24 04:17:00+03:00",
   "source_url": "https://example.com/original-post"
 }
 ```
 
-Each author may be a Discord username string or an object with at least one of
-`youtube_name`, `dc_name`, `mc_name`, `youtube_username`, and `dc_username`.
+Each designer may be a Discord username string or an object with at least one of
+`youtube_name`, `dc_name`, `mc_name`, `youtube_username`, `dc_username`, and
+`dc_user_id`. Supply `dc_user_id` as a string of digits for a direct Discord
+profile link. The Designers page uses `youtube_username` for the YouTube handle
+and `mc_uuid` or `mc_name` for NameMC.
 The importer matches exact values in the corresponding SQLite columns. If the
-fields match more than one author, the import fails for that schematic. A unique
-match reuses the author and fills missing fields from the sidecar. If none match,
-the importer creates an author from the supplied fields. The sidecar and its
-top-level fields are optional. No authors, timestamps, or URLs are inferred from
+fields match more than one designer, the import fails for that schematic. A unique
+match reuses the designer and fills missing fields from the sidecar. If none match,
+the importer creates a designer from the supplied fields. The sidecar and its
+top-level fields are optional. No designers, timestamps, or URLs are inferred from
 embedded schematic credits or filesystem dates. Machine names are generated from
 verified movement modes, orientation, and the fastest Manhattan speed at 20 ticks
 per second. Machines with movement along multiple axes in a single mode are
@@ -170,6 +173,10 @@ Minecraft version and file format; unavailable pairs have no download link.
 
 The Timeline (`?page=timeline`) shows Minecraft milestones and machines with
 known creation dates, oldest first. Machine thumbnails link to their detail pages.
+Designers (`/designers`) ranks profiles by the number of machines credited to
+each designer. Profiles at `/designers?id=<integer>` show account links and the
+designer's contributions in archive order.
+
 Configure the palette in `web/theme.css`. `--text`,
 `--background`, `--primary`, `--secondary`, and `--accent` determine the interface
 colors. The interactive and thumbnail renderers also read `--background`.
@@ -197,7 +204,7 @@ browser. It is not an HTTP GraphQL service. For example:
 
 ```graphql
 {
-  authors: { some: { dc_username: { eq: "skyepk" } } }
+  designers: { some: { dc_username: { eq: "skyepk" } } }
   movement_modes: { some: { cycle_gt: { lte: 18 } } }
 }
 ```

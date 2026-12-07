@@ -30,7 +30,7 @@ fn supplied_engines_move_and_unknown_metadata_is_valid() {
     assert!(two.modes.iter().any(|m| m.x > 0));
     assert!(two.modes.iter().any(|m| m.x < 0));
     for p in [&one, &two] {
-        assert!(p.metadata.authors.is_empty());
+        assert!(p.metadata.designers.is_empty());
         assert!(p.metadata.timestamp().unwrap().is_none());
         assert!(p.metadata.source_url.is_none());
         assert_eq!(p.source_data_version, None); // MCEdit containers do not identify a game version.
@@ -293,10 +293,10 @@ fn test_image() -> Vec<u8> {
 }
 
 #[test]
-fn transactions_deduplicate_and_roll_back_authors_and_updates() -> Result<()> {
+fn transactions_deduplicate_and_roll_back_designers_and_updates() -> Result<()> {
     let mut archive = Archive::memory()?;
     let mut p = prepared("test_engine_1.schematic");
-    p.metadata.authors = vec![import::AuthorInput::Username("unknown.engine".into())];
+    p.metadata.designers = vec![import::DesignerInput::Username("unknown.engine".into())];
     let webp = test_image();
     let first = archive.put(&p, &webp, 6000)?;
     p.metadata.source_url = Some("https://example.com/engine".into());
@@ -310,18 +310,18 @@ fn transactions_deduplicate_and_roll_back_authors_and_updates() -> Result<()> {
         Some(AssumedMcjeVersionSupport::V1_8)
     );
     let before = archive.blobs(first)?.original;
-    p.metadata.authors = vec![import::AuthorInput::Username("rolled.back".into())];
+    p.metadata.designers = vec![import::DesignerInput::Username("rolled.back".into())];
     p.original_format = "nbt".into();
     assert!(archive.put(&p, &webp, 6000).is_err());
     assert_eq!(
         archive
             .connection
-            .query_row("SELECT count(*) FROM authors", [], |r| r.get::<_, i64>(0))?,
+            .query_row("SELECT count(*) FROM designers", [], |r| r.get::<_, i64>(0))?,
         1
     );
     assert_eq!(archive.blobs(first)?.original, before);
     assert_eq!(
-        archive.catalog()?.machines[0].authors[0]
+        archive.catalog()?.machines[0].designers[0]
             .dc_username
             .as_deref(),
         Some("unknown.engine")
@@ -357,7 +357,7 @@ fn incremental_import_preserves_machine_data_and_tracks_sidecar_changes() -> Res
 
     std::fs::write(
         &sidecar,
-        r#"{"authors":["updated.author"],"creation_date":"2022-04-24T01:17:00Z","source_url":"https://example.com/engine"}"#,
+        r#"{"designers":["updated.designer"],"creation_date":"2022-04-24T01:17:00Z","source_url":"https://example.com/engine"}"#,
     )?;
     let updated = import::import_directory(&mut archive, temp.path(), 6000)?;
     assert!(updated.failed.is_empty());
@@ -366,8 +366,8 @@ fn incremental_import_preserves_machine_data_and_tracks_sidecar_changes() -> Res
     let stored = &catalog.machines[0];
     assert_eq!(stored.id, id);
     assert_eq!(
-        stored.authors[0].dc_username.as_deref(),
-        Some("updated.author")
+        stored.designers[0].dc_username.as_deref(),
+        Some("updated.designer")
     );
     assert_eq!(stored.creation_date, Some(1_650_763_020));
     assert_eq!(
@@ -387,27 +387,28 @@ fn incremental_import_preserves_machine_data_and_tracks_sidecar_changes() -> Res
     assert_eq!((removed.imported, removed.metadata_updated), (0, 1));
     let catalog = archive.catalog()?;
     let stored = &catalog.machines[0];
-    assert!(stored.authors.is_empty());
+    assert!(stored.designers.is_empty());
     assert_eq!(stored.creation_date, None);
     assert_eq!(stored.source_url, None);
     Ok(())
 }
 
 #[test]
-fn author_profiles_resolve_by_any_field_and_reject_ambiguous_matches() -> Result<()> {
+fn designer_profiles_resolve_by_any_field_and_reject_ambiguous_matches() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("engine.schematic");
     std::fs::copy(sample("test_engine_1.schematic"), &path)?;
     let sidecar = path.with_extension("json");
     let mut archive = Archive::memory()?;
     archive.connection.execute_batch(
-        "INSERT INTO authors (id, dc_username, dc_name, mc_name, youtube_name, youtube_username)
+        "INSERT INTO designers (id, dc_username, dc_name, mc_name, youtube_name, youtube_username)
          VALUES (7, 'engine', 'Engine on Discord', 'EngineMC', 'Engine on YouTube', '@engine');",
     )?;
     std::fs::write(&sidecar, r#"{"authors":["engine"]}"#)?;
     let machine = import::prepare(&path, temp.path(), 6000)?;
     archive.put(&machine, &test_image(), 6000)?;
-    let profiles = r#"{"authors":["engine",{"dc_name":"Engine on Discord"},{"mc_name":"EngineMC"},
+    let profiles = r#"{"designers":[{"dc_username":"engine","dc_user_id":"123456789012345678"},
+            {"dc_name":"Engine on Discord"},{"mc_name":"EngineMC"},{"dc_user_id":"123456789012345678"},
             {"youtube_name":"Engine on YouTube"},{"youtube_username":"@engine"},
             {"youtube_name":"Another creator"}]}"#;
     std::fs::write(&sidecar, profiles)?;
@@ -415,36 +416,44 @@ fn author_profiles_resolve_by_any_field_and_reject_ambiguous_matches() -> Result
     assert!(report.failed.is_empty());
     assert_eq!(report.metadata_updated, 1);
     let catalog = archive.catalog()?;
-    let authors = &catalog.machines[0].authors;
-    assert_eq!(authors.len(), 2);
-    assert_eq!(authors[0].id, 7);
-    assert_eq!(authors[0].youtube_username.as_deref(), Some("@engine"));
-    assert_eq!(authors[1].youtube_name.as_deref(), Some("Another creator"));
-    assert_eq!(authors[1].dc_username, None);
+    let designers = &catalog.machines[0].designers;
+    assert_eq!(designers.len(), 2);
+    assert_eq!(designers[0].id, 7);
+    assert_eq!(designers[0].youtube_username.as_deref(), Some("@engine"));
+    assert_eq!(
+        designers[0].dc_user_id.as_deref(),
+        Some("123456789012345678")
+    );
+    assert_eq!(
+        designers[1].youtube_name.as_deref(),
+        Some("Another creator")
+    );
+    assert_eq!(designers[1].dc_username, None);
     import::verify(&archive, temp.path(), false)?;
 
     std::fs::write(
         &sidecar,
-        r#"{"authors":[{"mc_name":"EngineMC","youtube_name":"Another creator"}]}"#,
+        r#"{"designers":[{"mc_name":"EngineMC","youtube_name":"Another creator"}]}"#,
     )?;
     let report = import::import_directory(&mut archive, temp.path(), 6000)?;
     assert_eq!(report.failed.len(), 1);
     assert!(report.failed[0]
         .error
-        .contains("more than one author matches"));
+        .contains("more than one designer matches"));
     assert_eq!(archive.catalog()?, catalog);
 
     std::fs::write(&sidecar, profiles)?;
     archive.connection.execute(
-        "INSERT INTO authors (youtube_name) VALUES ('Engine on YouTube')",
+        "INSERT INTO designers (youtube_name) VALUES ('Engine on YouTube')",
         [],
     )?;
+    let catalog = archive.catalog()?;
     let before = archive.connection.total_changes();
     let report = import::import_directory(&mut archive, temp.path(), 6000)?;
     assert_eq!(report.failed.len(), 1);
     assert!(report.failed[0]
         .error
-        .contains("more than one author matches"));
+        .contains("more than one designer matches"));
     assert_eq!(archive.connection.total_changes(), before);
     assert_eq!(archive.catalog()?, catalog);
     Ok(())

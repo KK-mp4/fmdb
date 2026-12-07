@@ -1,0 +1,97 @@
+use crate::{export::verified_export, import::Metadata, schematic, simulation};
+use anyhow::{ensure, Context, Result};
+use fmdb_core::{AssumedMcjeVersionSupport, Block, MovementMode, PaletteEntry};
+use nucleation::{formats::snapshot::to_snapshot, UniversalSchematic};
+use std::path::Path;
+
+pub struct Prepared {
+    pub original: Vec<u8>,
+    pub original_filename: String,
+    pub original_format: String,
+    pub original_sha256: String,
+    pub source_data_version: Option<i32>,
+    pub assumed_mcje_version_support: AssumedMcjeVersionSupport,
+    pub name: String,
+    pub metadata: Metadata,
+    pub source_path: String,
+    pub blocks: Vec<Block>,
+    pub dimensions: [u32; 3],
+    pub palette: Vec<PaletteEntry>,
+    pub modes: Vec<MovementMode>,
+    pub ir: Vec<u8>,
+    pub schematic: UniversalSchematic,
+    pub viewer: Vec<u8>,
+}
+
+pub(crate) fn prepare_machine(
+    path: &Path,
+    source_path: String,
+    original: Vec<u8>,
+    original_sha256: String,
+    metadata: Metadata,
+    max_ticks: u32,
+) -> Result<Prepared> {
+    let original_filename = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .context("input filename must be UTF-8")?
+        .to_owned();
+    let original_format = path
+        .extension()
+        .and_then(|x| x.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let (detected, mut input) = schematic::decode(&original)?;
+    let source_data_version = if detected == "classic_schematic" {
+        None
+    } else {
+        input
+            .metadata
+            .source_data_version
+            .or(input.metadata.mc_version)
+    };
+    input.convert_to_canonical();
+    let source_blocks = schematic::extract(&input)?;
+    let assumed_mcje_version_support = schematic::assumed_mcje_version_support(&source_blocks);
+    let mut blocks = schematic::normalize_blocks(source_blocks).with_context(|| {
+        format!(
+            "normalize source with assumed MCJE version support {}",
+            assumed_mcje_version_support.as_str()
+        )
+    })?;
+    let dimensions = schematic::rebase(&mut blocks)?;
+    let schematic = schematic::to_schematic(&blocks, &path.file_stem().unwrap().to_string_lossy());
+    let mut legacy = schematic.clone();
+    let losses = legacy.convert_to_data_version(1343);
+    ensure!(
+        losses.loss_count() == 0,
+        "1.12.2 normalization conversion lost data: {}",
+        losses.summary()
+    );
+    for block in &blocks {
+        simulation::legacy_state(block)?;
+    }
+    let modes = simulation::classify(&blocks, max_ticks)?;
+    let name = fmdb_core::machine_name(&modes);
+    let ir = to_snapshot(&schematic)?;
+    let viewer = verified_export(&schematic, fmdb_core::VIEWER_MC_VERSION, "litematic")
+        .context("prepare renderer interchange")?;
+    Ok(Prepared {
+        original_sha256,
+        original,
+        original_filename,
+        original_format,
+        source_data_version,
+        assumed_mcje_version_support,
+        name,
+        metadata,
+        source_path,
+        palette: schematic::palette(&blocks),
+        blocks,
+        dimensions,
+        modes,
+        ir,
+        schematic,
+        viewer,
+    })
+}

@@ -62,13 +62,16 @@ cargo run -p fmdb-native -- import catalog
 cargo run -p fmdb-native -- verify catalog
 ```
 
-Imports stage decoding, normalization, simulation, IR, and a real rendered WebP
-before committing one machine and its authors in a transaction. Failures leave
-existing records intact, continue to other files, print diagnostics, and produce
-a failing exit status. Exact source hashes identify records, so metadata edits
-and renames preserve IDs. Duplicate input bytes in one directory are rejected.
+Imports check the SHA-256 hashes of each schematic and its JSON sidecar. An
+unchanged schematic reuses its stored simulation and generated files. Sidecar
+edits and removals update only SQLite metadata and preserve the machine ID.
+New schematic bytes, a moved or renamed source, a different simulation budget,
+or a generation pipeline change trigger preparation. Renames preserve IDs.
+Failures leave existing records intact, continue to other files, print
+diagnostics, and produce a failing exit status. Duplicate input bytes in one
+directory are rejected.
 
-For intentional removals or a complete rebuild, run:
+Use `sync` after intentionally deleting source files from the catalog.
 
 ```sh
 cargo run -p fmdb-native -- sync catalog

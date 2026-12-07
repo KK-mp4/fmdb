@@ -20,7 +20,7 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Commands {
-    /// Import successes atomically per machine; report and skip failed machines.
+    /// Import new or changed sources, and update changed metadata in place.
     Import {
         directory: PathBuf,
         #[arg(long, default_value_t = 6000)]
@@ -100,8 +100,10 @@ fn existing(path: &Path) -> Result<Archive> {
 }
 fn report(report: &import::ImportReport) -> Result<()> {
     println!(
-        "{} imported, {} rejected",
+        "{} imported, {} metadata updated, {} unchanged, {} rejected",
         report.imported,
+        report.metadata_updated,
+        report.unchanged,
         report.failed.len()
     );
     ensure!(

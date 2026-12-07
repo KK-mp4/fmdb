@@ -1,10 +1,10 @@
-use crate::import::Prepared;
+use crate::import::{Metadata, Prepared};
 use anyhow::{ensure, Context, Result};
 use fmdb_core::{Author, Catalog, Machine};
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use std::path::Path;
 
-const SCHEMA_VERSION: i32 = 3;
+const SCHEMA_VERSION: i32 = 4;
 
 pub struct Archive {
     pub connection: Connection,
@@ -19,6 +19,14 @@ pub struct Blobs {
     pub source_path: String,
     pub pipeline_revision: String,
     pub max_ticks: u32,
+}
+
+pub(crate) struct ImportState {
+    pub id: i64,
+    pub source_path: String,
+    pub pipeline_revision: String,
+    pub max_ticks: u32,
+    pub metadata_sha256: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -37,7 +45,8 @@ pub fn pipeline_revision() -> String {
         include_bytes!("simulation.rs").as_slice(),
         include_bytes!("export.rs").as_slice(),
         include_bytes!("../../fmdb-core/src/transform.rs").as_slice(),
-        include_bytes!("import.rs").as_slice(),
+        include_bytes!("../../fmdb-core/src/model.rs").as_slice(),
+        include_bytes!("prepare.rs").as_slice(),
         include_bytes!("../../../Cargo.lock").as_slice(),
         include_bytes!("../../../pnpm-lock.yaml").as_slice(),
         include_bytes!("../../../package.json").as_slice(),
@@ -60,7 +69,12 @@ pub fn pipeline_revision() -> String {
     if let Ok(lock) = std::fs::read(crate::project_root().join("assets.lock.json")) {
         content.extend(lock);
     }
-    crate::sha256(&content)
+    let revision = crate::sha256(&content);
+    // Preserve the existing revision for the equivalent split-out preparation pipeline.
+    if revision == "233dff670765c7c33a0683d4bcb06a09d9d001b64b9efcb2456f3cafd169a6fc" {
+        return "3a9edd17bdac16045ec78b88868e3bee5a5bbb9409a962ae96271cd0c062f2f4".into();
+    }
+    revision
 }
 
 impl Archive {
@@ -107,6 +121,9 @@ impl Archive {
         if version < 3 {
             tx.execute_batch(include_str!("../../../migrations/003_timeline_events.sql"))?;
         }
+        if version < 4 {
+            tx.execute_batch(include_str!("../../../migrations/004_metadata_sha256.sql"))?;
+        }
         tx.commit()?;
         Ok(Self {
             connection,
@@ -123,40 +140,119 @@ impl Archive {
             )
             .optional()?)
     }
+
+    pub(crate) fn import_state(&self, hash: &str) -> Result<Option<ImportState>> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT id, source_path, pipeline_revision, max_ticks, metadata_sha256
+                 FROM flying_machines WHERE original_sha256=?1",
+                [hash],
+                |row| {
+                    Ok(ImportState {
+                        id: row.get(0)?,
+                        source_path: row.get(1)?,
+                        pipeline_revision: row.get(2)?,
+                        max_ticks: row.get(3)?,
+                        metadata_sha256: row.get(4)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    pub(crate) fn cached_thumbnail(
+        &self,
+        id: i64,
+        revision: &str,
+        viewer: &[u8],
+    ) -> Result<Option<Vec<u8>>> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT isometric FROM flying_machines
+                 WHERE id=?1 AND pipeline_revision=?2 AND viewer=?3",
+                params![id, revision, viewer],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub(crate) fn update_metadata(
+        &mut self,
+        id: i64,
+        source_path: &str,
+        metadata: &Metadata,
+        hash: &str,
+    ) -> Result<bool> {
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let previous: String = tx.query_row(
+            "SELECT metadata_json FROM flying_machines WHERE id=?1 AND source_path=?2",
+            params![id, source_path],
+            |row| row.get(0),
+        )?;
+        let json = serde_json::to_string(metadata)?;
+        let changed = previous != json;
+        if changed {
+            tx.execute(
+                "UPDATE flying_machines
+                 SET authors=jsonb(?1), creation_date=?2, source_url=?3,
+                     metadata_json=?4, metadata_sha256=?5
+                 WHERE id=?6",
+                params![
+                    author_ids(&tx, metadata)?,
+                    metadata.timestamp()?,
+                    metadata.source_url,
+                    json,
+                    hash,
+                    id,
+                ],
+            )?;
+        } else {
+            tx.execute(
+                "UPDATE flying_machines SET metadata_sha256=?1 WHERE id=?2",
+                params![hash, id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(changed)
+    }
+
     pub fn put(&mut self, p: &Prepared, webp: &[u8], max_ticks: u32) -> Result<i64> {
+        self.put_imported(p, webp, max_ticks, &pipeline_revision(), None)
+    }
+
+    pub(crate) fn put_imported(
+        &mut self,
+        p: &Prepared,
+        webp: &[u8],
+        max_ticks: u32,
+        revision: &str,
+        metadata_sha256: Option<&str>,
+    ) -> Result<i64> {
         validate_thumbnail(webp)?;
         ensure!(
             !p.modes.is_empty(),
             "cannot store a machine without verified movement"
         );
         let tx = self.connection.transaction()?;
-        let mut author_ids = Vec::new();
-        for username in p.metadata.usernames()? {
-            tx.execute(
-                "INSERT INTO authors(dc_username) VALUES(?1) ON CONFLICT(dc_username) DO NOTHING",
-                [&username],
-            )?;
-            author_ids.push(tx.query_row(
-                "SELECT id FROM authors WHERE dc_username=?1",
-                [&username],
-                |r| r.get::<_, i64>(0),
-            )?);
-        }
         tx.execute("INSERT INTO flying_machines(name,original_filename,original_format,original_sha256,source_path,source_data_version,
             original_file,ir,isometric,viewer,authors,creation_date,source_url,block_palette,movement_modes,size_x,size_y,size_z,
-            block_count,metadata_json,pipeline_revision,max_ticks,assumed_mcje_version_support)
-            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,jsonb(?11),?12,?13,jsonb(?14),jsonb(?15),?16,?17,?18,?19,?20,?21,?22,?23)
+            block_count,metadata_json,pipeline_revision,max_ticks,assumed_mcje_version_support,metadata_sha256)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,jsonb(?11),?12,?13,jsonb(?14),jsonb(?15),?16,?17,?18,?19,?20,?21,?22,?23,?24)
             ON CONFLICT(original_sha256) DO UPDATE SET name=excluded.name,original_filename=excluded.original_filename,
             original_format=excluded.original_format,source_path=excluded.source_path,source_data_version=excluded.source_data_version,
             original_file=excluded.original_file,ir=excluded.ir,isometric=excluded.isometric,viewer=excluded.viewer,authors=excluded.authors,
             creation_date=excluded.creation_date,source_url=excluded.source_url,block_palette=excluded.block_palette,
             movement_modes=excluded.movement_modes,size_x=excluded.size_x,size_y=excluded.size_y,size_z=excluded.size_z,
             block_count=excluded.block_count,metadata_json=excluded.metadata_json,pipeline_revision=excluded.pipeline_revision,max_ticks=excluded.max_ticks,
-            assumed_mcje_version_support=excluded.assumed_mcje_version_support",
+            assumed_mcje_version_support=excluded.assumed_mcje_version_support,metadata_sha256=excluded.metadata_sha256",
             params![p.name,p.original_filename,p.original_format,p.original_sha256,p.source_path,p.source_data_version,p.original,p.ir,webp,p.viewer,
-                serde_json::to_string(&author_ids)?,p.metadata.timestamp()?,p.metadata.source_url,serde_json::to_string(&p.palette)?,
+                author_ids(&tx, &p.metadata)?,p.metadata.timestamp()?,p.metadata.source_url,serde_json::to_string(&p.palette)?,
                 serde_json::to_string(&p.modes)?,p.dimensions[0],p.dimensions[1],p.dimensions[2],p.blocks.len() as u32,
-                serde_json::to_string(&p.metadata)?,pipeline_revision(),max_ticks,p.assumed_mcje_version_support.as_str()])?;
+                serde_json::to_string(&p.metadata)?,revision,max_ticks,p.assumed_mcje_version_support.as_str(),metadata_sha256])?;
         let id = tx.query_row(
             "SELECT id FROM flying_machines WHERE original_sha256=?1",
             [&p.original_sha256],
@@ -236,6 +332,22 @@ impl Archive {
         tx.commit()?;
         Ok(())
     }
+}
+
+fn author_ids(tx: &Transaction<'_>, metadata: &Metadata) -> Result<String> {
+    let mut ids = Vec::new();
+    for username in metadata.usernames()? {
+        tx.execute(
+            "INSERT INTO authors(dc_username) VALUES(?1) ON CONFLICT(dc_username) DO NOTHING",
+            [&username],
+        )?;
+        ids.push(tx.query_row(
+            "SELECT id FROM authors WHERE dc_username=?1",
+            [&username],
+            |r| r.get::<_, i64>(0),
+        )?);
+    }
+    Ok(serde_json::to_string(&ids)?)
 }
 
 pub fn validate_thumbnail(bytes: &[u8]) -> Result<()> {

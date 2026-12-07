@@ -1,13 +1,20 @@
-use crate::{export::verified_export, schematic, simulation};
+use crate::{
+    archive::{pipeline_revision, Archive},
+    prepare::prepare_machine,
+    sha256,
+};
 use anyhow::{anyhow, ensure, Context, Result};
-use fmdb_core::{AssumedMcjeVersionSupport, Block, Machine, MovementMode, PaletteEntry};
-use nucleation::{formats::snapshot::to_snapshot, UniversalSchematic};
+use fmdb_core::Machine;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
+    fs::File,
+    io::{ErrorKind, Read},
     path::{Path, PathBuf},
 };
 use time::{format_description::well_known::Rfc3339, macros::format_description, OffsetDateTime};
+
+pub use crate::prepare::Prepared;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(untagged)]
@@ -72,25 +79,6 @@ impl Metadata {
     }
 }
 
-pub struct Prepared {
-    pub original: Vec<u8>,
-    pub original_filename: String,
-    pub original_format: String,
-    pub original_sha256: String,
-    pub source_data_version: Option<i32>,
-    pub assumed_mcje_version_support: AssumedMcjeVersionSupport,
-    pub name: String,
-    pub metadata: Metadata,
-    pub source_path: String,
-    pub blocks: Vec<Block>,
-    pub dimensions: [u32; 3],
-    pub palette: Vec<PaletteEntry>,
-    pub modes: Vec<MovementMode>,
-    pub ir: Vec<u8>,
-    pub schematic: UniversalSchematic,
-    pub viewer: Vec<u8>,
-}
-
 pub fn sources(directory: &Path) -> Result<Vec<PathBuf>> {
     ensure!(
         directory.is_dir(),
@@ -117,91 +105,67 @@ pub fn sources(directory: &Path) -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-pub fn prepare(path: &Path, root: &Path, max_ticks: u32) -> Result<Prepared> {
-    ensure!(
-        std::fs::metadata(path)?.len() <= 16 * 1024 * 1024,
-        "input exceeds 16 MiB"
-    );
-    let original = std::fs::read(path)?;
-    let sidecar = path.with_extension("json");
-    let metadata: Metadata = if sidecar.exists() {
-        ensure!(
-            std::fs::metadata(&sidecar)?.len() <= 64 * 1024,
-            "metadata exceeds 64 KiB"
-        );
-        serde_json::from_slice(&std::fs::read(&sidecar)?)
-            .with_context(|| format!("parse {}", sidecar.display()))?
-    } else {
-        Metadata::default()
-    };
-    metadata.validate()?;
-    let original_filename = path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .context("input filename must be UTF-8")?
-        .to_owned();
-    let original_format = path
-        .extension()
-        .and_then(|x| x.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let (detected, mut input) = schematic::decode(&original)?;
-    let source_data_version = if detected == "classic_schematic" {
-        None
-    } else {
-        input
-            .metadata
-            .source_data_version
-            .or(input.metadata.mc_version)
-    };
-    input.convert_to_canonical();
-    let source_blocks = schematic::extract(&input)?;
-    let assumed_mcje_version_support = schematic::assumed_mcje_version_support(&source_blocks);
-    let mut blocks = schematic::normalize_blocks(source_blocks).with_context(|| {
-        format!(
-            "normalize source with assumed MCJE version support {}",
-            assumed_mcje_version_support.as_str()
-        )
-    })?;
-    let dimensions = schematic::rebase(&mut blocks)?;
-    let schematic = schematic::to_schematic(&blocks, &path.file_stem().unwrap().to_string_lossy());
-    let mut legacy = schematic.clone();
-    let losses = legacy.convert_to_data_version(1343);
-    ensure!(
-        losses.loss_count() == 0,
-        "1.12.2 normalization conversion lost data: {}",
-        losses.summary()
-    );
-    for block in &blocks {
-        simulation::legacy_state(block)?;
+fn read_limited(file: File, limit: u64, error: &str) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 <= limit, "{error}");
+    Ok(bytes)
+}
+
+fn read_schematic(path: &Path) -> Result<Vec<u8>> {
+    read_limited(File::open(path)?, 16 * 1024 * 1024, "input exceeds 16 MiB")
+}
+
+fn source_path(path: &Path, root: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+struct Sidecar {
+    path: PathBuf,
+    bytes: Option<Vec<u8>>,
+}
+
+impl Sidecar {
+    fn read(schematic_path: &Path) -> Result<Self> {
+        let path = schematic_path.with_extension("json");
+        let bytes = match File::open(&path) {
+            Ok(file) => Some(read_limited(file, 64 * 1024, "metadata exceeds 64 KiB")?),
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            Err(error) => return Err(error).with_context(|| format!("open {}", path.display())),
+        };
+        Ok(Self { path, bytes })
     }
-    let modes = simulation::classify(&blocks, max_ticks)?;
-    let name = fmdb_core::machine_name(&modes);
-    let ir = to_snapshot(&schematic)?;
-    let viewer = verified_export(&schematic, fmdb_core::VIEWER_MC_VERSION, "litematic")
-        .context("prepare renderer interchange")?;
-    Ok(Prepared {
-        original_sha256: crate::sha256(&original),
+
+    fn sha256(&self) -> String {
+        // An empty hash records that the sidecar was absent.
+        self.bytes.as_deref().map(sha256).unwrap_or_default()
+    }
+
+    fn parse(&self) -> Result<Metadata> {
+        let metadata = match &self.bytes {
+            Some(bytes) => serde_json::from_slice(bytes)
+                .with_context(|| format!("parse {}", self.path.display()))?,
+            None => Metadata::default(),
+        };
+        metadata.validate()?;
+        Ok(metadata)
+    }
+}
+
+pub fn prepare(path: &Path, root: &Path, max_ticks: u32) -> Result<Prepared> {
+    let original = read_schematic(path)?;
+    let hash = sha256(&original);
+    prepare_machine(
+        path,
+        source_path(path, root),
         original,
-        original_filename,
-        original_format,
-        source_data_version,
-        assumed_mcje_version_support,
-        name,
-        metadata,
-        source_path: path
-            .strip_prefix(root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/"),
-        palette: schematic::palette(&blocks),
-        blocks,
-        dimensions,
-        modes,
-        ir,
-        schematic,
-        viewer,
-    })
+        hash,
+        Sidecar::read(path)?.parse()?,
+        max_ticks,
+    )
 }
 
 pub fn semantic_machine(machine: &Machine) -> Result<serde_json::Value> {
@@ -219,6 +183,8 @@ pub fn semantic_machine(machine: &Machine) -> Result<serde_json::Value> {
 #[derive(Debug, Default, Serialize)]
 pub struct ImportReport {
     pub imported: usize,
+    pub metadata_updated: usize,
+    pub unchanged: usize,
     pub failed: Vec<ImportFailure>,
     pub hashes: Vec<String>,
 }
@@ -228,45 +194,97 @@ pub struct ImportFailure {
     pub error: String,
 }
 
+enum ImportOutcome {
+    Imported,
+    MetadataUpdated,
+    Unchanged,
+}
+
 pub fn import_directory(
-    archive: &mut crate::archive::Archive,
+    archive: &mut Archive,
     directory: &Path,
     max_ticks: u32,
 ) -> Result<ImportReport> {
     let mut report = ImportReport::default();
     let mut seen = BTreeSet::new();
+    let revision = pipeline_revision();
     for path in sources(directory)? {
-        let result = (|| -> Result<String> {
-            let prepared = prepare(&path, directory, max_ticks)?;
+        let result = (|| -> Result<(String, ImportOutcome)> {
+            let original = read_schematic(&path)?;
+            let hash = sha256(&original);
             ensure!(
-                seen.insert(prepared.original_sha256.clone()),
+                !seen.contains(&hash),
                 "duplicate source bytes in import directory"
             );
-            let cached = archive
-                .by_hash(&prepared.original_sha256)?
-                .map(|id| archive.blobs(id))
-                .transpose()?;
-            let thumbnail = if let Some(existing) = cached.filter(|b| {
-                b.pipeline_revision == crate::archive::pipeline_revision()
-                    && b.viewer == prepared.viewer
+            let source_path = source_path(&path, directory);
+            let sidecar = Sidecar::read(&path)?;
+            let metadata_sha256 = sidecar.sha256();
+            let cached = archive.import_state(&hash)?;
+            if let Some(existing) = cached.as_ref().filter(|record| {
+                record.source_path == source_path
+                    && record.pipeline_revision == revision
+                    && record.max_ticks == max_ticks
             }) {
-                crate::archive::validate_thumbnail(&existing.isometric)?;
-                existing.isometric
-            } else {
-                crate::site::render_thumbnail(&prepared.viewer)?
+                if existing.metadata_sha256.as_deref() == Some(metadata_sha256.as_str()) {
+                    seen.insert(hash.clone());
+                    return Ok((hash, ImportOutcome::Unchanged));
+                }
+                let metadata = sidecar.parse()?;
+                seen.insert(hash.clone());
+                let changed = archive.update_metadata(
+                    existing.id,
+                    &source_path,
+                    &metadata,
+                    &metadata_sha256,
+                )?;
+                let outcome = if changed {
+                    eprintln!("updated metadata #{}: {}", existing.id, path.display());
+                    ImportOutcome::MetadataUpdated
+                } else {
+                    ImportOutcome::Unchanged
+                };
+                return Ok((hash, outcome));
+            }
+
+            let prepared = prepare_machine(
+                &path,
+                source_path,
+                original,
+                hash.clone(),
+                sidecar.parse()?,
+                max_ticks,
+            )?;
+            seen.insert(hash.clone());
+            let thumbnail = match cached {
+                Some(record) => archive.cached_thumbnail(record.id, &revision, &prepared.viewer)?,
+                None => None,
             };
-            let id = archive.put(&prepared, &thumbnail, max_ticks)?;
+            let thumbnail = match thumbnail {
+                Some(bytes) => bytes,
+                None => crate::site::render_thumbnail(&prepared.viewer)?,
+            };
+            let id = archive.put_imported(
+                &prepared,
+                &thumbnail,
+                max_ticks,
+                &revision,
+                Some(&metadata_sha256),
+            )?;
             eprintln!(
                 "imported #{id}: {} ({} blocks, {} movement modes)",
                 path.display(),
                 prepared.blocks.len(),
                 prepared.modes.len()
             );
-            Ok(prepared.original_sha256)
+            Ok((hash, ImportOutcome::Imported))
         })();
         match result {
-            Ok(hash) => {
-                report.imported += 1;
+            Ok((hash, outcome)) => {
+                match outcome {
+                    ImportOutcome::Imported => report.imported += 1,
+                    ImportOutcome::MetadataUpdated => report.metadata_updated += 1,
+                    ImportOutcome::Unchanged => report.unchanged += 1,
+                }
                 report.hashes.push(hash);
             }
             Err(error) => {
@@ -281,12 +299,13 @@ pub fn import_directory(
     Ok(report)
 }
 
-pub fn verify(archive: &crate::archive::Archive, directory: &Path, render: bool) -> Result<()> {
+pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
     let catalog = archive.catalog()?;
     let mut matched = BTreeSet::new();
+    let revision = pipeline_revision();
     for path in sources(directory)? {
-        let bytes = std::fs::read(&path)?;
-        let hash = crate::sha256(&bytes);
+        let bytes = read_schematic(&path)?;
+        let hash = sha256(&bytes);
         ensure!(
             matched.insert(hash.clone()),
             "duplicate source bytes: {}",
@@ -298,16 +317,23 @@ pub fn verify(archive: &crate::archive::Archive, directory: &Path, render: bool)
             .find(|m| m.original_sha256 == hash)
             .with_context(|| format!("source missing from database: {}", path.display()))?;
         let blobs = archive.blobs(machine.id)?;
-        let prepared = prepare(&path, directory, blobs.max_ticks)
-            .with_context(|| format!("verify {}", path.display()))?;
         ensure!(blobs.original == bytes, "original BLOB differs from source");
+        let prepared = prepare_machine(
+            &path,
+            source_path(&path, directory),
+            bytes,
+            hash,
+            Sidecar::read(&path)?.parse()?,
+            blobs.max_ticks,
+        )
+        .with_context(|| format!("verify {}", path.display()))?;
         ensure!(
             blobs.source_path == prepared.source_path,
             "source path changed; reimport {}",
             path.display()
         );
         ensure!(
-            blobs.pipeline_revision == crate::archive::pipeline_revision(),
+            blobs.pipeline_revision == revision,
             "generation pipeline changed; reimport {}",
             path.display()
         );

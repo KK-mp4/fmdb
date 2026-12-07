@@ -329,6 +329,66 @@ fn transactions_deduplicate_and_roll_back_authors_and_updates() -> Result<()> {
 }
 
 #[test]
+fn incremental_import_preserves_machine_data_and_tracks_sidecar_changes() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("engine.schematic");
+    std::fs::copy(sample("test_engine_1.schematic"), &path)?;
+    let sidecar = path.with_extension("json");
+    let mut archive = Archive::memory()?;
+    let machine = import::prepare(&path, temp.path(), 6000)?;
+    let id = archive.put(&machine, &test_image(), 6000)?;
+    archive.connection.execute_batch(
+        "CREATE TRIGGER preserve_machine BEFORE UPDATE OF original_file, ir, isometric, viewer,
+             block_palette, movement_modes, max_ticks ON flying_machines
+         BEGIN SELECT RAISE(ABORT, 'generated machine data updated'); END;",
+    )?;
+
+    let seeded = import::import_directory(&mut archive, temp.path(), 6000)?;
+    assert!(seeded.failed.is_empty());
+    assert_eq!(seeded.unchanged, 1);
+    let before = archive.connection.total_changes();
+    let unchanged = import::import_directory(&mut archive, temp.path(), 6000)?;
+    assert_eq!(unchanged.unchanged, 1);
+    assert_eq!(archive.connection.total_changes(), before);
+    assert_eq!(unchanged.hashes, vec![machine.original_sha256]);
+    archive.prune_to(&unchanged.hashes)?;
+
+    std::fs::write(
+        &sidecar,
+        r#"{"authors":["updated.author"],"creation_date":"2022-04-24T01:17:00Z","source_url":"https://example.com/engine"}"#,
+    )?;
+    let updated = import::import_directory(&mut archive, temp.path(), 6000)?;
+    assert!(updated.failed.is_empty());
+    assert_eq!((updated.imported, updated.metadata_updated), (0, 1));
+    let catalog = archive.catalog()?;
+    let stored = &catalog.machines[0];
+    assert_eq!(stored.id, id);
+    assert_eq!(stored.authors[0].dc_username, "updated.author");
+    assert_eq!(stored.creation_date, Some(1_650_763_020));
+    assert_eq!(
+        stored.source_url.as_deref(),
+        Some("https://example.com/engine")
+    );
+    assert_eq!(stored.movement_modes, machine.modes);
+
+    let before = archive.connection.total_changes();
+    std::fs::write(&sidecar, b"")?;
+    let invalid = import::import_directory(&mut archive, temp.path(), 6000)?;
+    assert_eq!(invalid.failed.len(), 1);
+    assert_eq!(archive.connection.total_changes(), before);
+
+    std::fs::remove_file(&sidecar)?;
+    let removed = import::import_directory(&mut archive, temp.path(), 6000)?;
+    assert_eq!((removed.imported, removed.metadata_updated), (0, 1));
+    let catalog = archive.catalog()?;
+    let stored = &catalog.machines[0];
+    assert!(stored.authors.is_empty());
+    assert_eq!(stored.creation_date, None);
+    assert_eq!(stored.source_url, None);
+    Ok(())
+}
+
+#[test]
 fn all_advertised_export_targets_round_trip() {
     let p = prepared("test_engine_2.schematic");
     for &(version, data_version) in TARGETS {

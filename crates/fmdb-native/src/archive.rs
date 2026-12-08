@@ -302,6 +302,8 @@ impl Archive {
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
             let mut machine: Machine = serde_json::from_str(&row.get::<_, String>(0)?)?;
+            machine.direction_count = fmdb_core::direction_count(&machine.movement_modes);
+            machine.movement_mode_count = fmdb_core::movement_mode_count(&machine.movement_modes);
             machine.minimal_push_limit = fmdb_core::minimal_push_limit(&machine.movement_modes);
             let designer_ids: Vec<i64> = serde_json::from_str(&row.get::<_, String>(1)?)?;
             for id in designer_ids {

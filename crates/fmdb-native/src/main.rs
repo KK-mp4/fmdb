@@ -227,7 +227,17 @@ fn run() -> Result<()> {
                 match import::prepare(&file, &root, max_ticks) {
                     Ok(p) => println!(
                         "{}",
-                        serde_json::json!({"path":file,"accepted":true,"block_count":p.blocks.len(),"dimensions":p.dimensions,"assumed_mcje_version_support":p.assumed_mcje_version_support,"minimal_push_limit":fmdb_core::minimal_push_limit(&p.modes),"movement_modes":p.modes})
+                        serde_json::json!({
+                            "path": file,
+                            "accepted": true,
+                            "block_count": p.blocks.len(),
+                            "dimensions": p.dimensions,
+                            "assumed_mcje_version_support": p.assumed_mcje_version_support,
+                            "minimal_push_limit": fmdb_core::minimal_push_limit(&p.modes),
+                            "direction_count": fmdb_core::direction_count(&p.modes),
+                            "movement_mode_count": fmdb_core::movement_mode_count(&p.modes),
+                            "movement_modes": p.modes,
+                        })
                     ),
                     Err(error) => {
                         failed = true;

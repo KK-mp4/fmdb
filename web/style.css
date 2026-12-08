@@ -68,4 +68,7 @@
 .designer-accounts{margin-top:12px}
 .designer-profile>h2{margin-bottom:12px}
 
+.card-meta{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.card-date{font-size:.7rem;white-space:nowrap}
+
 @media(max-width:760px){.site-nav{gap:4px clamp(8px,2.8vw,20px)}}

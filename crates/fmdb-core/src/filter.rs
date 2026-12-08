@@ -112,6 +112,8 @@ fn field_type(kind: Kind, field: &str) -> Result<FieldType> {
             | "size_y"
             | "size_z"
             | "block_count"
+            | "direction_count"
+            | "movement_mode_count"
             | "minimal_push_limit",
         ) => Integer,
         (
@@ -199,6 +201,12 @@ fn compile(value: &Value, kind: Kind) -> Result<Expr> {
                 };
                 let valid = match operator.as_str() {
                     "eq" | "ne" => operand.is_null() || scalar_valid(operand),
+                    "ne_field" => {
+                        matches!(ty, FieldType::Integer)
+                            && operand.as_str().is_some_and(|field| {
+                                matches!(field_type(kind, field), Ok(FieldType::Integer))
+                            })
+                    }
                     "in" => operand
                         .as_array()
                         .is_some_and(|xs| xs.iter().all(scalar_valid)),
@@ -242,6 +250,10 @@ fn evaluate(expr: &Expr, value: &Value) -> bool {
                 match op.as_str() {
                     "eq" => actual == operand,
                     "ne" => actual != operand,
+                    "ne_field" => actual
+                        .as_i64()
+                        .zip(operand.as_str().and_then(|field| value[field].as_i64()))
+                        .is_some_and(|(a, b)| a != b),
                     "in" => operand.as_array().is_some_and(|xs| xs.contains(actual)),
                     "is_null" => actual.is_null() == operand.as_bool().unwrap_or(false),
                     "contains" => actual
@@ -301,5 +313,22 @@ mod tests {
             &f.0,
             &serde_json::json!({"name":"engine","designers":[{"dc_username":"a"}]})
         ));
+    }
+
+    #[test]
+    fn integer_fields_can_be_compared_for_inequality() {
+        let filter =
+            MachineFilter::parse(r#"{ movement_mode_count: { ne_field: "direction_count" } }"#)
+                .unwrap();
+        for (modes, directions, expected) in [(2, 1, true), (1, 2, true), (2, 2, false)] {
+            let value =
+                serde_json::json!({"movement_mode_count": modes, "direction_count": directions});
+            assert_eq!(evaluate(&filter.0, &value), expected);
+        }
+        assert!(!evaluate(
+            &filter.0,
+            &serde_json::json!({"movement_mode_count": 2})
+        ));
+        assert!(MachineFilter::parse(r#"{ movement_mode_count: { ne_field: "name" } }"#).is_err());
     }
 }

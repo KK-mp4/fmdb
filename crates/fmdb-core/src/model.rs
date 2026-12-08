@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 pub const CATALOG_VERSION: u32 = 2;
 pub const TRANSFORMATION_BITS: u64 = (1_u64 << 48) - 1;
@@ -53,11 +53,37 @@ pub fn minimal_push_limit(modes: &[MovementMode]) -> Option<u32> {
     Some(limit)
 }
 
-pub fn machine_name(modes: &[MovementMode]) -> String {
-    if modes.is_empty() {
-        return "Unknown movement".into();
+fn gcd(mut a: u32, mut b: u32) -> u32 {
+    while b != 0 {
+        (a, b) = (b, a % b);
     }
-    let directionality = match modes.len() {
+    a
+}
+
+pub fn direction_count(modes: &[MovementMode]) -> usize {
+    modes
+        .iter()
+        .filter_map(|mode| {
+            let vector = [mode.x, mode.y, mode.z];
+            let divisor = vector.map(i32::unsigned_abs).into_iter().fold(0, gcd);
+            (divisor != 0)
+                .then(|| vector.map(|component| i64::from(component) / i64::from(divisor)))
+        })
+        .collect::<HashSet<_>>()
+        .len()
+}
+
+pub fn movement_mode_count(modes: &[MovementMode]) -> usize {
+    modes
+        .iter()
+        .map(|mode| (mode.x, mode.y, mode.z, mode.cycle_gt))
+        .collect::<HashSet<_>>()
+        .len()
+}
+
+pub fn machine_name(modes: &[MovementMode]) -> String {
+    let directionality = match direction_count(modes) {
+        0 => return "Unknown movement".into(),
         1 => "Unidirectional".into(),
         2 => "Bidirectional".into(),
         3 => "Tridirectional".into(),
@@ -173,6 +199,10 @@ pub struct Machine {
     pub minimal_push_limit: Option<u32>,
     pub block_palette: Vec<PaletteEntry>,
     pub movement_modes: Vec<MovementMode>,
+    #[serde(default)]
+    pub direction_count: usize,
+    #[serde(default)]
+    pub movement_mode_count: usize,
     pub thumbnail_url: String,
     pub viewer_url: String,
     pub original_url: String,
@@ -230,5 +260,29 @@ mod name_tests {
             machine_name(&[mode(1, 0, 0, 10), mode(0, 1, 0, 10)]),
             "Bidirectional Horizontal and Vertical 2 blocks/s"
         );
+    }
+
+    #[test]
+    fn modes_with_the_same_heading_share_a_direction() {
+        let modes = [mode(0, 0, -1, 13), mode(0, 0, -1, 15)];
+        assert_eq!(direction_count(&modes), 1);
+        assert_eq!(movement_mode_count(&modes), 2);
+        assert_eq!(
+            machine_name(&modes),
+            "Unidirectional Horizontal 1.538 blocks/s"
+        );
+    }
+
+    #[test]
+    fn directions_preserve_sign_and_component_ratios() {
+        let modes = [
+            mode(1, -2, 0, 10),
+            mode(2, -4, 0, 10),
+            mode(-1, 2, 0, 10),
+            mode(1, -1, 0, 10),
+            mode(1, -2, 0, 10),
+        ];
+        assert_eq!(direction_count(&modes), 3);
+        assert_eq!(movement_mode_count(&modes), 4);
     }
 }

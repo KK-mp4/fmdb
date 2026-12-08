@@ -144,6 +144,37 @@ test('filter presets use the normalized block palette', async ({ page, request }
   await expect(page.getByRole('button', { name: 'Fast engines' })).toHaveCount(0);
 });
 
+test('the What? preset finds different counts and the details show known values', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const bidirectional = catalog.machines.find(machine => machine.id === 3)!;
+  const vertical = catalog.machines.find(machine => machine.id === 20)!;
+  const mode = vertical.movement_modes[0];
+  const twoModes = {
+    ...vertical,
+    direction_count: 1,
+    movement_mode_count: 2,
+    movement_modes: [mode, { ...mode, cycle_gt: mode.cycle_gt + 2 }],
+    creation_date: null,
+    source_data_version: null,
+    assumed_mcje_version_support: null,
+    minimal_push_limit: null,
+    designers: [],
+  };
+  await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines: [bidirectional, twoModes] } }));
+
+  await page.goto('/');
+  await expect(page.locator('.machine-card')).toHaveCount(2);
+  await page.getByRole('button', { name: 'What?', exact: true }).click();
+  await expect(page.locator('.machine-card .card-open')).toHaveAttribute('href', '/?id=20');
+  await page.locator('.machine-card .card-open').click();
+
+  const stats = page.locator('.statistics .stats');
+  await expect(stats.locator('dt')).toHaveText(['Blocks', 'Dimensions', 'Direction count', 'Movement mode count', 'Movement verified']);
+  await expect(stats.locator('dt:has-text("Direction count") + dd')).toHaveText('1');
+  await expect(stats.locator('dt:has-text("Movement mode count") + dd')).toHaveText('2');
+  await expect(page.locator('.statistics').getByRole('heading', { name: 'Designers' })).toHaveCount(0);
+});
+
 test('assumed MCJE version presets include labels up to the selected version', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
   const versions: AssumedMcjeVersionSupport[] = ['Beta 1.7+', '1.5+', '1.8+', '1.11+', '1.12+', '1.13+', '1.15+'];

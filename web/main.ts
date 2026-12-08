@@ -76,6 +76,7 @@ function designerAvatar(designer: Designer, size: number) {
 const population = (mask: number) => BigInt(mask).toString(2).replaceAll('0', '').length;
 const formatSpeed = (value: number) => String(Number(value.toFixed(3)));
 const creationDate = (machine: Machine) => machine.creation_date;
+const formatCreationDate = (timestamp: number) => new Date(timestamp * 1000).toISOString().slice(0, 10);
 const blockCount = (machine: Machine) => machine.block_count;
 
 function machineThumbnail(machine: Machine, alt: string) {
@@ -116,10 +117,6 @@ function sortIds() {
   return entries.map(entry => entry.id);
 }
 
-function directionality(modes: MovementMode[]) {
-  return ['Unknown directionality', 'Unidirectional', 'Bidirectional', 'Tridirectional', 'Quadridirectional', 'Pentadirectional', 'Hexadirectional'][modes.length] ?? `${modes.length}-directional`;
-}
-
 function filterPanel() {
   const panel = el('section', 'panel filter-panel'); panel.setAttribute('aria-label', 'Filter the archive');
   const label = el('label', 'eyebrow', 'Filter the archive'); label.htmlFor = 'filter-input';
@@ -145,6 +142,7 @@ function filterPanel() {
   for (const [name, example] of [
     ['Slimeless', '{ block_palette: { none: { block: { eq: "minecraft:slime_block" } } } }'],
     ['Push-only', '{ block_palette: { none: { block: { eq: "minecraft:sticky_piston" } } } }'],
+    ['What?', '{ movement_mode_count: { ne_field: "direction_count" } }'],
     ['Sunlight transparent', `{ block_palette: { none: { block: { in: [
       "minecraft:redstone_block", "minecraft:observer", "minecraft:redstone_lamp",
       "minecraft:note_block", "minecraft:stone", "minecraft:obsidian",
@@ -161,6 +159,7 @@ function filterPanel() {
   }
   const help = el('details'); help.id = 'filter-help'; help.append(el('summary', '', 'Filter syntax'));
   help.append(el('p', 'muted', 'Combine fields with and, or, and not. Numbers: eq, ne, in, lt, lte, gt, gte. Text also supports contains and starts_with. Unknown values: is_null.'));
+  help.append(el('p', 'muted', 'Use ne_field to match records where two number fields differ.'));
   help.append(el('p', 'muted', 'Designers, movement_modes, and block_palette accept some, none, and every. Transformation masks accept has_all and has_any. Ctrl+Enter applies your filter.'));
   panel.append(label, input, actions, versions, error, help); return panel;
 }
@@ -207,15 +206,25 @@ function renderGrid() {
   }
 }
 function machineCard(machine: Machine) {
-  const { id, name } = machine;
+  const { id, name, creation_date, movement_modes } = machine;
   const card = el('article', 'machine-card');
   const imageLink = archiveLink('', id, 'thumbnail-link'); imageLink.setAttribute('aria-label', `View ${name}`);
   imageLink.append(machineThumbnail(machine, `Isometric preview of ${name}`));
-  const content = el('div', 'card-content'); content.append(el('p', 'eyebrow', `FM / ${String(id).padStart(4, '0')}`));
+  const meta = el('p', 'card-meta');
+  meta.append(el('span', 'eyebrow', `FM / ${String(id).padStart(4, '0')}`));
+  if (creation_date !== null) {
+    const date = formatCreationDate(creation_date);
+    const time = el('time', 'card-date muted', date);
+    time.dateTime = date;
+    meta.append(time);
+  }
+  const content = el('div', 'card-content'); content.append(meta);
   const title = el('h3'); title.append(archiveLink(name, id)); content.append(title, el('p', 'muted card-designer', designerNames(machine)));
   const stats = el('p', 'card-stats'); stats.append(el('span', '', `${machine.block_count} blocks`), el('span', 'muted', dimensions(machine)));
-  const cycle = machine.movement_modes.length ? `${Math.min(...machine.movement_modes.map(m => m.cycle_gt))} gt cycle · ` : '';
-  content.append(stats, el('p', 'accent small', `${cycle}${directionality(machine.movement_modes)}`), archiveLink('View machine →', id, 'button card-open'));
+  const count = machine.movement_mode_count ?? movement_modes.length;
+  const cycle = movement_modes.length ? `${Math.min(...movement_modes.map(m => m.cycle_gt))} gt cycle · ` : '';
+  const modes = `${count} movement ${count === 1 ? 'mode' : 'modes'}`;
+  content.append(stats, el('p', 'accent small', `${cycle}${modes}`), archiveLink('View machine →', id, 'button card-open'));
   card.append(imageLink, content);
   return card;
 }
@@ -291,16 +300,21 @@ function renderDesignerProfile(route: string) {
 function statistics(machine: Machine) {
   const aside = el('aside', 'statistics'); aside.append(el('h2', 'eyebrow', 'Machine details'));
   const list = el('dl', 'stats');
-  for (const [name, value] of [
-    ['Blocks', String(machine.block_count)], ['Dimensions', dimensions(machine)],
-    ['Minimal push limit', machine.minimal_push_limit == null ? 'Unknown' : String(machine.minimal_push_limit)],
-    ['Created', machine.creation_date === null ? 'Unknown' : new Date(machine.creation_date * 1000).toISOString().slice(0, 10)],
-    ['Source data version', machine.source_data_version === null ? 'Unknown' : String(machine.source_data_version)],
-    ['Assumed MCJE version support', machine.assumed_mcje_version_support ?? 'Unknown'],
+  const stats: [string, string | number | null | undefined][] = [
+    ['Blocks', machine.block_count], ['Dimensions', dimensions(machine)],
+    ['Direction count', machine.direction_count],
+    ['Movement mode count', machine.movement_mode_count ?? machine.movement_modes.length],
+    ['Minimal push limit', machine.minimal_push_limit],
+    ['Created', machine.creation_date === null ? null : formatCreationDate(machine.creation_date)],
+    ['Source data version', machine.source_data_version],
+    ['Assumed MCJE version support', machine.assumed_mcje_version_support],
     ['Movement verified', `Java ${machine.simulation_version}`],
-  ]) list.append(el('dt', '', name), el('dd', '', value));
-  aside.append(list, el('h2', 'eyebrow', 'Designers'));
-  if (!machine.designers.length) aside.append(el('p', 'muted', 'Unknown'));
+  ];
+  for (const [name, value] of stats) {
+    if (value != null) list.append(el('dt', '', name), el('dd', '', String(value)));
+  }
+  aside.append(list);
+  if (machine.designers.length) aside.append(el('h2', 'eyebrow', 'Designers'));
   for (const designer of machine.designers) {
     const item = designerLink('', designer, 'designer');
     item.append(designerAvatar(designer, 28), el('span', '', designerName(designer)));

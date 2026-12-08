@@ -219,20 +219,93 @@ test('header navigation opens each page, preserves filters, and supports history
   const navigation = page.getByRole('navigation', { name: 'Primary navigation' });
   await page.locator('#filter-input').fill('{ block_count: { lte: 7 } }');
   await page.getByRole('button', { name: 'Apply filter', exact: true }).click();
-  for (const name of ['Designers', 'Timeline', 'About']) {
+  for (const name of ['Designers', 'Timeline', 'Pareto frontier', 'About']) {
     await navigation.getByRole('link', { name, exact: true }).click();
     await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
     await expect(navigation.getByRole('link', { name, exact: true })).toHaveAttribute('aria-current', 'page');
     await expect(page.locator('#schematic-viewer, #filter-input')).toHaveCount(0);
   }
-  await page.goBack(); await expect(page.getByRole('heading', { name: 'Timeline', level: 1 })).toBeVisible();
+  await page.goBack(); await expect(page.getByRole('heading', { name: 'Pareto frontier', level: 1 })).toBeVisible();
   await navigation.getByRole('link', { name: 'Catalog', exact: true }).click();
   await expect(page.locator('#filter-input')).toHaveValue('{ block_count: { lte: 7 } }');
   await expect(navigation.getByRole('link', { name: 'Catalog', exact: true })).toHaveAttribute('aria-current', 'page');
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const name of ['Catalog', 'Designers', 'Timeline', 'About']) await expect(navigation.getByRole('link', { name, exact: true })).toBeVisible();
+  for (const name of ['Catalog', 'Designers', 'Timeline', 'Pareto frontier', 'About']) await expect(navigation.getByRole('link', { name, exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await page.goto('/?page=about'); await expect(page.locator('#app')).toHaveText('About');
+});
+
+test('Pareto frontier compares machine metrics, groups ties, and supports zoom and pan', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const machine = catalog.machines[0];
+  const mode = (cycle_gt: number, pinhole_size: number | null) =>
+    ({ x: 1, y: 0, z: 0, cycle_gt, pinhole_size, transformation_mask: 1 });
+  const machines = [
+    { ...machine, id: 101, name: 'Fast', block_count: 9, size_x: 8, size_y: 2, size_z: 1, movement_modes: [mode(5, 7), mode(20, 2)], minimal_push_limit: 4 },
+    { ...machine, id: 102, name: 'Compact', block_count: 5, size_x: 5, size_y: 2, size_z: 1, movement_modes: [mode(10, 3)], minimal_push_limit: 2 },
+    { ...machine, id: 103, name: 'Compact twin', block_count: 5, size_x: 5, size_y: 2, size_z: 1, movement_modes: [mode(10, 5)], minimal_push_limit: 2 },
+    { ...machine, id: 104, name: 'Slower', block_count: 5, size_x: 6, size_y: 1, size_z: 1, movement_modes: [mode(20, null)], minimal_push_limit: null },
+    { ...machine, id: 105, name: 'Bulkier', block_count: 11, size_x: 8, size_y: 2, size_z: 1, movement_modes: [mode(5, 2)], minimal_push_limit: 5 },
+    { ...machine, id: 106, name: 'No movement', block_count: 4, size_x: 4, size_y: 1, size_z: 1, movement_modes: [], minimal_push_limit: null },
+  ];
+  await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
+  await page.goto('/?page=pareto');
+  await expect(page).toHaveTitle('Pareto frontier | Flying Machine DB');
+  const x = page.getByLabel('Horizontal axis');
+  const y = page.getByLabel('Vertical axis');
+  const count = page.locator('#pareto-count');
+  const stage = page.locator('.pareto-stage');
+  const scatterplot = page.getByRole('group', { name: 'Machine scatterplot' });
+  const tie = scatterplot.getByRole('button', { name: /^Compact, Compact twin ·/ });
+  await expect(x).toHaveValue('speed');
+  await expect(y).toHaveValue('blocks');
+  const desktopChart = (await stage.boundingBox())!;
+  const desktopControls = (await y.boundingBox())!;
+  expect(desktopChart.x).toBeGreaterThan(desktopControls.x + desktopControls.width);
+  expect(desktopChart.y + desktopChart.height).toBeCloseTo(page.viewportSize()!.height, 0);
+  await expect(count).toHaveText('5 plotted · 3 on the frontier · 1 missing data');
+  await expect(tie).toHaveText('2');
+  await expect(scatterplot.getByRole('button', { name: /^Slower ·/ })).not.toHaveAccessibleName(/On the frontier/);
+  await expect(scatterplot.getByRole('button', { name: /^Bulkier ·/ })).not.toHaveAccessibleName(/On the frontier/);
+  await expect(scatterplot.getByRole('button', { name: /^Fast ·/ })).toHaveAccessibleName(/Speed \(blocks\/s\) 4.*On the frontier/);
+
+  await tie.hover();
+  await expect(page.locator('#pareto-preview')).toContainText('2 machines at this point');
+  await tie.click();
+  await expect(page.getByRole('link', { name: 'Compact', exact: true })).toHaveAttribute('href', '/?id=102');
+  await expect(page.getByRole('link', { name: 'Compact twin' })).toHaveAttribute('href', '/?id=103');
+
+  const box = (await scatterplot.boundingBox())!;
+  const transform = () => tie.evaluate(button => button.style.transform);
+  const reset = page.getByRole('button', { name: 'Reset view' });
+  const original = await transform();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.87);
+  await page.mouse.wheel(0, -200);
+  await expect(reset).toBeEnabled();
+  await expect.poll(transform).not.toBe(original);
+  const zoomed = await transform();
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 50, box.y + box.height * 0.87 - 25, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(transform).not.toBe(zoomed);
+  await reset.click();
+  await expect.poll(transform).toBe(original);
+
+  await y.selectOption('speed');
+  await expect(x).toHaveValue('blocks');
+  await expect(count).toHaveText('5 plotted · 3 on the frontier · 1 missing data');
+  await x.selectOption('volume');
+  await expect(count).toHaveText('5 plotted · 5 on the frontier · 1 missing data');
+  await x.selectOption('push');
+  await y.selectOption('pinhole');
+  await expect(count).toHaveText('4 plotted · 2 on the frontier · 2 missing data');
+  await expect(scatterplot.getByRole('button', { name: /^Fast ·/ })).toHaveAccessibleName(/Minimal push limit 4.*Pinhole size 2.*On the frontier/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileChart = (await stage.boundingBox())!;
+  const mobileControls = (await y.boundingBox())!;
+  expect(mobileChart.y).toBeGreaterThan(mobileControls.y + mobileControls.height);
+  expect(mobileChart.width).toBe(390);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
 
 test('timeline interleaves milestones and dated machines, with working thumbnails and detail links', async ({ page, request }) => {

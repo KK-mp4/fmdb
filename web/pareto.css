@@ -1,0 +1,246 @@
+#app:has(> .pareto-layout) {
+  max-width: none;
+  padding: 0;
+}
+
+.pareto-layout {
+  --plot-point: var(--accent);
+  --plot-frontier: var(--primary);
+  --pareto-sidebar-padding: clamp(16px, 2vw, 24px);
+  display: grid;
+  grid-template-columns: clamp(242px, 21vw, 280px) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas:
+    "controls chart"
+    "readout chart";
+  min-height: calc(100dvh - var(--site-header-height, 0px));
+}
+
+.pareto-sidebar,
+.pareto-readout {
+  min-width: 0;
+  padding-inline: var(--pareto-sidebar-padding);
+  border-inline-end: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.pareto-sidebar {
+  grid-area: controls;
+  display: grid;
+  align-content: start;
+  gap: 20px;
+  padding-block: 24px 16px;
+}
+
+.pareto-sidebar h1 {
+  font-size: clamp(1.55rem, 2.1vw, 1.9rem);
+}
+
+.pareto-sidebar header p {
+  margin-top: 8px;
+}
+
+.pareto-axes,
+.pareto-caption {
+  display: grid;
+  gap: 10px;
+}
+
+.pareto-tools,
+.pareto-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+
+.pareto-tools {
+  gap: 6px;
+}
+
+.pareto-tools button {
+  padding-inline: 11px;
+  font-size: .88rem;
+}
+
+.pareto-tools button[aria-label] {
+  min-width: 38px;
+}
+
+.pareto-stage {
+  grid-area: chart;
+  position: relative;
+  min-height: 360px;
+}
+
+.pareto-chart,
+#pareto-empty {
+  position: absolute;
+  inset: 0;
+}
+
+#pareto-empty {
+  display: grid;
+  place-content: center;
+}
+
+.pareto-chart canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.pareto-points {
+  position: absolute;
+  inset: 18px 20px 58px 70px;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  outline-offset: 2px;
+}
+
+.pareto-points:focus-visible {
+  outline: 2px solid var(--accent);
+}
+
+.pareto-points[data-dragging],
+.pareto-points[data-dragging] button {
+  cursor: grabbing;
+}
+
+.pareto-point {
+  --point-color: var(--plot-point);
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--background);
+  font: 700 10px/1 ui-monospace, monospace;
+}
+
+.pareto-point:empty::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--point-color);
+  box-shadow: 0 0 0 1px var(--background);
+}
+
+.pareto-frontier-point {
+  --point-color: var(--plot-frontier);
+  z-index: 1;
+}
+
+.pareto-frontier-point:empty::before {
+  width: 11px;
+  height: 11px;
+}
+
+.pareto-point:not(:empty) {
+  width: 21px;
+  height: 21px;
+  background: var(--point-color);
+  border: 1px solid var(--background);
+}
+
+.pareto-point:is(:hover, :focus-visible, [aria-pressed="true"]) {
+  z-index: 2;
+  outline: 2px solid var(--point-color);
+  outline-offset: -2px;
+}
+
+.pareto-point:empty:hover {
+  background: transparent;
+}
+
+.pareto-point:not(:empty):hover {
+  background: var(--point-color);
+}
+
+.pareto-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pareto-key {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--plot-point);
+}
+
+.pareto-key-frontier {
+  width: 10px;
+  height: 10px;
+  background: var(--plot-frontier);
+}
+
+.pareto-readout {
+  grid-area: readout;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 24px;
+  overflow-wrap: anywhere;
+}
+
+.pareto-readout ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+
+@media (max-width: 760px) {
+  .pareto-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    grid-template-areas: "controls" "chart" "readout";
+    align-content: start;
+  }
+
+  .pareto-sidebar,
+  .pareto-readout {
+    border-inline-end: 0;
+  }
+
+  .pareto-sidebar {
+    gap: 12px;
+    padding-block: 16px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .pareto-stage {
+    min-height: clamp(340px, 52svh, 520px);
+  }
+
+  .pareto-readout {
+    padding-block: 12px;
+    border-top: 1px solid var(--border);
+  }
+
+  .pareto-axes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .pareto-axes select {
+    padding-inline: 8px;
+  }
+
+  .pareto-points {
+    inset-inline: 58px 12px;
+  }
+}

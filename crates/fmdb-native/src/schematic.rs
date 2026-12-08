@@ -8,7 +8,7 @@ use nucleation::{
 use std::collections::BTreeMap;
 
 pub const MAX_BLOCKS: usize = 16384;
-pub const MAX_AXIS: i32 = 128;
+pub const MAX_AXIS: i32 = 256;
 
 pub fn decode(bytes: &[u8]) -> Result<(String, UniversalSchematic)> {
     let limits = DecodeLimits {

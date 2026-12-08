@@ -1,6 +1,8 @@
 import init, { filter_ids } from './pkg/fmdb_web.js';
 import defaultAvatarUrl from './default-avatar.webp?no-inline';
 import { assumedMcjeVersions, type Designer, type Catalog, type Machine, type MovementMode, type TimelineEvent } from './types';
+import { fastestSpeed, speed } from './metrics';
+import { mountPareto } from './pareto';
 import { mountViewer } from './viewer';
 import './style.css';
 
@@ -14,13 +16,13 @@ let catalog: Catalog, machinesById: Map<number, Machine>;
 const designerProfiles = new Map<string, { designer: Designer; contributions: Machine[] }>();
 let filteredIds: number[] = [], visibleIds: number[] = [], sortOrder = 'date-desc';
 let filter = '{}', filterError = '', pageNumber = 0, viewerStatus = '';
-let disposeViewer: (() => void) | undefined;
+let disposePage: (() => void) | undefined;
 const pageSize = 24;
 const routeId = () => new URLSearchParams(location.search).get('id') ?? '';
 const routePage = () => {
   if (/^\/designers\/?$/.test(location.pathname)) return 'designers';
   const page = new URLSearchParams(location.search).get('page');
-  return page === 'timeline' || page === 'about' ? page : 'catalog';
+  return page === 'timeline' || page === 'pareto' || page === 'about' ? page : 'catalog';
 };
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag); node.className = className;
@@ -72,13 +74,9 @@ function designerAvatar(designer: Designer, size: number) {
   return image;
 }
 const population = (mask: number) => BigInt(mask).toString(2).replaceAll('0', '').length;
-const speed = (mode: MovementMode) => 20 * (Math.abs(mode.x) + Math.abs(mode.y) + Math.abs(mode.z)) / mode.cycle_gt;
 const formatSpeed = (value: number) => String(Number(value.toFixed(3)));
 const creationDate = (machine: Machine) => machine.creation_date;
 const blockCount = (machine: Machine) => machine.block_count;
-const fastestSpeed = (machine: Machine) => machine.movement_modes.length
-  ? Math.max(...machine.movement_modes.map(speed))
-  : null;
 
 function machineThumbnail(machine: Machine, alt: string) {
   const image = el('img');
@@ -446,10 +444,11 @@ function renderTimeline() {
 }
 
 function render() {
-  disposeViewer?.(); disposeViewer = undefined; viewerStatus = ''; root.replaceChildren();
+  disposePage?.(); disposePage = undefined; viewerStatus = ''; root.replaceChildren();
   document.body.classList.remove('machine-page');
   const route = routeId(), page = routePage();
-  document.title = page === 'designers' ? 'Designers | Flying Machine DB' : page === 'timeline' ? 'Timeline | Flying Machine DB' : 'Flying Machine DB';
+  const pageTitle = { designers: 'Designers', timeline: 'Timeline', pareto: 'Pareto frontier', about: '', catalog: '' }[page];
+  document.title = pageTitle ? `${pageTitle} | Flying Machine DB` : 'Flying Machine DB';
   document.querySelectorAll<HTMLAnchorElement>('.site-nav a').forEach(item => {
     if (item.dataset.page === page) item.setAttribute('aria-current', 'page');
     else item.removeAttribute('aria-current');
@@ -458,6 +457,8 @@ function render() {
     root.append(route ? renderDesignerProfile(route) : renderDesignerDirectory());
   } else if (page === 'timeline') {
     root.append(renderTimeline());
+  } else if (page === 'pareto') {
+    disposePage = mountPareto(root, catalog.machines, archiveLink);
   } else if (page === 'about') {
     root.append(el('h1', '', 'About'));
   } else if (!route) {
@@ -479,13 +480,13 @@ function render() {
       const downloads = exportsPanel(machine); downloads.classList.add('glass');
       const stats = statistics(machine); stats.classList.add('glass');
       sidebar.append(heading, stats, downloads); root.append(stage, sidebar);
-      disposeViewer = mountViewer(panel, focus, machine, status => { viewerStatus = status; publish(); });
+      disposePage = mountViewer(panel, focus, machine, status => { viewerStatus = status; publish(); });
     }
   }
   publish();
 }
 addEventListener('popstate', render);
-addEventListener('pagehide', () => disposeViewer?.());
+addEventListener('pagehide', () => disposePage?.());
 addEventListener('pageshow', event => { if (event.persisted && catalog) render(); });
 document.querySelectorAll<HTMLAnchorElement>('#home-link, .site-nav a').forEach(item => {
   item.addEventListener('click', navigate);

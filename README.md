@@ -110,7 +110,9 @@ label and all earlier labels. The simulator uses Java 1.12.2 mechanics,
 so a source containing honey still fails movement verification.
 
 Limits are 16 MiB compressed input, 64 MiB decompressed NBT, 16,384 occupied
-blocks, and 128 blocks per occupied axis. The default simulation budget is 6,000
+blocks, and 256 blocks per occupied axis. Simulation additionally limits the
+occupied height to 128 blocks to keep trials in the interior of the 1.12.2 world.
+The default simulation budget is 6,000
 game ticks per independent activation, configurable with `--max-ticks`. Budget
 exhaustion rejects the machine rather than silently clearing unknown mask bits.
 

@@ -5,7 +5,8 @@ import { resolve, relative, isAbsolute, extname } from 'node:path';
 const root = await realpath(resolve('dist'));
 const port = Number(process.env.FMDB_PORT || 4173);
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.wasm': 'application/wasm',
-  '.json': 'application/json', '.css': 'text/css', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webp': 'image/webp', '.zip': 'application/zip' };
+  '.json': 'application/json', '.css': 'text/css', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webp': 'image/webp',
+  '.avif': 'image/avif', '.gif': 'image/gif', '.jpeg': 'image/jpeg', '.jpg': 'image/jpeg', '.png': 'image/png', '.zip': 'application/zip' };
 const server = createServer(async (request, response) => {
   response.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
   response.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
@@ -14,7 +15,8 @@ const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url, `http://127.0.0.1:${port}`);
     const pathname = decodeURIComponent(url.pathname);
-    const path = ['/', '/designers', '/designers/'].includes(pathname) ? '/index.html' : pathname;
+    const appRoute = ['/', '/designers', '/designers/'].includes(pathname) || /^\/open-problems(?:\/[a-z0-9-]+)?\/?$/.test(pathname);
+    const path = appRoute ? '/index.html' : pathname;
     const candidate = resolve(root, '.' + path);
     const actual = await realpath(candidate);
     const rel = relative(root, actual);

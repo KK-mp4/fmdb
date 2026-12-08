@@ -238,6 +238,18 @@ header; `.schem` uses Sponge v2 and is offered from 1.13.2 onward. Legacy
 `.schematic` is import-only. Export conversion availability does not certify
 gameplay compatibility; movement is verified only for Java 1.12.2.
 
+### Open problems
+
+Add one Markdown file per problem in [`web/open-problems/`](web/open-problems/).
+Start the file with an `#` heading for the title and use a lowercase,
+hyphen-separated filename such as `faster-one-block-vertical-flight.md`.
+The site lists the file at `/open-problems` and uses its filename for the detail
+URL, such as `/open-problems/faster-one-block-vertical-flight`.
+
+Keep images in the same folder or a subfolder and reference them with standard
+Markdown syntax, such as `![Vertical engine](images/vertical-engine.webp)`.
+The development server and production build discover the files automatically.
+
 ## Verification and deployment
 
 ```sh

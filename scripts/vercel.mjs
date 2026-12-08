@@ -22,5 +22,6 @@ await writeFile(resolve(output, 'config.json'), JSON.stringify({ version: 3, rou
   { handle: 'filesystem' },
   { src: '/', dest: '/index.html' },
   { src: '/designers/?', dest: '/index.html' },
+  { src: '/open-problems(?:/[a-z0-9-]+)?/?', dest: '/index.html' },
 ] }, null, 2) + '\n');
 console.log('Prepared Vercel static Build Output API artifact');

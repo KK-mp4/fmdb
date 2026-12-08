@@ -12,3 +12,5 @@
 *.sqlite3-shm
 /.vscode
 /schema_queue
+data/*
+!data/fmdb.sqlite3

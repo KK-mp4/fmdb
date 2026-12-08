@@ -250,20 +250,43 @@ test('header navigation opens each page, preserves filters, and supports history
   const navigation = page.getByRole('navigation', { name: 'Primary navigation' });
   await page.locator('#filter-input').fill('{ block_count: { lte: 7 } }');
   await page.getByRole('button', { name: 'Apply filter', exact: true }).click();
-  for (const name of ['Designers', 'Timeline', 'Pareto frontier', 'About']) {
+  for (const name of ['Designers', 'Timeline', 'Pareto frontier', 'Open problems', 'About']) {
     await navigation.getByRole('link', { name, exact: true }).click();
     await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
     await expect(navigation.getByRole('link', { name, exact: true })).toHaveAttribute('aria-current', 'page');
     await expect(page.locator('#schematic-viewer, #filter-input')).toHaveCount(0);
   }
-  await page.goBack(); await expect(page.getByRole('heading', { name: 'Pareto frontier', level: 1 })).toBeVisible();
+  await page.goBack(); await expect(page.getByRole('heading', { name: 'Open problems', level: 1 })).toBeVisible();
   await navigation.getByRole('link', { name: 'Catalog', exact: true }).click();
   await expect(page.locator('#filter-input')).toHaveValue('{ block_count: { lte: 7 } }');
   await expect(navigation.getByRole('link', { name: 'Catalog', exact: true })).toHaveAttribute('aria-current', 'page');
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const name of ['Catalog', 'Designers', 'Timeline', 'Pareto frontier', 'About']) await expect(navigation.getByRole('link', { name, exact: true })).toBeVisible();
+  for (const name of ['Catalog', 'Designers', 'Timeline', 'Pareto frontier', 'Open problems', 'About']) await expect(navigation.getByRole('link', { name, exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await page.goto('/?page=about'); await expect(page.locator('#app')).toHaveText('About');
+});
+
+test('open problem pages render Markdown and local images after direct navigation', async ({ page }) => {
+  const title = 'Faster one-block vertical flight';
+  const path = '/open-problems/faster-one-block-vertical-flight';
+  await page.goto('/open-problems');
+  await page.getByRole('link', { name: title }).click();
+  await expect(page).toHaveURL(path);
+
+  const article = page.getByRole('article');
+  await expect(article.getByRole('heading', { name: title, level: 1 })).toBeVisible();
+  await expect(article.getByRole('heading', { name: 'What to submit', level: 2 })).toBeVisible();
+  await expect(article.getByRole('listitem')).toHaveCount(2);
+  await expect(article.getByRole('link', { name: "Dryhb's vertical engine" })).toHaveAttribute('href', '/?id=21');
+  await page.reload();
+  await expect(page).toHaveTitle(`${title} | Flying Machine DB`);
+  const image = article.getByRole('img', { name: "Dryhb's one-block-footprint vertical engine" });
+  await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0);
+
+  await page.getByRole('link', { name: '← Open problems' }).click();
+  await expect(page).toHaveURL('/open-problems');
+  await page.goto('/open-problems/missing-problem');
+  await expect(page.getByRole('heading', { name: 'Problem not found' })).toBeVisible();
 });
 
 test('Pareto frontier compares machine metrics, groups ties, and supports zoom and pan', async ({ page, request }) => {

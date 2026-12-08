@@ -4,6 +4,8 @@
   https://github.com/Schem-at/Nucleation
 - **schematic-renderer 1.6.1**, Schem-at: AGPL-3.0-only. The full license is in `LICENSE`.
   https://github.com/Schem-at/schematic-renderer
+- **markdown-it**, Vitaly Puzrin and Alex Kocharin: MIT. License preserved in `licenses/markdown-it-MIT.txt`.
+  https://github.com/markdown-it/markdown-it
 - **slimestone-AI C++ simulator**, X-com: MIT. Original source, copyright, and license
   are preserved in `vendor/simulator/upstream/`; provenance is in `upstream.lock.json`.
   The separately maintained adapter is fmdb code under AGPL-3.0-only.

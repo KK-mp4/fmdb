@@ -2,6 +2,7 @@ import init, { filter_ids } from './pkg/fmdb_web.js';
 import defaultAvatarUrl from './default-avatar.webp?no-inline';
 import { assumedMcjeVersions, type Designer, type Catalog, type Machine, type MovementMode, type TimelineEvent } from './types';
 import { fastestSpeed, speed } from './metrics';
+import { openProblems } from './open-problems';
 import { mountPareto } from './pareto';
 import { mountViewer } from './viewer';
 import './style.css';
@@ -19,8 +20,10 @@ let filter = '{}', filterError = '', pageNumber = 0, viewerStatus = '';
 let disposePage: (() => void) | undefined;
 const pageSize = 24;
 const routeId = () => new URLSearchParams(location.search).get('id') ?? '';
+const openProblemsRoute = /^\/open-problems(?:\/([a-z0-9-]+))?\/?$/;
 const routePage = () => {
   if (/^\/designers\/?$/.test(location.pathname)) return 'designers';
+  if (openProblemsRoute.test(location.pathname)) return 'open-problems';
   const page = new URLSearchParams(location.search).get('page');
   return page === 'timeline' || page === 'pareto' || page === 'about' ? page : 'catalog';
 };
@@ -457,11 +460,43 @@ function renderTimeline() {
   return timeline;
 }
 
+function renderOpenProblems(slug?: string) {
+  const section = el('section', 'open-problems');
+  if (slug) {
+    section.append(internalLink('← Open problems', '/open-problems', 'back-link'));
+    const problem = openProblems.get(slug);
+    if (!problem) {
+      section.append(el('h1', 'problem-content', 'Problem not found'));
+      return section;
+    }
+    document.title = `${problem.title} | Flying Machine DB`;
+    const article = el('article', 'problem-content');
+    article.append(problem.content.cloneNode(true));
+    section.append(article);
+    return section;
+  }
+
+  section.append(el('h1', '', 'Open problems'));
+  if (!openProblems.size) {
+    section.append(el('p', 'empty panel', 'No open problems yet.'));
+    return section;
+  }
+  const list = el('ul', 'problem-list');
+  const entries = [...openProblems].sort(([, a], [, b]) => a.title.localeCompare(b.title));
+  for (const [slug, { title }] of entries) {
+    const item = el('li');
+    item.append(internalLink(title, `/open-problems/${slug}`, 'problem-list-link panel'));
+    list.append(item);
+  }
+  section.append(list);
+  return section;
+}
+
 function render() {
   disposePage?.(); disposePage = undefined; viewerStatus = ''; root.replaceChildren();
   document.body.classList.remove('machine-page');
   const route = routeId(), page = routePage();
-  const pageTitle = { designers: 'Designers', timeline: 'Timeline', pareto: 'Pareto frontier', about: '', catalog: '' }[page];
+  const pageTitle = { designers: 'Designers', timeline: 'Timeline', pareto: 'Pareto frontier', 'open-problems': 'Open problems', about: '', catalog: '' }[page];
   document.title = pageTitle ? `${pageTitle} | Flying Machine DB` : 'Flying Machine DB';
   document.querySelectorAll<HTMLAnchorElement>('.site-nav a').forEach(item => {
     if (item.dataset.page === page) item.setAttribute('aria-current', 'page');
@@ -473,6 +508,8 @@ function render() {
     root.append(renderTimeline());
   } else if (page === 'pareto') {
     disposePage = mountPareto(root, catalog.machines, archiveLink);
+  } else if (page === 'open-problems') {
+    root.append(renderOpenProblems(openProblemsRoute.exec(location.pathname)?.[1]));
   } else if (page === 'about') {
     root.append(el('h1', '', 'About'));
   } else if (!route) {

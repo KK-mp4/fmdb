@@ -20,6 +20,8 @@ pub struct Prepared {
     pub modes: Vec<MovementMode>,
     /// For each stat (by id), the engines that confirm it, see `stats`.
     pub verified: std::collections::BTreeMap<String, Vec<String>>,
+    /// What each engine (by label) measured, with the errors of its failed activations, see `stats`.
+    pub engine_results: std::collections::BTreeMap<String, fmdb_core::EngineResult>,
     pub ir: Vec<u8>,
     pub schematic: UniversalSchematic,
     pub viewer: Vec<u8>,
@@ -32,6 +34,7 @@ pub(crate) fn prepare_machine(
     original_sha256: String,
     metadata: Metadata,
     max_ticks: u32,
+    cached_engines: &std::collections::BTreeMap<String, fmdb_core::EngineResult>,
 ) -> Result<Prepared> {
     let original_filename = path
         .file_name()
@@ -74,7 +77,7 @@ pub(crate) fn prepare_machine(
         simulation::legacy_state(block)?;
     }
     let modes = simulation::classify(&blocks, max_ticks)?;
-    let verified = stats::verify(&blocks, &modes, max_ticks)?;
+    let stats::Verification { verified, results: engine_results } = stats::verify(&blocks, &modes, max_ticks, cached_engines)?;
     let name = fmdb_core::machine_name(&modes);
     let ir = to_snapshot(&schematic)?;
     let viewer = verified_export(&schematic, fmdb_core::VIEWER_MC_VERSION, "litematic")
@@ -94,6 +97,7 @@ pub(crate) fn prepare_machine(
         dimensions,
         modes,
         verified,
+        engine_results,
         ir,
         schematic,
         viewer,

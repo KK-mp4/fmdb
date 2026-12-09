@@ -27,11 +27,24 @@ export interface Machine {
   thumbnail_url: string; viewer_url: string; original_url: string; exports: ExportCapability[];
   /** Per stat id (Catalog.stats): labels of the engines that confirm this machine's value; the other engines of the stat failed to. */
   verified: Record<string, string[]>;
+  /** What each engine (by label) measured for this machine. */
+  engine_results: Record<string, EngineResult>;
 }
 /** A verified stat and the engines that compute it (every engine for a cross-engine stat, one source for a static one). */
+/** What an engine can simulate (model.json next to its code, plus its label). */
+export interface EngineModel {
+  id: string; label: string; name: string; game_version: string; summary: string;
+  properties: Record<string, string>; blocks: string[]; limits: string[];
+  features: { id: string; name: string; support: 'full' | 'partial' | 'none'; note: string }[];
+}
+/** What one engine measured for a machine: its moving cycles and why some activations failed. */
+export interface EngineResult {
+  modes: { x: number; y: number; z: number; cycle_gt: number; minimal_push_limit: number; pinhole_size: number }[];
+  errors: string[];
+}
 export interface StatInfo { id: string; label: string; engines: string[] }
 export interface TimelineEvent {
   title: string; occurred_at: number; date_precision: 'day' | 'minute' | 'second';
   description: string | null; source_url: string | null;
 }
-export interface Catalog { schema_version: number; machines: Machine[]; designers: Designer[]; stats: StatInfo[]; timeline_events?: TimelineEvent[] }
+export interface Catalog { schema_version: number; machines: Machine[]; designers: Designer[]; stats: StatInfo[]; models: EngineModel[]; timeline_events?: TimelineEvent[] }

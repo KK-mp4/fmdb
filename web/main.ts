@@ -3,6 +3,7 @@ import defaultAvatarUrl from './default-avatar.webp?no-inline';
 import { assumedMcjeVersions, type Designer, type Catalog, type Machine, type MovementMode, type TimelineEvent } from './types';
 import { fastestSpeed, speed } from './metrics';
 import { openProblems } from './open-problems';
+import { mountModels } from './models';
 import { mountPareto } from './pareto';
 import { mountViewer } from './viewer';
 import './style.css';
@@ -25,7 +26,7 @@ const routePage = () => {
   if (/^\/designers\/?$/.test(location.pathname)) return 'designers';
   if (openProblemsRoute.test(location.pathname)) return 'open-problems';
   const page = new URLSearchParams(location.search).get('page');
-  return page === 'timeline' || page === 'pareto' || page === 'about' ? page : 'catalog';
+  return page === 'timeline' || page === 'pareto' || page === 'models' || page === 'about' ? page : 'catalog';
 };
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag); node.className = className;
@@ -507,7 +508,7 @@ function render() {
   disposePage?.(); disposePage = undefined; viewerStatus = ''; root.replaceChildren();
   document.body.classList.remove('machine-page');
   const route = routeId(), page = routePage();
-  const pageTitle = { designers: 'Designers', timeline: 'Timeline', pareto: 'Pareto frontier', 'open-problems': 'Open problems', about: '', catalog: '' }[page];
+  const pageTitle = { designers: 'Designers', timeline: 'Timeline', pareto: 'Pareto frontier', 'open-problems': 'Open problems', models: 'Models', about: '', catalog: '' }[page];
   document.title = pageTitle ? `${pageTitle} | Flying Machine DB` : 'Flying Machine DB';
   document.querySelectorAll<HTMLAnchorElement>('.site-nav a').forEach(item => {
     if (item.dataset.page === page) item.setAttribute('aria-current', 'page');
@@ -521,6 +522,8 @@ function render() {
     disposePage = mountPareto(root, catalog.machines, archiveLink);
   } else if (page === 'open-problems') {
     root.append(renderOpenProblems(openProblemsRoute.exec(location.pathname)?.[1]));
+  } else if (page === 'models') {
+    mountModels(root, catalog, archiveLink);
   } else if (page === 'about') {
     root.append(el('h1', '', 'About'));
   } else if (!route) {

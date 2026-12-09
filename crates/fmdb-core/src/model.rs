@@ -211,6 +211,10 @@ pub struct Machine {
     /// engines of that stat failed to.
     #[serde(default)]
     pub verified: BTreeMap<String, Vec<String>>,
+    /// What each engine (by label, every engine of `Catalog::stats`) found for this machine: the moving cycles it measured
+    /// and why some activations failed. The upstream simulator's entry is the stored modes themselves.
+    #[serde(default)]
+    pub engine_results: BTreeMap<String, EngineResult>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -222,6 +226,30 @@ pub struct Catalog {
     /// The stats that are verified, in display order.
     #[serde(default)]
     pub stats: Vec<StatInfo>,
+}
+
+/// What one engine measured for a machine.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EngineResult {
+    /// Hash of the engine's code when this was measured (`Engine::revision`); a result is reused only while it matches.
+    #[serde(default)]
+    pub revision: String,
+    /// Every moving cycle the engine found, in the order of its shift and period.
+    pub modes: Vec<EngineMode>,
+    /// Why activations failed to produce a result (one entry per distinct message): an unsupported block, an
+    /// out-of-scope event, a spent tick budget. Empty when every activation ran to a result.
+    pub errors: Vec<String>,
+}
+
+/// One moving cycle measured by an engine.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EngineMode {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub cycle_gt: u32,
+    pub minimal_push_limit: u32,
+    pub pinhole_size: u32,
 }
 
 /// A verified stat and the engines that compute it: every engine for a cross-engine stat, one for a static stat.

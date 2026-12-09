@@ -175,7 +175,7 @@ How an engine is checked: with the machine in its stored orientation, every acti
 natural update of each piston and observer, and upstream's starting power pulse on each piston). A moving cycle that contains the
 machine's original material (upstream's own rule) is a mode, identified by its shift and period; when several activations give the
 same mode the push limit is the largest. An engine **verifies a stat** when, for every stored mode, it found that mode and the
-stat's function agrees:
+stat's function agrees. The engines run in parallel, one thread each, and the activations of one engine run in parallel too (up to 4 at a time; the 26.3 engine serialises its own calls), in `stats::verify`:
 
 | stat | agrees when the engine's value is |
 |---|---|
@@ -189,6 +189,29 @@ the cross-engine lists), and the machine page lists every engine of every stat a
 overflow its fixed world, may reach an out-of-scope event, or may behave differently (the engines are different Minecraft
 versions' rules, and the 1.12 engine does not follow upstream on a few machines).
 
+Besides the verified lists, the database stores what each engine measured: column `engine_results` (migration 009), a JSON
+object from engine label to `{revision, modes: [{x, y, z, cycle_gt, minimal_push_limit, pinhole_size}], errors: [strings]}`. The catalog
+exposes it as `machine.engine_results`. `errors` has one entry per distinct failure message of the engine's activations (max 8). `revision` is the hash of the engine's code
+(`Engine::revision()`: the engine's C files, fmdb's mapping and adapter, plus the shared `engine.rs`, `stats.rs` and `build.rs`).
+
+**Engine models.** Each engine has a `model.json` next to its code (`ai/engines/MC1.12/Core_tnt/model.json`,
+`ai/engines/MC26.3/Core_tnt/model.json`, `vendor/simulator/model.json`) describing what it simulates:
+
+- `id` (must equal `Engine::id`), `name`, `game_version`, `summary`
+- `properties`: key to string; the same keys in every file so the page can compare them
+- `blocks`: the fmdb block names the mapping can feed it
+- `features`: shared ids such as `pistons`, `honey`, `tnt`, each with `support` (`full`, `partial` or `none`) and a `note`
+- `limits`
+
+`Engine::model()` in `crates/fmdb-native/src/engine.rs` embeds the file, and `build-site` puts all models into `catalog.json`
+(`models`). Adding an engine means adding its `model.json` too.
+
+The website's **Models** page (nav entry "Models", `/?page=models`, `web/models.ts`) shows a card per engine with a Details
+dropdown and an "Add to comparison" toggle, a Differences table with only what differs between the selected engines, and a table
+of every catalog machine with, for each cross-engine stat, one column per selected engine showing that engine's result (green
+matches the stored value, red does not; the first error message is shown on red movement cells). The header shows per engine
+"agrees on N of M machines", and the checkbox 'Only machines where a selected engine disagrees' filters the rows.
+
 The pulse is mapped per engine: 26.3 extends the piston with the engine's own extend step and then lets it settle on real
 power; 1.12 uses the engine's `pulse` trigger, a redstone block in a free cell beside the piston. The push limit is counted by
 the adapters, since the engines do not report it: both run the engine's tick phases with a block-event loop that counts the
@@ -196,18 +219,22 @@ moving blocks each event created.
 
 **Adding a machine to the catalog needs no extra step.** `fmdb import catalog` verifies every new or changed machine
 (`imported #12: ... verified: movement_modes 3/3, minimal_push_limit 3/3, ...`), `fmdb verify catalog` recomputes the results and
-fails if the stored ones differ, and CI runs it. The check runs every activation on both engines, so importing takes about
-15 seconds per machine on this catalog. Both C engines are compiled by `cargo build` (GCC or Clang; on MSVC they are unavailable
-and import fails with a clear message). Changing an engine, its mapping or `stats.rs` changes `engines_revision`, so the next
-`import` repeats the checks (without regenerating thumbnails).
+fails if the stored ones differ, and CI runs it. The check runs every activation on both engines, so importing takes roughly the
+time of the slowest engine (a few minutes; about 5 for 37 machines). Both C engines are compiled by `cargo build` (GCC or Clang; CI builds them with `CC: gcc` and its step 'Engines are built and run' fails if they do not run; on MSVC they are unavailable
+and import fails with a clear message). Each stored engine result carries the `revision` of its engine, so `import` measures a
+machine again only on the engines whose revision changed and reuses the stored results for the others (only while the pipeline
+revision and tick budget are unchanged; thumbnails are not regenerated). `verify` always measures everything again, since
+reusing stored results would check nothing, and fails with 'movement engines changed; reimport' when stored revisions are stale.
 
 | code | role |
 |---|---|
 | `crates/fmdb-native/src/engine.rs` | `Engine` enum: pick an engine (`Engine::ALL`, `id()`, `label()`, `FromStr`) and call `engine.trial(blocks, trigger, max_ticks, pulse)`; all return `simulation::Trial` (cycle, push limit, pinhole). Adding an engine is one variant plus one module. |
-| `crates/fmdb-native/src/stats.rs` | the stats, the cross-engine builder and the verification; produces `verified` |
+| `crates/fmdb-native/src/stats.rs` | the stats, the cross-engine builder and the verification (cached and parallelised); produces `verified` |
 | `crates/fmdb-native/src/mc112_core_tnt.rs`, `adapters/mc112_core_tnt.c` | maps blocks to the 1.12 engine, runs its program (the engine's driver plus the push counter, compiled by `build.rs`) and finds the repeating cycle in the trace |
 | `crates/fmdb-native/src/mc263_core_tnt.rs`, `adapters/mc263_core_tnt.c` | maps blocks to the 26.3 engine; the C file is compiled into fmdb and calls the engine directly |
-| `migrations/007_verified_movement.sql`, `008_verified_stats.sql` | the `verified` (JSON object, stat id to engine labels) and `engines_revision` columns |
+| `ai/engines/MC1.12/Core_tnt/model.json`, `ai/engines/MC26.3/Core_tnt/model.json`, `vendor/simulator/model.json` | what each engine simulates (see Engine models above); embedded by `Engine::model()` |
+| `web/models.ts` | the Models page: engine cards, differences table, per-engine results for every machine |
+| `migrations/007_verified_movement.sql`-`010` | the `verified` (JSON object, stat id to engine labels) and `engine_results` columns (010 drops the old machine-wide `engines_revision`) |
 
 Compare engines on a schematic (each prints `(status, start, period, shift, minimal push limit)` per piston and observer; `start`
 is each engine's own tick numbering, so compare the rest; set `PULSE=1` for the starting power pulse):

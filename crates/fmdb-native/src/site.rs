@@ -17,6 +17,8 @@ struct SiteCatalog<'a> {
     #[serde(flatten)]
     catalog: &'a Catalog,
     timeline_events: Vec<TimelineEvent>,
+    /// The model of every engine (`Engine::model`), for the Models page.
+    models: Vec<serde_json::Value>,
 }
 
 pub fn render_thumbnail(viewer: &[u8]) -> Result<Vec<u8>> {
@@ -114,6 +116,7 @@ pub fn build(archive: &Archive, output: &Path) -> Result<()> {
         &serde_json::to_vec_pretty(&SiteCatalog {
             catalog: &catalog,
             timeline_events: archive.timeline_events()?,
+            models: crate::engine::Engine::ALL.into_iter().map(crate::engine::Engine::model).collect::<Result<_>>()?,
         })?,
     )?;
     write_atomic(

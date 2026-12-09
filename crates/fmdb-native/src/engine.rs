@@ -57,6 +57,57 @@ impl Engine {
         }
     }
 
+    /// Hash of everything that decides what this engine measures: its code, fmdb's mapping to it, and the measuring code
+    /// shared by all engines. Stored with each result; a different hash means the result must be measured again. It is
+    /// separate from `pipeline_revision` because changing an engine must not regenerate thumbnails. Upstream's results are
+    /// the stored modes themselves, so they follow the pipeline instead.
+    pub fn revision(self) -> String {
+        let files: &[&[u8]] = match self {
+            Engine::Upstream => return String::new(),
+            Engine::Mc112CoreTnt => &[
+                include_bytes!("mc112_core_tnt.rs"),
+                include_bytes!("../adapters/mc112_core_tnt.c"),
+                include_bytes!("../../../ai/engines/MC1.12/Core_tnt/c/drv_cases.c"),
+                include_bytes!("../../../ai/engines/MC1.12/Core_tnt/c/engine/umengine.h"),
+                include_bytes!("../../../ai/engines/MC1.12/Core_tnt/c/engine/ument.h"),
+                include_bytes!("../../../ai/engines/MC1.12/Core_tnt/c/engine/ument_types.h"),
+                include_bytes!("../../../ai/engines/MC1.12/Core_tnt/c/engine/boxes12.h"),
+            ],
+            Engine::Mc263CoreTnt => &[
+                include_bytes!("mc263_core_tnt.rs"),
+                include_bytes!("../adapters/mc263_core_tnt.c"),
+                include_bytes!("../../../ai/engines/MC26.3/Core_tnt/c/drv_cases.c"),
+                include_bytes!("../../../ai/engines/MC26.3/Core_tnt/c/engine/umengine.h"),
+                include_bytes!("../../../ai/engines/MC26.3/Core_tnt/c/engine/ument.h"),
+                include_bytes!("../../../ai/engines/MC26.3/Core_tnt/c/engine/umrun.h"),
+                include_bytes!("../../../ai/engines/MC26.3/Core_tnt/c/engine/umvox.h"),
+                include_bytes!("../../../ai/engines/MC26.3/Core_tnt/c/engine/blockshapes.h"),
+                include_bytes!("../../../ai/engines/MC26.3/Core_tnt/c/engine/mthtables.h"),
+            ],
+        };
+        let shared: [&[u8]; 3] = [include_bytes!("engine.rs"), include_bytes!("stats.rs"), include_bytes!("../build.rs")];
+        let mut content = Vec::new();
+        for bytes in shared.iter().chain(files) {
+            content.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+            content.extend_from_slice(bytes);
+        }
+        crate::sha256(&content)
+    }
+
+    /// What the engine can and cannot simulate, as the "Models" page shows it: the `model.json` stored next to the engine's
+    /// code, plus its `label`. Properties and features use the same keys in every file so the page can compare them.
+    pub fn model(self) -> Result<serde_json::Value> {
+        let text = match self {
+            Engine::Upstream => include_str!("../../../vendor/simulator/model.json"),
+            Engine::Mc112CoreTnt => include_str!("../../../ai/engines/MC1.12/Core_tnt/model.json"),
+            Engine::Mc263CoreTnt => include_str!("../../../ai/engines/MC26.3/Core_tnt/model.json"),
+        };
+        let mut model: serde_json::Value = serde_json::from_str(text)?;
+        anyhow::ensure!(model["id"] == self.id(), "model.json of {} has id {}", self.id(), model["id"]);
+        model["label"] = self.label().into();
+        Ok(model)
+    }
+
     /// Run one trial of `blocks` with the block at `trigger` activated (`pulse`: the upstream starting power pulse, which not
     /// every engine supports). Tick numbers are the engine's own; compare period and shift across engines, not `start`.
     pub fn trial(self, blocks: &[Block], trigger: Pos, max_ticks: u32, pulse: bool) -> Result<Trial> {

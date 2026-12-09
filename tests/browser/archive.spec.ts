@@ -263,18 +263,19 @@ test('header navigation opens each page, preserves filters, and supports history
   const navigation = page.getByRole('navigation', { name: 'Primary navigation' });
   await page.locator('#filter-input').fill('{ block_count: { lte: 7 } }');
   await page.getByRole('button', { name: 'Apply filter', exact: true }).click();
-  for (const name of ['Designers', 'Timeline', 'Pareto frontier', 'Open problems', 'About']) {
+  for (const name of ['Designers', 'Timeline', 'Pareto frontier', 'Open problems', 'About', 'Models']) {
     await navigation.getByRole('link', { name, exact: true }).click();
     await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
     await expect(navigation.getByRole('link', { name, exact: true })).toHaveAttribute('aria-current', 'page');
     await expect(page.locator('#schematic-viewer, #filter-input')).toHaveCount(0);
   }
+  await page.goBack(); await expect(page.getByRole('heading', { name: 'About', level: 1 })).toBeVisible();
   await page.goBack(); await expect(page.getByRole('heading', { name: 'Open problems', level: 1 })).toBeVisible();
   await navigation.getByRole('link', { name: 'Catalog', exact: true }).click();
   await expect(page.locator('#filter-input')).toHaveValue('{ block_count: { lte: 7 } }');
   await expect(navigation.getByRole('link', { name: 'Catalog', exact: true })).toHaveAttribute('aria-current', 'page');
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const name of ['Catalog', 'Designers', 'Timeline', 'Pareto frontier', 'Open problems', 'About']) await expect(navigation.getByRole('link', { name, exact: true })).toBeVisible();
+  for (const name of ['Catalog', 'Designers', 'Timeline', 'Pareto frontier', 'Open problems', 'About', 'Models']) await expect(navigation.getByRole('link', { name, exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await page.goto('/?page=about'); await expect(page.locator('#app')).toHaveText('About');
 });
@@ -373,6 +374,66 @@ test('Pareto frontier compares machine metrics, groups ties, and supports zoom a
   expect(mobileChart.y).toBeGreaterThan(mobileControls.y + mobileControls.height);
   expect(mobileChart.width).toBe(390);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
+test('models page lists the engines, compares the selected ones and tabulates catalog results', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const models = catalog.models;
+  const stats = catalog.stats.filter(stat => stat.engines.length > 1);
+  expect(models.length).toBeGreaterThanOrEqual(2);
+  expect(stats.length).toBeGreaterThan(0);
+  await page.goto('/?page=models');
+  await expect(page.getByRole('heading', { name: 'Models', level: 1 })).toBeVisible();
+  const cards = page.locator('.model-card');
+  await expect(cards).toHaveCount(models.length);
+  for (const [i, model] of models.entries()) await expect(cards.nth(i)).toContainText(model.label);
+
+  const [firstKey, firstValue] = Object.entries(models[0].properties)[0] ?? [];
+  await cards.first().locator('details summary').click();
+  await expect(cards.first().locator('details')).toHaveAttribute('open', '');
+  await expect(cards.first().locator('.model-properties')).toBeVisible();
+  if (firstKey !== undefined) {
+    await expect(cards.first().locator('.model-properties dt').first()).toHaveText(firstKey);
+    await expect(cards.first().locator('.model-properties dd').first()).toHaveText(firstValue);
+  }
+
+  await expect(page.locator('.model-compare-table')).toBeVisible();
+  const picks = page.locator('.model-pick');
+  const heads = page.locator('.model-results thead tr:nth-child(2) .engine-head');
+  await expect(heads).toHaveCount(stats.length * models.length);
+  await picks.last().click();
+  await expect(picks.last()).toHaveAttribute('aria-pressed', 'false');
+  await expect(heads).toHaveCount(stats.length * (models.length - 1));
+  for (let i = 0; i < models.length - 1; i++) {
+    await expect(heads.nth(i)).toHaveText(models[i % (models.length - 1)].label);
+  }
+
+  for (let i = models.length - 2; i >= 1; i--) await picks.nth(i).click();
+  await expect(page.getByText('Add at least two engines')).toBeVisible();
+  await expect(page.locator('.model-compare-table')).toHaveCount(0);
+  await picks.nth(1).click();
+  await expect(picks.nth(1)).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.model-compare-table')).toBeVisible();
+  await expect(heads).toHaveCount(stats.length * 2);
+
+  const rows = page.locator('.model-results tbody tr');
+  await expect(rows).toHaveCount(catalog.machines.length);
+  for (const [i, machine] of catalog.machines.entries()) {
+    await expect(rows.nth(i).locator('td').first().locator('a')).toHaveAttribute('href', `/?id=${machine.id}`);
+  }
+  const machine = catalog.machines[0];
+  const stat = stats[0];
+  for (const [j, model] of models.slice(0, 2).entries()) {
+    const ok = machine.verified[stat.id]?.includes(model.label) ?? false;
+    await expect(rows.first().locator('td').nth(2 + j)).toHaveClass(new RegExp(`\\b${ok ? 'verified' : 'failed'}\\b`));
+  }
+
+  await page.locator('#models-disagree-only').check();
+  const selectedLabels = [models[0].label, models[1].label];
+  const disagreeing = catalog.machines.filter(m => stats.some(st => models.slice(1).some(
+    model => selectedLabels.includes(model.label) && !m.verified[st.id]?.includes(model.label)))).length;
+  if (disagreeing > 0) await expect(rows).toHaveCount(disagreeing);
+  else await expect(page.getByText('No disagreements for the selected engines.')).toBeVisible();
 });
 
 test('timeline interleaves milestones and dated machines, with working thumbnails and detail links', async ({ page, request }) => {

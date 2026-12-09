@@ -49,4 +49,27 @@ fn main() {
     build.flag_if_supported("/utf-8");
     build.flag_if_supported("-Wno-unused-parameter");
     build.compile("fmdb_simulator");
+
+    // MC26.3/Core_tnt engine: fmdb's C entry point includes the engine's own sources unchanged. The engine is GCC/POSIX C
+    // (statement expressions, strtok_r, clock_gettime), so it is only built where that compiles; elsewhere
+    // `mc263_core_tnt::trial` reports that the engine is unavailable.
+    println!("cargo::rustc-check-cfg=cfg(mc263_engine)");
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
+        let engine = root.join("ai/engines/MC26.3/Core_tnt/c");
+        let adapter = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("adapters/mc263_core_tnt.c");
+        println!("cargo:rerun-if-changed={}", engine.display());
+        println!("cargo:rerun-if-changed={}", adapter.display());
+        cc::Build::new()
+            .file(adapter)
+            .include(&engine)
+            .define("BX", "192")
+            .define("BY", "192")
+            .define("BZ", "192")
+            .define("MAXBE", "(1<<20)")
+            .opt_level(2)
+            .flag_if_supported("-ffp-contract=off")
+            .warnings(false)
+            .compile("fmdb_mc263_core_tnt");
+        println!("cargo:rustc-cfg=mc263_engine");
+    }
 }

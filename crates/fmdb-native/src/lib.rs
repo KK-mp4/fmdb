@@ -1,6 +1,9 @@
 pub mod archive;
+pub mod engine;
 pub mod export;
 pub mod import;
+pub mod mc112_core_tnt;
+pub mod mc263_core_tnt;
 mod prepare;
 pub mod schematic;
 pub mod simulation;

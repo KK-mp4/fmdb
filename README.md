@@ -155,6 +155,30 @@ uses Nucleation's complete vanilla flattening tables after bounded validation,
 preserving observers, slime, rails, trapdoors, and piston metadata. Unknown legacy
 IDs never silently become stone or air.
 
+## Alternative simulation engines
+
+Besides the pinned upstream simulator, `ai/engines/` holds two C engines of Minecraft piston machines, copied unchanged from
+the Ultimate_Model project: `MC1.12/Core_tnt` (Java 1.12.2 rules) and `MC26.3/Core_tnt` (26.3 rules). Each has its own
+`README.md` with its blocks, input format and limits. fmdb does not edit them; the translation from fmdb blocks lives in Rust.
+
+| code | role |
+|---|---|
+| `crates/fmdb-native/src/engine.rs` | `Engine` enum: pick an engine (`Engine::ALL`, `id()`, `FromStr`) and call `engine.trial(blocks, trigger, max_ticks, pulse)`. All engines return the `simulation::Trial` struct. |
+| `crates/fmdb-native/src/mc112_core_tnt.rs` | maps fmdb blocks to the 1.12 engine, runs its `umcases` program and finds the repeating cycle in the trace |
+| `crates/fmdb-native/src/mc263_core_tnt.rs`, `adapters/mc263_core_tnt.c` | maps fmdb blocks to the 26.3 engine; the C file is compiled into fmdb by `build.rs` and calls the engine directly |
+
+Only natural activation is mapped; the starting power pulse and entities are not. Compare `period` and `shift` across
+engines, not `start`, because each engine numbers ticks its own way. Each module's header documents its mapping and limits.
+
+```sh
+sh ai/engines/MC1.12/Core_tnt/c/build.sh        # once, needs gcc; the 26.3 engine needs no extra step
+cargo run --example engines_probe -- catalog/10gt.schematic 400 [engine ...]
+```
+
+The probe runs every engine on each piston and observer of a schematic and prints `(status, start, period, shift)`. The 26.3
+engine needs GCC or Clang and is not built on MSVC targets (its `trial` returns an error there). Nothing in the archive,
+import or `verify` path uses these engines yet.
+
 ## Website and exports
 
 ```sh

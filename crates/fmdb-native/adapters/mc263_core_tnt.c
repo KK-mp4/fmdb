@@ -110,7 +110,9 @@ static int mc263_classify(St *s, int tmax, volatile int *n, uint64_t original, i
 }
 
 /* start_lines: newline-separated `x y z name key=value ...` lines (the umcases start.txt block syntax, no entities).
-   kind 0: block update at (tx,ty,tz) (pistons); kind 1: observer tick scheduled in 2 gt (observers). */
+   kind 0: block update at (tx,ty,tz) (pistons); kind 1: observer tick scheduled in 2 gt (observers);
+   kind 2: upstream's starting power pulse on a piston: it extends as if powered (the engine's own extend step: push the
+   blocks, set the base extended), and after the first tick the pulse is over: the piston is checked on real power alone. */
 void fmdb_mc263_trial(const char *start_lines, int32_t kind, int32_t tx, int32_t ty, int32_t tz, uint32_t max_ticks,
                       FmdbMc263Trial *r) {
     memset(r, 0, sizeof *r);
@@ -146,8 +148,16 @@ void fmdb_mc263_trial(const char *start_lines, int32_t kind, int32_t tx, int32_t
         for (int i = 0; i < ni; i++) { Pos q = toIx(s, init[i].p); if (cget(s, q)->bs == AIR) writeCell(s, q, init[i].b); }
         original = mc263_body(s);
         Pos t = toIx(s, trig.p);
-        if (kind == 0) addAndRun(s, NF, uSimple(t, T_AIR)); else scheduleTick(s, t, T_OBS, 2);
+        if (kind == 0) addAndRun(s, NF, uSimple(t, T_AIR));
+        else if (kind == 1) scheduleTick(s, t, T_OBS, 2);
+        else {
+            BS st = get(s, t);
+            if (TY(st) != T_PISTON) { r->code = 254; snprintf(r->error, sizeof r->error, "pulse trigger is not a piston"); return; }
+            int sticky = B2(st), dir = FA(st);
+            if (moveBlocks(s, NF, t, dir, sticky, 1)) setBlock(s, NF, t, PISTON(sticky, dir, 1), 67, 512);
+        }
         serverTick(s, NF);
+        if (kind == 2) { BS st = get(s, t); if (TY(st) == T_PISTON) checkIfExtend(s, NF, t, st); }
         code = mc263_classify(s, (int)max_ticks, &n, original, &start, &shift, &complete);
     }
     r->code = code; r->gt = n; r->start = start; r->complete = complete; r->x = shift.x; r->y = shift.y; r->z = shift.z;

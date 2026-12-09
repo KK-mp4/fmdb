@@ -162,13 +162,14 @@ against two C engines of Minecraft piston machines from the Ultimate_Model proje
 `MC1.12/Core_tnt` (1.12.2 rules) and `MC26.3/Core_tnt` (26.3 rules). Each engine folder has a `README.md` with its blocks, input
 format and limits. fmdb never edits them; the translation from fmdb blocks lives in Rust.
 
-An engine **verifies** a machine when, for every stored movement mode, some natural activation of a piston or observer makes
+An engine **verifies** a machine when, for every stored movement mode, some activation (a natural update of a piston or observer, or upstream's starting power pulse on a piston) makes
 that engine find a moving cycle with the same shift and period, and the cycle contains the machine's original material (the
 same rule upstream applies). The result is a list of engine labels stored with the machine (`verified_movement`; the upstream
 simulator is always in it), and the machine page lists every engine as **Verified** (green) or **Failed to verify** (red). A
 red engine is information, not an import error. It means that engine could not reproduce the movement: it may not support
-a block, may overflow its fixed world, may reach an out-of-scope event, or may behave differently. Only natural activation
-is checked, so a machine that moves only under upstream's starting power pulse stays red.
+a block, may overflow its fixed world, may reach an out-of-scope event, or may behave differently. The pulse is
+mapped per engine: 26.3 extends the piston with the engine's own extend step and then lets it settle on real power; 1.12 uses
+the engine's `pulse` trigger, a redstone block in a free cell beside the piston.
 
 **Adding a machine to the catalog needs no extra step.** `fmdb import catalog` runs the checks for every new or changed machine
 (`imported #12: ... verified by <labels>`), `fmdb verify catalog` recomputes them and fails if the stored list differs, and CI

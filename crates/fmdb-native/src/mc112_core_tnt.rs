@@ -46,7 +46,9 @@
 //!   machine more than about 176 blocks wide.
 //! - **Tick budget.** The trace is printed for every tick of the budget, so the budget grows (64, 256, 1024, ... up to
 //!   `max_ticks`) until a repeated state shows up.
-//! - **Pulse activation** (the upstream starting power pulse) is not mapped, so `pulse = true` is an error.
+//! - **Pulse activation** (the upstream starting power pulse, pistons only) uses the engine's `pulse` trigger: a redstone
+//!   block that stays one tick. It needs a free cell beside the piston (not in front of it) that touches no other machine
+//!   block, see [`pulse_cell`]; without one the activation is an error.
 //! - **Entities** in the trace (`E` lines) are an error.
 //! - **Random values** are fixed by the engine (TNT ignition angle 0); explosions abort with 253.
 //! - Results are not guaranteed to equal the upstream simulator: on the catalog the engine agreed with it on most trials
@@ -129,15 +131,43 @@ pub fn trigger_line(blocks: &[Block], trigger: Pos) -> Result<String> {
     Ok(format!("{verb} {} {} {}", trigger.x, trigger.y, trigger.z))
 }
 
+/// Free cell for the redstone block of a pulse on the piston at `trigger`: beside it but not in front (a piston ignores power
+/// from its front), empty, touching no other machine block and not under a cell next to another piston (quasi-connectivity), so
+/// the pulse reaches the trigger piston alone.
+fn pulse_cell(blocks: &[Block], trigger: &Block) -> Result<Pos> {
+    const DIRS: [(&str, [i32; 3]); 6] =
+        [("down", [0, -1, 0]), ("up", [0, 1, 0]), ("north", [0, 0, -1]), ("south", [0, 0, 1]), ("west", [-1, 0, 0]), ("east", [1, 0, 0])];
+    let at = |p: Pos| blocks.iter().find(|b| b.pos == p);
+    let step = |p: Pos, d: [i32; 3]| Pos::new(p.x + d[0], p.y + d[1], p.z + d[2]);
+    let front = prop(trigger, "facing", "north");
+    for (name, d) in DIRS {
+        let cell = step(trigger.pos, d);
+        if name == front || at(cell).is_some() {
+            continue;
+        }
+        let alone = DIRS.iter().all(|(_, e)| {
+            let beside = step(cell, *e);
+            let quasi = step(beside, [0, -1, 0]);
+            let other_piston = |p: Pos| at(p).is_some_and(|b| b.pos != trigger.pos && b.name.ends_with("piston"));
+            (beside == trigger.pos || at(beside).is_none()) && !other_piston(quasi)
+        });
+        if alone {
+            return Ok(cell);
+        }
+    }
+    bail!("no free cell beside the piston for a pulse")
+}
+
 /// Engine input for a machine: the shifted start file, trigger file, and the sentinel positions to ignore in the trace.
 struct Input {
     start: String,
     trigger: String,
     sentinels: [(i32, i32, i32); 2],
+    /// Where the pulse's redstone block sits in tick 0 (not part of the machine).
+    pulse: Option<(i32, i32, i32)>,
 }
 
 fn build_input(blocks: &[Block], trigger: Pos, pulse: bool) -> Result<Input> {
-    ensure!(!pulse, "pulse activation is not mapped for MC1.12/Core_tnt yet");
     ensure!(!blocks.is_empty(), "empty world");
     let lo = |f: fn(&Pos) -> i32| blocks.iter().map(|b| f(&b.pos)).min().unwrap();
     let hi = |f: fn(&Pos) -> i32| blocks.iter().map(|b| f(&b.pos)).max().unwrap();
@@ -158,7 +188,13 @@ fn build_input(blocks: &[Block], trigger: Pos, pulse: bool) -> Result<Input> {
     }
     let t = Pos::new(trigger.x, trigger.y + dy, trigger.z);
     let shifted: Vec<Block> = blocks.iter().map(|b| Block { pos: Pos::new(b.pos.x, b.pos.y + dy, b.pos.z), ..b.clone() }).collect();
-    Ok(Input { start, trigger: trigger_line(&shifted, t)? + "\n", sentinels })
+    if pulse {
+        let piston = shifted.iter().find(|b| b.pos == t).context("trigger is not a machine block")?;
+        ensure!(piston.name.ends_with("piston"), "the starting power pulse applies to pistons only");
+        let c = pulse_cell(&shifted, piston)?;
+        return Ok(Input { start, trigger: format!("pulse {} {} {}\n", c.x, c.y, c.z), sentinels, pulse: Some((c.x, c.y, c.z)) });
+    }
+    Ok(Input { start, trigger: trigger_line(&shifted, t)? + "\n", sentinels, pulse: None })
 }
 
 /// Run the engine and turn its trace into a fmdb `Trial`. The tick budget grows until a repeated state shows up.
@@ -177,7 +213,7 @@ pub fn trial(blocks: &[Block], trigger: Pos, max_ticks: u32, pulse: bool) -> Res
             .output()
             .with_context(|| format!("run {}", bin.display()))?;
         ensure!(out.status.success(), "engine failed: {}", String::from_utf8_lossy(&out.stderr));
-        if let Some(trial) = analyse(&String::from_utf8(out.stdout)?, &input.sentinels)? {
+        if let Some(trial) = analyse(&String::from_utf8(out.stdout)?, &input.sentinels, input.pulse)? {
             return Ok(trial);
         }
         ensure!(budget < max_ticks, "tick budget exhausted after {max_ticks} ticks without a repeated state");
@@ -231,7 +267,7 @@ fn body_item(rest: &str) -> Option<String> {
 
 /// One tick of the trace, translation-normalized: lines keyed by coordinates relative to the lowest `B` cell.
 /// `None`: no repeat in this trace. A repeat among the complete ticks before an engine abort still counts.
-fn analyse(trace: &str, sentinels: &[(i32, i32, i32); 2]) -> Result<Option<Trial>> {
+fn analyse(trace: &str, sentinels: &[(i32, i32, i32); 2], pulse: Option<(i32, i32, i32)>) -> Result<Option<Trial>> {
     let mut ticks: Vec<(Pos, Vec<String>)> = Vec::new(); // (origin, normalized lines)
     let mut bodies: Vec<Vec<String>> = Vec::new(); // sorted body items per tick, see `body_item`
     let mut cur: Vec<(char, [i32; 3], &str)> = Vec::new();
@@ -243,7 +279,9 @@ fn analyse(trace: &str, sentinels: &[(i32, i32, i32); 2]) -> Result<Option<Trial
             .map(|(k, p, rest)| format!("{k} {} {} {} {}", p[0] - o[0], p[1] - o[1], p[2] - o[2], relative_time(*k, rest, now)))
             .collect();
         lines.sort();
-        let mut body: Vec<String> = cur.iter().filter(|c| c.0 == 'B').filter_map(|c| body_item(c.2)).collect();
+        // the pulse's redstone block is in tick 0 only and is not part of the machine
+        let pulse_block = |c: &(char, [i32; 3], &str)| bodies.is_empty() && pulse == Some((c.1[0], c.1[1], c.1[2]));
+        let mut body: Vec<String> = cur.iter().filter(|c| c.0 == 'B' && !pulse_block(c)).filter_map(|c| body_item(c.2)).collect();
         body.sort();
         bodies.push(body);
         ticks.push((Pos::new(o[0], o[1], o[2]), lines));

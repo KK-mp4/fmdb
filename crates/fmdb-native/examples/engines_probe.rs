@@ -17,7 +17,8 @@ fn main() -> Result<()> {
     for b in blocks.iter().filter(|b| ["minecraft:piston", "minecraft:sticky_piston", "minecraft:observer"].contains(&b.name.as_str())) {
         println!("{:?} {}", b.pos, b.name);
         for e in &engines {
-            let r = e.trial(&blocks, b.pos, max, false).map(|t| (t.status, t.start, t.period, t.shift)).map_err(|e| e.to_string());
+            let pulse = std::env::var("PULSE").is_ok();
+            let r = e.trial(&blocks, b.pos, max, pulse).map(|t| (t.status, t.start, t.period, t.shift)).map_err(|e| e.to_string());
             println!("  {:<16}{r:?}", e.id());
         }
     }

@@ -38,7 +38,8 @@
 //! # Limits
 //! - The engine world is a fixed 192x192x192 grid that does not scroll; a machine that reaches the edge stops with 254.
 //! - The engine state is global, so calls are serialised with a mutex.
-//! - Pulse activation (the upstream starting power pulse) is not mapped, so `pulse = true` is an error.
+//! - Pulse activation (the upstream starting power pulse) is for pistons only: the adapter makes the piston extend as if
+//!   powered with the engine's own extend step, then checks it on real power alone after one tick.
 //! - Entities are not supported by this adapter.
 //! - Random values are fixed by the engine (all 0), and explosions stop the run with 253.
 //!
@@ -106,10 +107,11 @@ pub fn block_line(b: &Block) -> Result<String> {
 
 /// Run the engine and turn its outcome into a fmdb `Trial`. Observers are fired, everything else gets a block update.
 pub fn trial(blocks: &[Block], trigger: Pos, max_ticks: u32, pulse: bool) -> Result<Trial> {
-    ensure!(!pulse, "pulse activation is not mapped for MC26.3/Core_tnt yet");
     ensure!((1..=1_000_000).contains(&max_ticks), "tick budget must be between 1 and 1000000");
     let trigger_block = blocks.iter().find(|b| b.pos == trigger).context("trigger is not a machine block")?;
-    let kind = i32::from(trigger_block.name.ends_with("observer"));
+    let observer = trigger_block.name.ends_with("observer");
+    ensure!(!(pulse && observer), "the starting power pulse applies to pistons only");
+    let kind = if pulse { 2 } else { i32::from(observer) };
     let mut start = String::new();
     for b in blocks {
         writeln!(start, "{} {} {} {}", b.pos.x, b.pos.y, b.pos.z, block_line(b)?)?;

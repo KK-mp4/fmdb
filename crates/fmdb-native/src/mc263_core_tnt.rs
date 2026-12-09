@@ -5,7 +5,7 @@
 //!
 //! # How it is linked
 //! `build.rs` compiles `adapters/mc263_core_tnt.c` into the fmdb binary on every platform except MSVC (the engine's C needs
-//! GCC or Clang; there `trial` returns an error). That file includes the engine's `drv_cases.c`
+//! GCC or Clang; there `trial` returns an [`Unavailable`](crate::engine::Unavailable) error). That file includes the engine's `drv_cases.c`
 //! (reusing its block-line parser) and runs the engine's outcome loop, recording what fmdb needs and the engine's own
 //! `umcases --classify` does not print: the tick where the repeating cycle starts and how far the machine moved. It exposes one
 //! C function, `fmdb_mc263_trial`, declared below.
@@ -19,7 +19,8 @@
 //!    budget ends.
 //! 4. The outcome code becomes a [`Trial`]:
 //!    - 250 (flying): status 1, `start` = tick of the earlier snapshot, `period` = ticks between the two snapshots, `shift` =
-//!      translation of the lowest corner between them.
+//!      translation of the lowest corner between them. As upstream requires, some tick of the cycle must hold the machine's
+//!      original material (the adapter's `mc263_body`); a machine that loses or gains blocks is an error instead.
 //!    - 251 (repeats in place): status 0 with the same cycle fields and a zero shift.
 //!    - 0..240 (nothing left pending): status 0, `start` = the tick it died, `period` 1.
 //!    - 252 (undecided at the budget), 253 (out of scope) and 254 (box or capacity overflow) are errors.
@@ -131,6 +132,7 @@ mod native {
         x: i32,
         y: i32,
         z: i32,
+        complete: i32,
         error: [c_char; 256],
     }
     extern "C" {
@@ -142,13 +144,14 @@ mod native {
 
     pub fn run(start: String, kind: i32, trigger: Pos, max_ticks: u32) -> Result<Trial> {
         let start = CString::new(start)?;
-        let mut out = NativeTrial { code: 0, gt: 0, start: 0, x: 0, y: 0, z: 0, error: [0; 256] };
+        let mut out = NativeTrial { code: 0, gt: 0, start: 0, x: 0, y: 0, z: 0, complete: 0, error: [0; 256] };
         {
             let _guard = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
             unsafe { fmdb_mc263_trial(start.as_ptr(), kind, trigger.x, trigger.y, trigger.z, max_ticks, &mut out) };
         }
         let shift = Pos::new(out.x, out.y, out.z);
         match out.code {
+            250 if out.complete == 0 => bail!("the repeating cycle never holds the original machine (changed shape)"),
             250 | 251 => Ok(Trial {
                 status: i32::from(out.code == 250),
                 ticks: out.gt as u32,
@@ -180,6 +183,6 @@ mod native {
 mod native {
     use super::*;
     pub fn run(_: String, _: i32, _: Pos, _: u32) -> Result<Trial> {
-        bail!("the MC26.3/Core_tnt engine is not built on this platform (its C needs GCC or Clang)")
+        Err(crate::engine::Unavailable("MC26.3/Core_tnt is not built on this platform (its C needs GCC or Clang)".into()).into())
     }
 }

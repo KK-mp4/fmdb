@@ -24,10 +24,12 @@ export interface Machine {
   block_palette: { block: string; count: number }[]; movement_modes: MovementMode[];
   direction_count: number; movement_mode_count: number;
   minimal_push_limit?: number | null;
-  thumbnail_url: string; viewer_url: string; original_url: string; exports: ExportCapability[]; simulation_version: string;
+  thumbnail_url: string; viewer_url: string; original_url: string; exports: ExportCapability[];
+  /** Labels of the engines that reproduce this machine's movement; the others (see Catalog.movement_engines) failed to. */
+  verified_movement: string[];
 }
 export interface TimelineEvent {
   title: string; occurred_at: number; date_precision: 'day' | 'minute' | 'second';
   description: string | null; source_url: string | null;
 }
-export interface Catalog { schema_version: number; machines: Machine[]; designers: Designer[]; timeline_events?: TimelineEvent[] }
+export interface Catalog { schema_version: number; machines: Machine[]; designers: Designer[]; movement_engines: string[]; timeline_events?: TimelineEvent[] }

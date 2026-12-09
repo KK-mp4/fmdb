@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
-pub const CATALOG_VERSION: u32 = 2;
+pub const CATALOG_VERSION: u32 = 3;
 pub const TRANSFORMATION_BITS: u64 = (1_u64 << 48) - 1;
 pub const VIEWER_MC_VERSION: &str = "1.20.4";
 pub const VIEWER_DATA_VERSION: i32 = 3700;
@@ -207,7 +207,9 @@ pub struct Machine {
     pub viewer_url: String,
     pub original_url: String,
     pub exports: Vec<ExportCapability>,
-    pub simulation_version: String,
+    /// Labels of the engines that reproduce this machine's movement (a subset of `Catalog::movement_engines`).
+    #[serde(default)]
+    pub verified_movement: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -216,6 +218,9 @@ pub struct Catalog {
     pub machines: Vec<Machine>,
     #[serde(default)]
     pub designers: Vec<Designer>,
+    /// Labels of every engine a machine is checked against, in display order.
+    #[serde(default)]
+    pub movement_engines: Vec<String>,
 }
 
 impl Default for Catalog {
@@ -224,6 +229,7 @@ impl Default for Catalog {
             schema_version: CATALOG_VERSION,
             machines: Vec::new(),
             designers: Vec::new(),
+            movement_engines: Vec::new(),
         }
     }
 }

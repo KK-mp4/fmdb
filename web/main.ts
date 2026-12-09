@@ -311,7 +311,6 @@ function statistics(machine: Machine) {
     ['Created', machine.creation_date === null ? null : formatCreationDate(machine.creation_date)],
     ['Source data version', machine.source_data_version],
     ['Assumed MCJE version support', machine.assumed_mcje_version_support],
-    ['Movement verified', `Java ${machine.simulation_version}`],
   ];
   for (const [name, value] of stats) {
     if (value != null) list.append(el('dt', '', name), el('dd', '', String(value)));
@@ -324,6 +323,15 @@ function statistics(machine: Machine) {
     aside.append(item);
   }
   if (machine.source_url) { const source = link('Original source ↗', machine.source_url); source.target = '_blank'; source.rel = 'noopener noreferrer'; aside.append(source); }
+  aside.append(el('h2', 'eyebrow', 'Movement verification'));
+  const checks = el('ul', 'engine-checks');
+  for (const engine of catalog.movement_engines) {
+    const verified = machine.verified_movement.includes(engine);
+    const item = el('li', `engine-check ${verified ? 'verified' : 'failed'}`);
+    item.append(el('span', 'engine-mark', verified ? '✓' : '✗'), el('span', 'engine-name', engine), el('span', 'engine-state', verified ? 'Verified' : 'Failed to verify'));
+    checks.append(item);
+  }
+  aside.append(checks);
   aside.append(el('h2', 'eyebrow', 'Movement modes'));
   machine.movement_modes.forEach(mode => {
     const box = el('div', 'movement-mode panel');

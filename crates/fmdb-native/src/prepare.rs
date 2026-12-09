@@ -1,4 +1,4 @@
-use crate::{export::verified_export, import::Metadata, schematic, simulation};
+use crate::{export::verified_export, import::Metadata, movement_check, schematic, simulation};
 use anyhow::{ensure, Context, Result};
 use fmdb_core::{AssumedMcjeVersionSupport, Block, MovementMode, PaletteEntry};
 use nucleation::{formats::snapshot::to_snapshot, UniversalSchematic};
@@ -18,6 +18,8 @@ pub struct Prepared {
     pub dimensions: [u32; 3],
     pub palette: Vec<PaletteEntry>,
     pub modes: Vec<MovementMode>,
+    /// Engines that reproduce `modes` (labels), see `movement_check`.
+    pub verified_movement: Vec<String>,
     pub ir: Vec<u8>,
     pub schematic: UniversalSchematic,
     pub viewer: Vec<u8>,
@@ -72,6 +74,7 @@ pub(crate) fn prepare_machine(
         simulation::legacy_state(block)?;
     }
     let modes = simulation::classify(&blocks, max_ticks)?;
+    let verified_movement = movement_check::verified_movement(&blocks, &modes, max_ticks)?;
     let name = fmdb_core::machine_name(&modes);
     let ir = to_snapshot(&schematic)?;
     let viewer = verified_export(&schematic, fmdb_core::VIEWER_MC_VERSION, "litematic")
@@ -90,6 +93,7 @@ pub(crate) fn prepare_machine(
         blocks,
         dimensions,
         modes,
+        verified_movement,
         ir,
         schematic,
         viewer,

@@ -1,6 +1,6 @@
 //! Run one schematic on several engines and print each result as (status, start, period, shift). No database writes.
 //! `cargo run --example engines_probe -- <file> [maxTicks] [engine ...]` (default: every engine in `Engine::ALL`).
-//! The 1.12 engine needs `sh ai/engines/MC1.12/Core_tnt/c/build.sh` first; the 26.3 engine is compiled into fmdb.
+//! Both C engines are compiled by `build.rs` (not on MSVC).
 use anyhow::Result;
 use fmdb_native::{engine::Engine, schematic};
 fn main() -> Result<()> {

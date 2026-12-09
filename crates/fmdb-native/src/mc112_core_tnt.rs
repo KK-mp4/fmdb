@@ -23,8 +23,10 @@
 //! 3. The engine runs for `max_ticks`; the trace is parsed and every tick is normalized for translation
 //!    (coordinates relative to the lowest `B` cell, `K` times relative to the current tick).
 //! 4. The first tick whose normalized state equals an earlier one ends the search. `start` is the earlier tick,
-//!    `period` the difference, `shift` the movement of the lowest block between them. A non-zero shift is status 1
-//!    (movement), zero is status 0 (stationary). No repeat within `max_ticks` is an error.
+//!    `period` the difference, `shift` the movement of the lowest block between them. A zero shift is status 0
+//!    (stationary). A non-zero shift is status 1 (movement), but only if some tick of the cycle holds the machine's
+//!    original material (see `body_item`); otherwise the machine changed and the trial is an error, as upstream's
+//!    status 3. No repeat within `max_ticks` is an error.
 //!
 //! The result is the same [`Trial`] struct that `simulation` returns for the upstream C++ simulator, so callers can
 //! compare the two. Only statuses 0 and 1 are produced; a spent tick budget or an engine abort is an error, as in
@@ -38,29 +40,37 @@
 //! - Triggers: pistons get `update` (a block update), observers get `fire` (an observer tick in 2 gt).
 //!
 //! # Limits
-//! - **World box.** The engine world is a fixed 96x96x96 grid that does not scroll, and the trace only prints the input
-//!   bounds +-16. `PAD` inert sentinel blocks are placed at both far corners to widen both, and are ignored when
-//!   parsing. A machine can then travel about +-PAD blocks; past that the engine aborts with 254. Large machines
-//!   (a few hundred blocks wide) already fail at tick 0. A larger box needs a rebuild of `umcases` with bigger
-//!   `-DBX/-DBY/-DBZ`.
+//! - **World box.** The engine world is a fixed 192x192x192 grid that does not scroll, and the trace only prints the input
+//!   bounds +-16. Two inert sentinel blocks are placed at the far corners, up to [`MAX_PAD`] blocks out, to widen both, and
+//!   are ignored when parsing. A machine can then travel about that far; past it the engine aborts with 254, as does a
+//!   machine more than about 176 blocks wide.
+//! - **Tick budget.** The trace is printed for every tick of the budget, so the budget grows (64, 256, 1024, ... up to
+//!   `max_ticks`) until a repeated state shows up.
 //! - **Pulse activation** (the upstream starting power pulse) is not mapped, so `pulse = true` is an error.
 //! - **Entities** in the trace (`E` lines) are an error.
 //! - **Random values** are fixed by the engine (TNT ignition angle 0); explosions abort with 253.
-//! - Results are not guaranteed to equal the upstream simulator: on the catalog they agreed on 131 of 143 completed
-//!   trials and differed on 12 (mostly observer triggers); 729 trials failed on the box limit.
+//! - Results are not guaranteed to equal the upstream simulator: on the catalog the engine agreed with it on most trials
+//!   and differed on some observer triggers.
 //!
-//! Build the engine once with `sh ai/engines/MC1.12/Core_tnt/c/build.sh`.
-//! Compare with the upstream simulator: `cargo run --example engines_probe -- <schematic> [maxTicks]`.
-use crate::{project_root, simulation::Trial};
+//! The engine program (`umcases`) is compiled from `ai/engines/MC1.12/Core_tnt/c/drv_cases.c` by `build.rs` (GCC or Clang;
+//! not on MSVC, where the engine is unavailable). Compare with the other engines:
+//! `cargo run --example engines_probe -- <schematic> [maxTicks]`.
+use crate::{engine::Unavailable, simulation::Trial};
 use anyhow::{bail, ensure, Context, Result};
 use fmdb_core::{Block, Pos};
 use std::{collections::HashMap, fmt::Write as _, path::PathBuf, process::Command};
 
-/// Distance of the two sentinel blocks from the machine's bounding box, per axis.
-const PAD: i32 = 28;
+/// Largest distance of the two sentinel blocks from the machine's bounding box, per axis.
+const MAX_PAD: i32 = 40;
+/// The engine box edge (`-DBX/-DBY/-DBZ` in `build.rs`) minus its write margin and the trace window.
+const USABLE_BOX: i32 = 176;
 
-pub fn umcases_path() -> PathBuf {
-    project_root().join("ai/engines/MC1.12/Core_tnt/c/umcases")
+/// The engine program built by `build.rs`, if this platform has it.
+pub fn umcases_path() -> Result<PathBuf> {
+    match option_env!("FMDB_UMCASES_MC112") {
+        Some(path) => Ok(PathBuf::from(path)),
+        None => Err(Unavailable("MC1.12/Core_tnt is not built on this platform (its C needs GCC or Clang)".into()).into()),
+    }
 }
 
 fn prop<'a>(b: &'a Block, k: &str, default: &'a str) -> &'a str {
@@ -133,13 +143,16 @@ fn build_input(blocks: &[Block], trigger: Pos, pulse: bool) -> Result<Input> {
     let hi = |f: fn(&Pos) -> i32| blocks.iter().map(|b| f(&b.pos)).max().unwrap();
     let (x0, x1, z0, z1) = (lo(|p| p.x), hi(|p| p.x), lo(|p| p.z), hi(|p| p.z));
     let (y0, y1) = (lo(|p| p.y), hi(|p| p.y));
-    ensure!(y1 - y0 + 2 * PAD < 200, "machine too tall for the engine's 0..255 world");
+    // Sentinels widen the box and the trace window; the wider the machine, the less room is left for them.
+    let pad = |lo: i32, hi: i32| ((USABLE_BOX - (hi - lo)).max(0) / 2).min(MAX_PAD);
+    let (px, py, pz) = (pad(x0, x1), pad(y0, y1), pad(z0, z1));
+    ensure!(y1 - y0 < 200, "machine too tall for the engine's 0..255 world");
     let dy = 128 - (y0 + y1) / 2; // engine wants y in 0..255
     let mut start = String::new();
     for b in blocks {
         writeln!(start, "{} {} {} {}", b.pos.x, b.pos.y + dy, b.pos.z, block_line(b)?)?;
     }
-    let sentinels = [(x0 - PAD, y0 + dy - PAD, z0 - PAD), (x1 + PAD, y1 + dy + PAD, z1 + PAD)];
+    let sentinels = [(x0 - px, y0 + dy - py, z0 - pz), (x1 + px, y1 + dy + py, z1 + pz)];
     for (x, y, z) in sentinels {
         writeln!(start, "{x} {y} {z} sandstone")?;
     }
@@ -148,22 +161,28 @@ fn build_input(blocks: &[Block], trigger: Pos, pulse: bool) -> Result<Input> {
     Ok(Input { start, trigger: trigger_line(&shifted, t)? + "\n", sentinels })
 }
 
-/// Run the engine for `max_ticks` and turn its trace into a fmdb `Trial`.
+/// Run the engine and turn its trace into a fmdb `Trial`. The tick budget grows until a repeated state shows up.
 pub fn trial(blocks: &[Block], trigger: Pos, max_ticks: u32, pulse: bool) -> Result<Trial> {
-    let bin = umcases_path();
-    ensure!(bin.exists(), "engine not built: run `sh ai/engines/MC1.12/Core_tnt/c/build.sh`");
+    let bin = umcases_path()?;
     let input = build_input(blocks, trigger, pulse)?;
     let dir = tempfile::tempdir()?;
     std::fs::write(dir.path().join("start.txt"), &input.start)?;
     std::fs::write(dir.path().join("trigger.txt"), &input.trigger)?;
-    let out = Command::new(&bin)
-        .arg(dir.path().join("start.txt"))
-        .arg(dir.path().join("trigger.txt"))
-        .arg(max_ticks.to_string())
-        .output()
-        .with_context(|| format!("run {}", bin.display()))?;
-    ensure!(out.status.success(), "engine failed: {}", String::from_utf8_lossy(&out.stderr));
-    analyse(&String::from_utf8(out.stdout)?, &input.sentinels, max_ticks)
+    let mut budget = 64.min(max_ticks);
+    loop {
+        let out = Command::new(&bin)
+            .arg(dir.path().join("start.txt"))
+            .arg(dir.path().join("trigger.txt"))
+            .arg(budget.to_string())
+            .output()
+            .with_context(|| format!("run {}", bin.display()))?;
+        ensure!(out.status.success(), "engine failed: {}", String::from_utf8_lossy(&out.stderr));
+        if let Some(trial) = analyse(&String::from_utf8(out.stdout)?, &input.sentinels)? {
+            return Ok(trial);
+        }
+        ensure!(budget < max_ticks, "tick budget exhausted after {max_ticks} ticks without a repeated state");
+        budget = budget.saturating_mul(4).min(max_ticks);
+    }
 }
 
 /// `K x y z <block> <time> <prio>`: the scheduled time is absolute world time; make it relative to the current tick.
@@ -180,11 +199,43 @@ fn relative_time(kind: char, rest: &str, now: i64) -> String {
     rest.to_string()
 }
 
+/// What a block contributes to the machine's body, as in upstream's `bodySignature`: operating state (extended, powered,
+/// open, lit) is ignored, piston heads are not blocks of the machine, and a moving piston counts the block it carries.
+/// `rest` is a trace `B` line after its coordinates.
+fn body_item(rest: &str) -> Option<String> {
+    let (state, entity) = rest.split_once(" | ").unwrap_or((rest, ""));
+    let mut tokens = state.split(' ');
+    let name = tokens.next()?;
+    match name {
+        "piston_head" => None,
+        "piston_extension" => {
+            // `piston <carried block and properties> dir=... ext=... src=... prog=...`
+            let carried = entity.strip_prefix("piston ")?;
+            let end = carried.find(" dir=").unwrap_or(carried.len());
+            body_item(&carried[..end])
+        }
+        _ => {
+            let ignored: &[&str] = match name {
+                "piston" | "sticky_piston" => &["extended"],
+                "observer" | "golden_rail" | "activator_rail" | "detector_rail" => &["powered"],
+                "iron_trapdoor" => &["open"],
+                "fence_gate" => &["open", "powered"],
+                _ => &[],
+            };
+            let name = if name == "lit_redstone_lamp" { "redstone_lamp" } else { name };
+            let kept: Vec<&str> = tokens.filter(|t| !ignored.iter().any(|k| t.split('=').next() == Some(*k))).collect();
+            Some(format!("{name} {}", kept.join(" ")))
+        }
+    }
+}
+
 /// One tick of the trace, translation-normalized: lines keyed by coordinates relative to the lowest `B` cell.
-fn analyse(trace: &str, sentinels: &[(i32, i32, i32); 2], max_ticks: u32) -> Result<Trial> {
+/// `None`: no repeat in this trace. A repeat among the complete ticks before an engine abort still counts.
+fn analyse(trace: &str, sentinels: &[(i32, i32, i32); 2]) -> Result<Option<Trial>> {
     let mut ticks: Vec<(Pos, Vec<String>)> = Vec::new(); // (origin, normalized lines)
+    let mut bodies: Vec<Vec<String>> = Vec::new(); // sorted body items per tick, see `body_item`
     let mut cur: Vec<(char, [i32; 3], &str)> = Vec::new();
-    let flush = |cur: &mut Vec<(char, [i32; 3], &str)>, ticks: &mut Vec<(Pos, Vec<String>)>| {
+    let mut flush = |cur: &mut Vec<(char, [i32; 3], &str)>, ticks: &mut Vec<(Pos, Vec<String>)>| {
         let now = ticks.len() as i64;
         let o = cur.iter().filter(|c| c.0 == 'B').fold([i32::MAX; 3], |m, c| [m[0].min(c.1[0]), m[1].min(c.1[1]), m[2].min(c.1[2])]);
         let mut lines: Vec<String> = cur
@@ -192,10 +243,14 @@ fn analyse(trace: &str, sentinels: &[(i32, i32, i32); 2], max_ticks: u32) -> Res
             .map(|(k, p, rest)| format!("{k} {} {} {} {}", p[0] - o[0], p[1] - o[1], p[2] - o[2], relative_time(*k, rest, now)))
             .collect();
         lines.sort();
+        let mut body: Vec<String> = cur.iter().filter(|c| c.0 == 'B').filter_map(|c| body_item(c.2)).collect();
+        body.sort();
+        bodies.push(body);
         ticks.push((Pos::new(o[0], o[1], o[2]), lines));
         cur.clear();
     };
     let mut started = false;
+    let mut aborted = None;
     for line in trace.lines() {
         let (head, rest) = line.split_once(' ').unwrap_or((line, ""));
         match head {
@@ -218,7 +273,11 @@ fn analyse(trace: &str, sentinels: &[(i32, i32, i32); 2], max_ticks: u32) -> Res
                 cur.push((head.chars().next().unwrap(), c, tail));
             }
             "E" => bail!("entities in the trace are not mapped (E line)"),
-            "ABORT" => bail!("engine aborted: {line} (253 = out of scope, 254 = box/capacity: machine left the engine world)"),
+            "ABORT" => {
+                aborted = Some(line);
+                // the abort replaces the next tick's dump, so the lines read so far are a complete tick
+                break;
+            }
             _ => bail!("unexpected trace line {line:?}"),
         }
     }
@@ -231,7 +290,10 @@ fn analyse(trace: &str, sentinels: &[(i32, i32, i32); 2], max_ticks: u32) -> Res
             let (a, b) = (ticks[s].0, ticks[t].0);
             let shift = Pos::new(b.x - a.x, b.y - a.y, b.z - a.z);
             let moving = shift != Pos::new(0, 0, 0);
-            return Ok(Trial {
+            if moving && !(s..t).any(|tick| bodies[tick] == bodies[0]) {
+                bail!("the repeating cycle never holds the original machine (changed shape)");
+            }
+            return Ok(Some(Trial {
                 status: i32::from(moving),
                 ticks: t as u32,
                 start: s as u32,
@@ -239,9 +301,12 @@ fn analyse(trace: &str, sentinels: &[(i32, i32, i32); 2], max_ticks: u32) -> Res
                 shift,
                 pinhole_size: 0,
                 minimal_push_limit: 0,
-            });
+            }));
         }
         seen.insert(lines.as_slice(), t);
     }
-    bail!("tick budget exhausted after {max_ticks} ticks without a repeated state")
+    match aborted {
+        Some(line) => bail!("engine aborted: {line} (253 = out of scope, 254 = box/capacity: machine left the engine world)"),
+        None => Ok(None),
+    }
 }

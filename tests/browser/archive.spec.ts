@@ -169,10 +169,18 @@ test('the What? preset finds different counts and the details show known values'
   await page.locator('.machine-card .card-open').click();
 
   const stats = page.locator('.statistics .stats');
-  await expect(stats.locator('dt')).toHaveText(['Blocks', 'Dimensions', 'Direction count', 'Movement mode count', 'Movement verified']);
+  await expect(stats.locator('dt')).toHaveText(['Blocks', 'Dimensions', 'Direction count', 'Movement mode count']);
   await expect(stats.locator('dt:has-text("Direction count") + dd')).toHaveText('1');
   await expect(stats.locator('dt:has-text("Movement mode count") + dd')).toHaveText('2');
   await expect(page.locator('.statistics').getByRole('heading', { name: 'Designers' })).toHaveCount(0);
+
+  // every engine is listed, green when it verified the movement and red when it failed to
+  const checks = page.locator('.statistics .engine-check');
+  await expect(checks).toHaveCount(catalog.movement_engines.length);
+  for (const [i, engine] of catalog.movement_engines.entries()) {
+    await expect(checks.nth(i)).toContainText(engine);
+    await expect(checks.nth(i)).toHaveClass(vertical.verified_movement.includes(engine) ? /verified/ : /failed/);
+  }
 });
 
 test('assumed MCJE version presets include labels up to the selected version', async ({ page, request }) => {

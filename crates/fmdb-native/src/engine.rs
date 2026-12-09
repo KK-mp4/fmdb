@@ -4,18 +4,30 @@
 //!
 //! To add an engine:
 //! 1. write a module with `trial(blocks, trigger, max_ticks, pulse) -> Result<Trial>` (see `mc263_core_tnt`);
-//! 2. add a variant to [`Engine`], put it in [`Engine::ALL`], and give it an id in [`Engine::id`] and a line in
-//!    [`Engine::trial`]. The compiler points at each match that still needs the new variant.
+//! 2. add a variant to [`Engine`], put it in [`Engine::ALL`], and give it an id in [`Engine::id`], a label in
+//!    [`Engine::label`] and a line in [`Engine::trial`]. The compiler points at each match that still needs the new variant.
 use crate::{mc112_core_tnt, mc263_core_tnt, simulation, simulation::Trial};
 use anyhow::{bail, Result};
 use fmdb_core::{Block, Pos};
 use std::{fmt, str::FromStr};
 
+/// Returned (inside an `anyhow::Error`) when an engine cannot run at all on this machine, as opposed to failing on one
+/// machine: a missing binary or a platform the engine's C does not build on. Callers that store results must not treat it
+/// as "this machine failed" (`err.is::<Unavailable>()`).
+#[derive(Debug)]
+pub struct Unavailable(pub String);
+impl fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Unavailable {}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Engine {
     /// The pinned upstream C++ simulator (`vendor/simulator`), the engine the archive uses today.
     Upstream,
-    /// `ai/engines/MC1.12/Core_tnt`, run as a subprocess; build it with its `c/build.sh` first.
+    /// `ai/engines/MC1.12/Core_tnt`, run as a subprocess; `build.rs` compiles its program.
     Mc112CoreTnt,
     /// `ai/engines/MC26.3/Core_tnt`, compiled into fmdb.
     Mc263CoreTnt,
@@ -30,6 +42,15 @@ impl Engine {
             Engine::Upstream => "upstream",
             Engine::Mc112CoreTnt => "MC1.12/Core_tnt",
             Engine::Mc263CoreTnt => "MC26.3/Core_tnt",
+        }
+    }
+
+    /// Name shown with a machine's verified movement (website and database): game version, then who wrote the engine.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Engine::Upstream => "Java 1.12.2 (Xcom C++)",
+            Engine::Mc112CoreTnt => "Java 1.12.2 (dryhb C)",
+            Engine::Mc263CoreTnt => "Java 26.3 (dryhb C)",
         }
     }
 

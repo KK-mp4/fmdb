@@ -123,7 +123,6 @@ fn field_type(kind: Kind, field: &str) -> Result<FieldType> {
             | "original_filename"
             | "original_format"
             | "original_sha256"
-            | "simulation_version"
             | "assumed_mcje_version_support",
         ) => Text,
         (Kind::Machine, "designers") => Collection(Kind::Designer),

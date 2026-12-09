@@ -155,29 +155,41 @@ uses Nucleation's complete vanilla flattening tables after bounded validation,
 preserving observers, slime, rails, trapdoors, and piston metadata. Unknown legacy
 IDs never silently become stone or air.
 
-## Alternative simulation engines
+## Movement verification by several engines
 
-Besides the pinned upstream simulator, `ai/engines/` holds two C engines of Minecraft piston machines, copied unchanged from
-the Ultimate_Model project: `MC1.12/Core_tnt` (Java 1.12.2 rules) and `MC26.3/Core_tnt` (26.3 rules). Each has its own
-`README.md` with its blocks, input format and limits. fmdb does not edit them; the translation from fmdb blocks lives in Rust.
+A machine's movement modes come from the pinned upstream simulator (Java 1.12.2, X-com's C++). Each machine is also checked
+against two C engines of Minecraft piston machines from the Ultimate_Model project, copied unchanged into `ai/engines/`:
+`MC1.12/Core_tnt` (1.12.2 rules) and `MC26.3/Core_tnt` (26.3 rules). Each engine folder has a `README.md` with its blocks, input
+format and limits. fmdb never edits them; the translation from fmdb blocks lives in Rust.
+
+An engine **verifies** a machine when, for every stored movement mode, some natural activation of a piston or observer makes
+that engine find a moving cycle with the same shift and period, and the cycle contains the machine's original material (the
+same rule upstream applies). The result is a list of engine labels stored with the machine (`verified_movement`; the upstream
+simulator is always in it), and the machine page lists every engine as **Verified** (green) or **Failed to verify** (red). A
+red engine is information, not an import error. It means that engine could not reproduce the movement: it may not support
+a block, may overflow its fixed world, may reach an out-of-scope event, or may behave differently. Only natural activation
+is checked, so a machine that moves only under upstream's starting power pulse stays red.
+
+**Adding a machine to the catalog needs no extra step.** `fmdb import catalog` runs the checks for every new or changed machine
+(`imported #12: ... verified by <labels>`), `fmdb verify catalog` recomputes them and fails if the stored list differs, and CI
+runs it. Both C engines are compiled by `cargo build` (GCC or Clang; on MSVC they are unavailable and import fails with a clear
+message). Changing an engine, its mapping or the check changes `engines_revision`, so the next `import` repeats the checks
+(without regenerating thumbnails).
 
 | code | role |
 |---|---|
-| `crates/fmdb-native/src/engine.rs` | `Engine` enum: pick an engine (`Engine::ALL`, `id()`, `FromStr`) and call `engine.trial(blocks, trigger, max_ticks, pulse)`. All engines return the `simulation::Trial` struct. |
-| `crates/fmdb-native/src/mc112_core_tnt.rs` | maps fmdb blocks to the 1.12 engine, runs its `umcases` program and finds the repeating cycle in the trace |
-| `crates/fmdb-native/src/mc263_core_tnt.rs`, `adapters/mc263_core_tnt.c` | maps fmdb blocks to the 26.3 engine; the C file is compiled into fmdb by `build.rs` and calls the engine directly |
+| `crates/fmdb-native/src/engine.rs` | `Engine` enum: pick an engine (`Engine::ALL`, `id()`, `label()`, `FromStr`) and call `engine.trial(blocks, trigger, max_ticks, pulse)`; all return `simulation::Trial`. Adding an engine is one variant plus one module. |
+| `crates/fmdb-native/src/movement_check.rs` | the verification rule above; produces `verified_movement` |
+| `crates/fmdb-native/src/mc112_core_tnt.rs` | maps blocks to the 1.12 engine, runs its program (compiled by `build.rs`) and finds the repeating cycle in the trace |
+| `crates/fmdb-native/src/mc263_core_tnt.rs`, `adapters/mc263_core_tnt.c` | maps blocks to the 26.3 engine; the C file is compiled into fmdb and calls the engine directly |
+| `migrations/007_verified_movement.sql` | `verified_movement` (JSON list of labels) and `engines_revision` columns |
 
-Only natural activation is mapped; the starting power pulse and entities are not. Compare `period` and `shift` across
-engines, not `start`, because each engine numbers ticks its own way. Each module's header documents its mapping and limits.
+Compare engines on a schematic (each prints `(status, start, period, shift)` per piston and observer; `start` is each
+engine's own tick numbering, so compare `period` and `shift`):
 
 ```sh
-sh ai/engines/MC1.12/Core_tnt/c/build.sh        # once, needs gcc; the 26.3 engine needs no extra step
-cargo run --example engines_probe -- catalog/10gt.schematic 400 [engine ...]
+cargo run --release --example engines_probe -- catalog/10gt.schematic 6000 [engine ...]
 ```
-
-The probe runs every engine on each piston and observer of a schematic and prints `(status, start, period, shift)`. The 26.3
-engine needs GCC or Clang and is not built on MSVC targets (its `trial` returns an error there). Nothing in the archive,
-import or `verify` path uses these engines yet.
 
 ## Website and exports
 

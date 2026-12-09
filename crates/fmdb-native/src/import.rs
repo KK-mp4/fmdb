@@ -1,5 +1,5 @@
 use crate::{
-    archive::{pipeline_revision, Archive},
+    archive::{engines_revision, pipeline_revision, Archive},
     prepare::prepare_machine,
     sha256,
 };
@@ -248,6 +248,7 @@ pub fn import_directory(
     let mut report = ImportReport::default();
     let mut seen = BTreeSet::new();
     let revision = pipeline_revision();
+    let engines_revision = engines_revision();
     for path in sources(directory)? {
         let result = (|| -> Result<(String, ImportOutcome)> {
             let original = read_schematic(&path)?;
@@ -263,6 +264,7 @@ pub fn import_directory(
             if let Some(existing) = cached.as_ref().filter(|record| {
                 record.source_path == source_path
                     && record.pipeline_revision == revision
+                    && record.engines_revision.as_deref() == Some(engines_revision.as_str())
                     && record.max_ticks == max_ticks
             }) {
                 let metadata = sidecar.parse()?;
@@ -304,13 +306,15 @@ pub fn import_directory(
                 &thumbnail,
                 max_ticks,
                 &revision,
+                &engines_revision,
                 Some(&metadata_sha256),
             )?;
             eprintln!(
-                "imported #{id}: {} ({} blocks, {} movement modes)",
+                "imported #{id}: {} ({} blocks, {} movement modes, verified by {})",
                 path.display(),
                 prepared.blocks.len(),
-                prepared.modes.len()
+                prepared.modes.len(),
+                prepared.verified_movement.join(", ")
             );
             Ok((hash, ImportOutcome::Imported))
         })();
@@ -339,6 +343,7 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
     let catalog = archive.catalog()?;
     let mut matched = BTreeSet::new();
     let revision = pipeline_revision();
+    let engines_revision = engines_revision();
     for path in sources(directory)? {
         let bytes = read_schematic(&path)?;
         let hash = sha256(&bytes);
@@ -374,6 +379,11 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
             path.display()
         );
         ensure!(
+            blobs.engines_revision.as_deref() == Some(engines_revision.as_str()),
+            "movement engines changed; reimport {}",
+            path.display()
+        );
+        ensure!(
             machine.name == prepared.name
                 && machine.original_filename == prepared.original_filename
                 && machine.original_format == prepared.original_format,
@@ -402,6 +412,12 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
         ensure!(
             machine.block_palette == prepared.palette && machine.movement_modes == prepared.modes,
             "computed statistics mismatch"
+        );
+        ensure!(
+            machine.verified_movement == prepared.verified_movement,
+            "verified movement mismatch: stored {:?}, computed {:?}",
+            machine.verified_movement,
+            prepared.verified_movement
         );
         ensure!(
             machine.assumed_mcje_version_support == Some(prepared.assumed_mcje_version_support),

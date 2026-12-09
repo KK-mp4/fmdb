@@ -19,13 +19,67 @@ typedef struct {
     int32_t gt;     /* game tick counter when the outcome was decided (1 = after the trigger tick) */
     int32_t start;  /* gt of the earlier snapshot the state repeated (250 and 251 only) */
     int32_t x, y, z; /* translation between the two snapshots (250 and 251 only) */
+    int32_t complete; /* 250 only: some snapshot of the cycle holds the machine's original material (see mc263_body) */
     char error[256];
 } FmdbMc263Trial;
 
-/* um_classify (umrun.h) with the two extra outputs. Any change here must stay in step with that function. */
-static int mc263_classify(St *s, int tmax, volatile int *n, int *start, P3 *shift) {
+/* The machine's body as upstream's bodySignature defines it, so a moving cycle only counts when the machine itself survives:
+   a hash over every block, ignoring operating state (extended, powered, open, lit), skipping piston heads, and counting the
+   block a moving piston carries. */
+static uint64_t mc263_fnv(uint64_t h, const char *s, size_t n) {
+    for (size_t i = 0; i < n; i++) h = (h ^ (uint8_t)s[i]) * 1099511628211ull;
+    return h;
+}
+static uint64_t mc263_block_hash(const char *str) {
+    static const struct { const char *block, *keys; } ignored[] = {
+        {"piston", ",extended,"}, {"sticky_piston", ",extended,"}, {"observer", ",powered,"}, {"powered_rail", ",powered,"},
+        {"activator_rail", ",powered,"}, {"detector_rail", ",powered,"}, {"iron_trapdoor", ",open,powered,"},
+        {"oak_fence_gate", ",open,powered,"}, {"redstone_lamp", ",lit,"}};
+    const char *bracket = strchr(str, '[');
+    size_t name_len = bracket ? (size_t)(bracket - str) : strlen(str);
+    const char *drop = "";
+    for (size_t i = 0; i < sizeof ignored / sizeof *ignored; i++)
+        if (strlen(ignored[i].block) == name_len && !strncmp(ignored[i].block, str, name_len)) drop = ignored[i].keys;
+    uint64_t h = mc263_fnv(14695981039346656037ull, str, name_len);
+    if (!bracket) return h;
+    for (const char *p = bracket + 1; *p && *p != ']';) {
+        const char *end = p;
+        while (*end && *end != ',' && *end != ']') end++;
+        const char *eq = memchr(p, '=', (size_t)(end - p));
+        char key[40];
+        size_t key_len = eq ? (size_t)(eq - p) : (size_t)(end - p);
+        if (key_len < sizeof key - 2) {
+            key[0] = ','; memcpy(key + 1, p, key_len); key[key_len + 1] = ','; key[key_len + 2] = 0;
+            if (!strstr(drop, key)) h = mc263_fnv(h, p, (size_t)(end - p) + 1);
+        }
+        p = *end == ',' ? end + 1 : end;
+    }
+    return h;
+}
+static uint64_t mc263_body(St *s) {
+    uint64_t sum = 0;
+    for (int i = 0; i < s->ntl; i++) {
+        int ci = s->tlist[i];
+        BS bs = s->cell[ci].bs;
+        if (isAirB(bs)) continue;
+        if (TY(bs) == T_MOVING) {
+            int id = s->cell[ci].be;
+            if (id < 0 || s->bes[id].removed) continue;
+            bs = s->bes[id].moved;
+        }
+        if (isAirB(bs) || TY(bs) == T_HEAD || TY(bs) == T_MOVING) continue;
+        char text[128];
+        bsStr(bs, text);
+        sum += mc263_block_hash(text);
+    }
+    return sum;
+}
+
+/* um_classify (umrun.h) with the extra outputs. Any change here must stay in step with that function. */
+static int mc263_classify(St *s, int tmax, volatile int *n, uint64_t original, int *start, P3 *shift, int *complete) {
     static Snap hist[1024];
     static int hist_gt[1024];
+    static char hist_body[1024];
     int nh = 0;
     cuse = tuse = euse = 0;
     for (int it = 0; it < tmax; it++) {
@@ -36,6 +90,8 @@ static int mc263_classify(St *s, int tmax, volatile int *n, int *start, P3 *shif
             for (int i = 0; i < nh; i++) {
                 if (hist[i].h != a.h || !snapEq(&a, &hist[i])) continue;
                 *start = hist_gt[i];
+                *complete = 0;
+                for (int j = i; j < nh; j++) *complete |= hist_body[j];
                 shift->x = a.base.x - hist[i].base.x;
                 shift->y = a.base.y - hist[i].base.y;
                 shift->z = a.base.z - hist[i].base.z;
@@ -44,6 +100,7 @@ static int mc263_classify(St *s, int tmax, volatile int *n, int *start, P3 *shif
             if (nh >= 1024) return 254;
             cuse += a.nc; tuse += a.nt; euse += a.ne;
             hist_gt[nh] = *n;
+            hist_body[nh] = mc263_body(s) == original;
             hist[nh++] = a;
         }
         serverTick(s, NF);
@@ -80,18 +137,20 @@ void fmdb_mc263_trial(const char *start_lines, int32_t kind, int32_t tx, int32_t
     startBounds(init, ni, &trig, 1, mn, mx);
     St *s = ST;
     volatile int n = 1;
-    int start = 0;
+    int start = 0, complete = 0;
     P3 shift = {0, 0, 0};
+    uint64_t original = 0;
     int code = setjmp(s->jb);
     if (!code) {
         um_reset(s, (mn[0] + mx[0]) / 2 - BX / 2, (mn[1] + mx[1]) / 2 - BY / 2, (mn[2] + mx[2]) / 2 - BZ / 2);
         for (int i = 0; i < ni; i++) { Pos q = toIx(s, init[i].p); if (cget(s, q)->bs == AIR) writeCell(s, q, init[i].b); }
+        original = mc263_body(s);
         Pos t = toIx(s, trig.p);
         if (kind == 0) addAndRun(s, NF, uSimple(t, T_AIR)); else scheduleTick(s, t, T_OBS, 2);
         serverTick(s, NF);
-        code = mc263_classify(s, (int)max_ticks, &n, &start, &shift);
+        code = mc263_classify(s, (int)max_ticks, &n, original, &start, &shift, &complete);
     }
-    r->code = code; r->gt = n; r->start = start; r->x = shift.x; r->y = shift.y; r->z = shift.z;
+    r->code = code; r->gt = n; r->start = start; r->complete = complete; r->x = shift.x; r->y = shift.y; r->z = shift.z;
     if (code == 253) snprintf(r->error, sizeof r->error, "out of the engine's scope");
     if (code == 254) snprintf(r->error, sizeof r->error, "engine box or capacity overflow");
 }

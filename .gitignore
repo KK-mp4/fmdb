@@ -15,5 +15,3 @@
 data/*
 !data/fmdb.sqlite3
 
-# built engine binaries (ai/engines/*/*/c/build.sh)
-/ai/engines/**/c/umcases

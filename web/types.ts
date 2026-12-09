@@ -25,11 +25,13 @@ export interface Machine {
   direction_count: number; movement_mode_count: number;
   minimal_push_limit?: number | null;
   thumbnail_url: string; viewer_url: string; original_url: string; exports: ExportCapability[];
-  /** Labels of the engines that reproduce this machine's movement; the others (see Catalog.movement_engines) failed to. */
-  verified_movement: string[];
+  /** Per stat id (Catalog.stats): labels of the engines that confirm this machine's value; the other engines of the stat failed to. */
+  verified: Record<string, string[]>;
 }
+/** A verified stat and the engines that compute it (every engine for a cross-engine stat, one source for a static one). */
+export interface StatInfo { id: string; label: string; engines: string[] }
 export interface TimelineEvent {
   title: string; occurred_at: number; date_precision: 'day' | 'minute' | 'second';
   description: string | null; source_url: string | null;
 }
-export interface Catalog { schema_version: number; machines: Machine[]; designers: Designer[]; movement_engines: string[]; timeline_events?: TimelineEvent[] }
+export interface Catalog { schema_version: number; machines: Machine[]; designers: Designer[]; stats: StatInfo[]; timeline_events?: TimelineEvent[] }

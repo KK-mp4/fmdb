@@ -26,7 +26,8 @@
 //!    - 252 (undecided at the budget), 253 (out of scope) and 254 (box or capacity overflow) are errors.
 //!
 //! Ticks count from the trigger tick as 1, so they are not the same numbers as `simulation` or `mc112_core_tnt` report.
-//! `pinhole_size` and `minimal_push_limit` are 0: the engine does not provide them.
+//! `minimal_push_limit` is the most blocks one piston move carried during the run (the adapter counts them, see
+//! `mc263_tick`). `pinhole_size` is left 0 here; `Engine::trial` fills it from the shift for every engine.
 //!
 //! # Input mapping
 //! - Plain `stone` and `cyan_terracotta` become the engine's one inert solid (`sandstone`); every glazed terracotta becomes its
@@ -135,6 +136,7 @@ mod native {
         y: i32,
         z: i32,
         complete: i32,
+        push: i32,
         error: [c_char; 256],
     }
     extern "C" {
@@ -146,7 +148,7 @@ mod native {
 
     pub fn run(start: String, kind: i32, trigger: Pos, max_ticks: u32) -> Result<Trial> {
         let start = CString::new(start)?;
-        let mut out = NativeTrial { code: 0, gt: 0, start: 0, x: 0, y: 0, z: 0, complete: 0, error: [0; 256] };
+        let mut out = NativeTrial { code: 0, gt: 0, start: 0, x: 0, y: 0, z: 0, complete: 0, push: 0, error: [0; 256] };
         {
             let _guard = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
             unsafe { fmdb_mc263_trial(start.as_ptr(), kind, trigger.x, trigger.y, trigger.z, max_ticks, &mut out) };
@@ -161,7 +163,7 @@ mod native {
                 period: (out.gt - out.start) as u32,
                 shift,
                 pinhole_size: 0,
-                minimal_push_limit: 0,
+                minimal_push_limit: out.push as u32,
             }),
             0..=240 => Ok(Trial {
                 status: 0,
@@ -170,7 +172,7 @@ mod native {
                 period: 1,
                 shift: Pos::new(0, 0, 0),
                 pinhole_size: 0,
-                minimal_push_limit: 0,
+                minimal_push_limit: out.push as u32,
             }),
             252 => bail!("tick budget exhausted after {max_ticks} ticks without a repeated state"),
             code => {

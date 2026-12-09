@@ -75,19 +75,24 @@ fn main() {
     }
 }
 
-/// MC1.12/Core_tnt is driven as a program: compile its own `drv_cases.c` unchanged into `OUT_DIR` with a 192^3 box (the
-/// engine's `build.sh` uses 96^3) and tell the crate where it is (`FMDB_UMCASES_MC112`).
+/// MC1.12/Core_tnt is driven as a program: compile fmdb's `adapters/mc112_core_tnt.c` (the engine's driver plus a push
+/// counter, engine files included unchanged) into `OUT_DIR` with a 192^3 box (the engine's `build.sh` uses 96^3) and tell the
+/// crate where it is (`FMDB_UMCASES_MC112`).
 fn build_mc112_program(root: &std::path::Path) {
     let engine = root.join("ai/engines/MC1.12/Core_tnt/c");
+    let adapter = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("adapters/mc112_core_tnt.c");
     println!("cargo:rerun-if-changed={}", engine.display());
+    println!("cargo:rerun-if-changed={}", adapter.display());
     let program = PathBuf::from(env::var("OUT_DIR").unwrap()).join("umcases_mc112");
     let compiler = cc::Build::new().get_compiler();
     let mut command = compiler.to_command();
     command
         .args(["-O2", "-ffp-contract=off", "-w", "-DBX=192", "-DBY=192", "-DBZ=192"])
+        .arg("-I")
+        .arg(&engine)
         .arg("-o")
         .arg(&program)
-        .arg(engine.join("drv_cases.c"))
+        .arg(&adapter)
         .arg("-lm");
     let status = command.status().expect("run the C compiler for MC1.12/Core_tnt");
     assert!(status.success(), "compiling MC1.12/Core_tnt failed");

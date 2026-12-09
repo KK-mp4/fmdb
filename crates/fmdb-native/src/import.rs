@@ -310,11 +310,11 @@ pub fn import_directory(
                 Some(&metadata_sha256),
             )?;
             eprintln!(
-                "imported #{id}: {} ({} blocks, {} movement modes, verified by {})",
+                "imported #{id}: {} ({} blocks, {} movement modes, verified: {})",
                 path.display(),
                 prepared.blocks.len(),
                 prepared.modes.len(),
-                prepared.verified_movement.join(", ")
+                crate::stats::summary(&prepared.verified)
             );
             Ok((hash, ImportOutcome::Imported))
         })();
@@ -414,10 +414,10 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
             "computed statistics mismatch"
         );
         ensure!(
-            machine.verified_movement == prepared.verified_movement,
-            "verified movement mismatch: stored {:?}, computed {:?}",
-            machine.verified_movement,
-            prepared.verified_movement
+            machine.verified == prepared.verified,
+            "verified stats mismatch: stored {:?}, computed {:?}",
+            machine.verified,
+            prepared.verified
         );
         ensure!(
             machine.assumed_mcje_version_support == Some(prepared.assumed_mcje_version_support),

@@ -4,7 +4,7 @@ pub mod export;
 pub mod import;
 pub mod mc112_core_tnt;
 pub mod mc263_core_tnt;
-pub mod movement_check;
+pub mod stats;
 mod prepare;
 pub mod schematic;
 pub mod simulation;

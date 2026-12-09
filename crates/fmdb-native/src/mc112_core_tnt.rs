@@ -6,7 +6,8 @@
 //!
 //! # What the engine is
 //! A C transcription of the vanilla 1.12.2 server code (pistons, observers, rails, TNT, ...). It is driven as a
-//! subprocess, `umcases start.txt trigger.txt maxTicks`, and prints a text trace of the world after every tick:
+//! subprocess, `umcases start.txt trigger.txt maxTicks` (fmdb's `adapters/mc112_core_tnt.c`: the engine's driver, plus the push
+//! counter), and prints a text trace of the world after every tick:
 //!
 //! ```text
 //! T <tick>                       start of a tick (tick 0 = the state before the first tick)
@@ -14,6 +15,7 @@
 //! L x y z <tile entity>          tickable tile entity
 //! K x y z <block> <time> <prio>  pending scheduled tick; <time> is ABSOLUTE world time
 //! E ...                          entity (not supported here)
+//! P <n>                          (fmdb's driver only) before a `T` line: the most blocks one piston move carried in that tick
 //! ABORT 253|254 at tick N ...    253 = out of scope for the engine, 254 = box or capacity overflow
 //! ```
 //!
@@ -30,7 +32,8 @@
 //!
 //! The result is the same [`Trial`] struct that `simulation` returns for the upstream C++ simulator, so callers can
 //! compare the two. Only statuses 0 and 1 are produced; a spent tick budget or an engine abort is an error, as in
-//! `simulation`. `pinhole_size` and `minimal_push_limit` are always 0 here: the engine does not provide them.
+//! `simulation`. `minimal_push_limit` is the largest `P` value up to the end of the cycle (see the next section);
+//! `pinhole_size` is left 0 here and filled from the shift by `Engine::trial` for every engine.
 //!
 //! # Input mapping
 //! - Plain `stone` and `cyan_terracotta` become the engine's one inert solid (`sandstone`); every glazed terracotta
@@ -54,7 +57,7 @@
 //! - Results are not guaranteed to equal the upstream simulator: on the catalog the engine agreed with it on most trials
 //!   and differed on some observer triggers.
 //!
-//! The engine program (`umcases`) is compiled from `ai/engines/MC1.12/Core_tnt/c/drv_cases.c` by `build.rs` (GCC or Clang;
+//! The engine program (`umcases`) is compiled from `adapters/mc112_core_tnt.c` (which includes the engine's `drv_cases.c`) by `build.rs` (GCC or Clang;
 //! not on MSVC, where the engine is unavailable). Compare with the other engines:
 //! `cargo run --example engines_probe -- <schematic> [maxTicks]`.
 use crate::{engine::Unavailable, simulation::Trial};
@@ -289,6 +292,8 @@ fn analyse(trace: &str, sentinels: &[(i32, i32, i32); 2], pulse: Option<(i32, i3
     };
     let mut started = false;
     let mut aborted = None;
+    let mut pushes: Vec<u32> = Vec::new(); // most blocks one piston move carried in each tick (`P` lines)
+    let mut pending_push = 0;
     for line in trace.lines() {
         let (head, rest) = line.split_once(' ').unwrap_or((line, ""));
         match head {
@@ -297,7 +302,9 @@ fn analyse(trace: &str, sentinels: &[(i32, i32, i32); 2], pulse: Option<(i32, i3
                     flush(&mut cur, &mut ticks);
                 }
                 started = true;
+                pushes.push(std::mem::take(&mut pending_push));
             }
+            "P" => pending_push = rest.trim().parse()?,
             "B" | "K" | "L" => {
                 let mut it = rest.splitn(4, ' ');
                 let mut c = [0i32; 3];
@@ -338,7 +345,7 @@ fn analyse(trace: &str, sentinels: &[(i32, i32, i32); 2], pulse: Option<(i32, i3
                 period: (t - s) as u32,
                 shift,
                 pinhole_size: 0,
-                minimal_push_limit: 0,
+                minimal_push_limit: pushes[..=t].iter().copied().max().unwrap_or(0),
             }));
         }
         seen.insert(lines.as_slice(), t);

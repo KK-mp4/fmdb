@@ -4,7 +4,7 @@ use fmdb_core::{Catalog, Designer, Machine};
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use std::{collections::BTreeMap, path::Path};
 
-const SCHEMA_VERSION: i32 = 7;
+const SCHEMA_VERSION: i32 = 8;
 
 pub struct Archive {
     pub connection: Connection,
@@ -80,23 +80,28 @@ pub fn pipeline_revision() -> String {
     ) {
         return "3a9edd17bdac16045ec78b88868e3bee5a5bbb9409a962ae96271cd0c062f2f4".into();
     }
-    // Only added the verified-movement fields to model.rs and prepare.rs (engine results are tracked by
-    // `engines_revision`); nothing simulated or rendered changed, so thumbnails stay valid.
-    if revision == "e72c45989e70cc59b997fa5cc252989b0cb998662ecacd72cbcdb623e17bc8ec" {
+    // Only added verification fields to model.rs and prepare.rs (engine results are tracked by `engines_revision`);
+    // nothing simulated or rendered changed, so thumbnails stay valid.
+    if matches!(
+        revision.as_str(),
+        "e72c45989e70cc59b997fa5cc252989b0cb998662ecacd72cbcdb623e17bc8ec"
+            | "cf2d6fc481851f8622e01315cfcbca3576db9a7f08bdf6c893398763fd71d71b"
+    ) {
         return "49d5d5fdf0d940c61ccc8c52da8330f18425fc0372fd87e165c98b2562f567c6".into();
     }
     revision
 }
 
-/// Hash of everything that decides `verified_movement`: the engines, fmdb's mapping to them and the check itself. It is kept
+/// Hash of everything that decides `verified`: the engines, fmdb's mapping to them and the check itself. It is kept
 /// apart from `pipeline_revision` because changing an engine must repeat the verification but not regenerate thumbnails.
 pub fn engines_revision() -> String {
     let mut content = Vec::new();
     for bytes in [
         include_bytes!("engine.rs").as_slice(),
-        include_bytes!("movement_check.rs").as_slice(),
+        include_bytes!("stats.rs").as_slice(),
         include_bytes!("mc112_core_tnt.rs").as_slice(),
         include_bytes!("mc263_core_tnt.rs").as_slice(),
+        include_bytes!("../adapters/mc112_core_tnt.c").as_slice(),
         include_bytes!("../adapters/mc263_core_tnt.c").as_slice(),
         include_bytes!("../build.rs").as_slice(),
         include_bytes!("../../../ai/engines/MC1.12/Core_tnt/c/drv_cases.c").as_slice(),
@@ -173,6 +178,9 @@ impl Archive {
         }
         if version < 7 {
             tx.execute_batch(include_str!("../../../migrations/007_verified_movement.sql"))?;
+        }
+        if version < 8 {
+            tx.execute_batch(include_str!("../../../migrations/008_verified_stats.sql"))?;
         }
         tx.commit()?;
         Ok(Self {
@@ -300,7 +308,7 @@ impl Archive {
         tx.execute("INSERT INTO flying_machines(name,original_filename,original_format,original_sha256,source_path,source_data_version,
             original_file,ir,isometric,viewer,designers,creation_date,source_url,block_palette,movement_modes,size_x,size_y,size_z,
             block_count,metadata_json,pipeline_revision,max_ticks,assumed_mcje_version_support,metadata_sha256,
-            verified_movement,engines_revision)
+            verified,engines_revision)
             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,jsonb(?11),?12,?13,jsonb(?14),jsonb(?15),?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26)
             ON CONFLICT(original_sha256) DO UPDATE SET name=excluded.name,original_filename=excluded.original_filename,
             original_format=excluded.original_format,source_path=excluded.source_path,source_data_version=excluded.source_data_version,
@@ -309,12 +317,12 @@ impl Archive {
             movement_modes=excluded.movement_modes,size_x=excluded.size_x,size_y=excluded.size_y,size_z=excluded.size_z,
             block_count=excluded.block_count,metadata_json=excluded.metadata_json,pipeline_revision=excluded.pipeline_revision,max_ticks=excluded.max_ticks,
             assumed_mcje_version_support=excluded.assumed_mcje_version_support,metadata_sha256=excluded.metadata_sha256,
-            verified_movement=excluded.verified_movement,engines_revision=excluded.engines_revision",
+            verified=excluded.verified,engines_revision=excluded.engines_revision",
             params![p.name,p.original_filename,p.original_format,p.original_sha256,p.source_path,p.source_data_version,p.original,p.ir,webp,p.viewer,
                 store_designer_ids(&tx, &p.metadata)?,p.metadata.timestamp()?,p.metadata.source_url,serde_json::to_string(&p.palette)?,
                 serde_json::to_string(&p.modes)?,p.dimensions[0],p.dimensions[1],p.dimensions[2],p.blocks.len() as u32,
                 serde_json::to_string(&p.metadata)?,revision,max_ticks,p.assumed_mcje_version_support.as_str(),metadata_sha256,
-                serde_json::to_string(&p.verified_movement)?,engines_revision])?;
+                serde_json::to_string(&p.verified)?,engines_revision])?;
         let id = tx.query_row(
             "SELECT id FROM flying_machines WHERE original_sha256=?1",
             [&p.original_sha256],
@@ -331,10 +339,10 @@ impl Archive {
             "NULL"
         };
         let designer_column = designer_storage_name(self.schema_version);
-        let verified_movement = if self.schema_version >= 7 {
-            "COALESCE(verified_movement,'[]')"
-        } else {
-            "'[]'"
+        let verified = match self.schema_version {
+            8.. => "COALESCE(verified,'{}')",
+            7 => "json_object('movement_modes',json(COALESCE(verified_movement,'[]')))",
+            _ => "'{}'",
         };
         let mut statement=self.connection.prepare(&format!("SELECT json_object('id',id,'name',name,'original_filename',original_filename,
             'original_format',original_format,'original_sha256',original_sha256,'source_data_version',source_data_version,
@@ -342,11 +350,11 @@ impl Archive {
             'creation_date',creation_date,'source_url',source_url,'designers',json('[]'),
             'size_x',size_x,'size_y',size_y,'size_z',size_z,'block_count',block_count,
             'block_palette',json(block_palette),'movement_modes',json(movement_modes),
-            'thumbnail_url','','viewer_url','','original_url','','exports',json('[]'),'verified_movement',json({verified_movement})),json({designer_column})
+            'thumbnail_url','','viewer_url','','original_url','','exports',json('[]'),'verified',json({verified})),json({designer_column})
             FROM flying_machines ORDER BY id"))?;
         let mut catalog = Catalog {
             designers: self.designers()?,
-            movement_engines: crate::engine::Engine::ALL.map(|e| e.label().to_owned()).to_vec(),
+            stats: crate::stats::stat_infos(),
             ..Catalog::default()
         };
         let designers: BTreeMap<_, _> = catalog.designers.iter().map(|d| (d.id, d)).collect();

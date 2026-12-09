@@ -20,8 +20,37 @@ typedef struct {
     int32_t start;  /* gt of the earlier snapshot the state repeated (250 and 251 only) */
     int32_t x, y, z; /* translation between the two snapshots (250 and 251 only) */
     int32_t complete; /* 250 only: some snapshot of the cycle holds the machine's original material (see mc263_body) */
+    int32_t push;     /* most blocks moved by one piston push or pull during the run (see mc263_tick) */
     char error[256];
 } FmdbMc263Trial;
+
+/* Push measurement. Upstream reports the largest number of blocks one piston move carried ("minimal push limit": the push
+   limit the machine needs). The engine does not report it, so this file runs serverTick's phases itself (same order, same
+   calls) with a block-event loop that counts, after every event, the moving blocks that event created. The piston's own
+   head or arm entity (source) is not a pushed block. */
+static int mc263_push;
+static void mc263_count_moved(St *s, int before) {
+    int moved = 0;
+    for (int i = before; i < s->nbes; i++) moved += !s->bes[i].source;
+    if (moved > mc263_push) mc263_push = moved;
+}
+static void mc263_tick(St *s, int n) {
+    s->handling = 1; s->gameTime++;
+    blockTicksPhase(s, n);
+    for (int budget = n; s->nev > 0;) {   /* runBlockEvents */
+        if (budget-- == 0) OOS(s);
+        BEvent e = s->ev[0];
+        memmove(s->ev, s->ev + 1, sizeof(BEvent) * (s->nev - 1)); s->nev--;
+        BS st = get(s, e.pos);
+        int before = s->nbes;
+        if (btype(st) == e.type) triggerEvent(s, budget, st, e.pos, e.b0, e.b1);
+        mc263_count_moved(s, before);
+    }
+    s->handling = 0;
+    if (s->nent) entityPhase(s, n);
+    tickBlockEntities(s, n);
+    if (s->nent != s->nlive) entCompact(s);
+}
 
 /* The machine's body as upstream's bodySignature defines it, so a moving cycle only counts when the machine itself survives:
    a hash over every block, ignoring operating state (extended, powered, open, lit), skipping piston heads, and counting the
@@ -103,7 +132,7 @@ static int mc263_classify(St *s, int tmax, volatile int *n, uint64_t original, i
             hist_body[nh] = mc263_body(s) == original;
             hist[nh++] = a;
         }
-        serverTick(s, NF);
+        mc263_tick(s, NF);
         *n = *n + 1;
     }
     return 252;
@@ -122,6 +151,7 @@ void fmdb_mc263_trial(const char *start_lines, int32_t kind, int32_t tx, int32_t
     }
     NF = 100000;  /* engine fuel of the generic run (umcases), not the 64 of the brute-force searches */
     NINITE = 0;
+    mc263_push = 0;
     static PB init[100000];
     int ni = 0;
     char *copy = strdup(start_lines);
@@ -154,13 +184,15 @@ void fmdb_mc263_trial(const char *start_lines, int32_t kind, int32_t tx, int32_t
             BS st = get(s, t);
             if (TY(st) != T_PISTON) { r->code = 254; snprintf(r->error, sizeof r->error, "pulse trigger is not a piston"); return; }
             int sticky = B2(st), dir = FA(st);
+            int before = s->nbes;
             if (moveBlocks(s, NF, t, dir, sticky, 1)) setBlock(s, NF, t, PISTON(sticky, dir, 1), 67, 512);
+            mc263_count_moved(s, before);
         }
-        serverTick(s, NF);
+        mc263_tick(s, NF);
         if (kind == 2) { BS st = get(s, t); if (TY(st) == T_PISTON) checkIfExtend(s, NF, t, st); }
         code = mc263_classify(s, (int)max_ticks, &n, original, &start, &shift, &complete);
     }
-    r->code = code; r->gt = n; r->start = start; r->complete = complete; r->x = shift.x; r->y = shift.y; r->z = shift.z;
+    r->code = code; r->gt = n; r->start = start; r->complete = complete; r->push = mc263_push; r->x = shift.x; r->y = shift.y; r->z = shift.z;
     if (code == 253) snprintf(r->error, sizeof r->error, "out of the engine's scope");
     if (code == 254) snprintf(r->error, sizeof r->error, "engine box or capacity overflow");
 }

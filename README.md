@@ -155,38 +155,62 @@ uses Nucleation's complete vanilla flattening tables after bounded validation,
 preserving observers, slime, rails, trapdoors, and piston metadata. Unknown legacy
 IDs never silently become stone or air.
 
-## Movement verification by several engines
+## Verified stats and simulation engines
 
-A machine's movement modes come from the pinned upstream simulator (Java 1.12.2, X-com's C++). Each machine is also checked
-against two C engines of Minecraft piston machines from the Ultimate_Model project, copied unchanged into `ai/engines/`:
-`MC1.12/Core_tnt` (1.12.2 rules) and `MC26.3/Core_tnt` (26.3 rules). Each engine folder has a `README.md` with its blocks, input
-format and limits. fmdb never edits them; the translation from fmdb blocks lives in Rust.
+A machine's movement modes, minimal push limit and pinhole size come from the pinned upstream simulator (Java 1.12.2, X-com's
+C++). Each machine is also checked against two C engines of Minecraft piston machines from the Ultimate_Model project, copied
+unchanged into `ai/engines/`: `MC1.12/Core_tnt` (1.12.2 rules) and `MC26.3/Core_tnt` (26.3 rules). Each engine folder has a
+`README.md` with its blocks, input format and limits. fmdb never edits them; the translation from fmdb blocks lives in Rust
+and in two small C files in `crates/fmdb-native/adapters/`.
 
-An engine **verifies** a machine when, for every stored movement mode, some activation (a natural update of a piston or observer, or upstream's starting power pulse on a piston) makes
-that engine find a moving cycle with the same shift and period, and the cycle contains the machine's original material (the
-same rule upstream applies). The result is a list of engine labels stored with the machine (`verified_movement`; the upstream
-simulator is always in it), and the machine page lists every engine as **Verified** (green) or **Failed to verify** (red). A
-red engine is information, not an import error. It means that engine could not reproduce the movement: it may not support
-a block, may overflow its fixed world, may reach an out-of-scope event, or may behave differently. The pulse is
-mapped per engine: 26.3 extends the piston with the engine's own extend step and then lets it settle on real power; 1.12 uses
-the engine's `pulse` trigger, a redstone block in a free cell beside the piston.
+There are two kinds of stat (`crates/fmdb-native/src/stats.rs`, list `STATS`):
 
-**Adding a machine to the catalog needs no extra step.** `fmdb import catalog` runs the checks for every new or changed machine
-(`imported #12: ... verified by <labels>`), `fmdb verify catalog` recomputes them and fails if the stored list differs, and CI
-runs it. Both C engines are compiled by `cargo build` (GCC or Clang; on MSVC they are unavailable and import fails with a clear
-message). Changing an engine, its mapping or the check changes `engines_revision`, so the next `import` repeats the checks
-(without regenerating thumbnails).
+- **Cross-engine stats** are measured by every engine and compared with the stored value: *movement modes*, *minimal push
+  limit* and *pinhole size*. A new one is one line: an id, a label and a function that says whether what an engine found for a
+  movement mode agrees with the stored mode (`CrossEngineStat::new`). Everything else is shared.
+- **Static stats** are computed once by a fixed source and have no engine to compare with (for example *block count*, computed by
+  fmdb): `StaticStat`.
+
+How an engine is checked: with the machine in its stored orientation, every activation upstream tries is run on the engine (a
+natural update of each piston and observer, and upstream's starting power pulse on each piston). A moving cycle that contains the
+machine's original material (upstream's own rule) is a mode, identified by its shift and period; when several activations give the
+same mode the push limit is the largest. An engine **verifies a stat** when, for every stored mode, it found that mode and the
+stat's function agrees:
+
+| stat | agrees when the engine's value is |
+|---|---|
+| movement modes | found, with the same shift and period |
+| minimal push limit | the same: the most blocks one piston move carried |
+| pinhole size | the same, computed from the blocks and the engine's shift (`simulation::pinhole_size`) |
+
+The result is stored with the machine as `verified`, one list of engine labels per stat (the upstream simulator is always in
+the cross-engine lists), and the machine page lists every engine of every stat as **Verified** (green) or **Failed to verify**
+(red). A red engine is information, not an import error: that engine did not reproduce the value. It may not support a block, may
+overflow its fixed world, may reach an out-of-scope event, or may behave differently (the engines are different Minecraft
+versions' rules, and the 1.12 engine does not follow upstream on a few machines).
+
+The pulse is mapped per engine: 26.3 extends the piston with the engine's own extend step and then lets it settle on real
+power; 1.12 uses the engine's `pulse` trigger, a redstone block in a free cell beside the piston. The push limit is counted by
+the adapters, since the engines do not report it: both run the engine's tick phases with a block-event loop that counts the
+moving blocks each event created.
+
+**Adding a machine to the catalog needs no extra step.** `fmdb import catalog` verifies every new or changed machine
+(`imported #12: ... verified: movement_modes 3/3, minimal_push_limit 3/3, ...`), `fmdb verify catalog` recomputes the results and
+fails if the stored ones differ, and CI runs it. The check runs every activation on both engines, so importing takes about
+15 seconds per machine on this catalog. Both C engines are compiled by `cargo build` (GCC or Clang; on MSVC they are unavailable
+and import fails with a clear message). Changing an engine, its mapping or `stats.rs` changes `engines_revision`, so the next
+`import` repeats the checks (without regenerating thumbnails).
 
 | code | role |
 |---|---|
-| `crates/fmdb-native/src/engine.rs` | `Engine` enum: pick an engine (`Engine::ALL`, `id()`, `label()`, `FromStr`) and call `engine.trial(blocks, trigger, max_ticks, pulse)`; all return `simulation::Trial`. Adding an engine is one variant plus one module. |
-| `crates/fmdb-native/src/movement_check.rs` | the verification rule above; produces `verified_movement` |
-| `crates/fmdb-native/src/mc112_core_tnt.rs` | maps blocks to the 1.12 engine, runs its program (compiled by `build.rs`) and finds the repeating cycle in the trace |
+| `crates/fmdb-native/src/engine.rs` | `Engine` enum: pick an engine (`Engine::ALL`, `id()`, `label()`, `FromStr`) and call `engine.trial(blocks, trigger, max_ticks, pulse)`; all return `simulation::Trial` (cycle, push limit, pinhole). Adding an engine is one variant plus one module. |
+| `crates/fmdb-native/src/stats.rs` | the stats, the cross-engine builder and the verification; produces `verified` |
+| `crates/fmdb-native/src/mc112_core_tnt.rs`, `adapters/mc112_core_tnt.c` | maps blocks to the 1.12 engine, runs its program (the engine's driver plus the push counter, compiled by `build.rs`) and finds the repeating cycle in the trace |
 | `crates/fmdb-native/src/mc263_core_tnt.rs`, `adapters/mc263_core_tnt.c` | maps blocks to the 26.3 engine; the C file is compiled into fmdb and calls the engine directly |
-| `migrations/007_verified_movement.sql` | `verified_movement` (JSON list of labels) and `engines_revision` columns |
+| `migrations/007_verified_movement.sql`, `008_verified_stats.sql` | the `verified` (JSON object, stat id to engine labels) and `engines_revision` columns |
 
-Compare engines on a schematic (each prints `(status, start, period, shift)` per piston and observer; `start` is each
-engine's own tick numbering, so compare `period` and `shift`):
+Compare engines on a schematic (each prints `(status, start, period, shift, minimal push limit)` per piston and observer; `start`
+is each engine's own tick numbering, so compare the rest; set `PULSE=1` for the starting power pulse):
 
 ```sh
 cargo run --release --example engines_probe -- catalog/10gt.schematic 6000 [engine ...]

@@ -255,7 +255,7 @@ fn simulate(
     })
 }
 
-fn pinhole_size(blocks: &[Block], shift: Pos) -> Result<u32> {
+pub fn pinhole_size(blocks: &[Block], shift: Pos) -> Result<u32> {
     let displacement = shift.components().map(i64::from);
     let axis = (0..3).max_by_key(|&i| displacement[i].abs()).unwrap();
     let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);

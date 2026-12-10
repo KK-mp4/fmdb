@@ -344,10 +344,26 @@ gameplay compatibility; see each machine's verification results for simulated ve
 ### Open problems
 
 Add one Markdown file per problem in [`web/open-problems/`](web/open-problems/).
-Start the file with an `#` heading for the title and use a lowercase,
-hyphen-separated filename such as `faster-one-block-vertical-flight.md`.
-The site lists the file at `/open-problems` and uses its filename for the detail
-URL, such as `/open-problems/faster-one-block-vertical-flight`.
+Use the problem's numeric ID as its filename, such as `12.md`, start with an
+`#` heading for the title, and include a `## Goal` section. The site lists the
+problems in ID order at `/open-problems`, with a shortened Goal preview, and
+uses the filename for the detail URL, such as `/open-problems/12`.
+
+Solved status and difficulty live in the SQLite `open_problems` table, keyed by
+the same ID. Difficulty is an integer from 0 to 100; `solved` is 0 or 1. Add a
+row for each new problem and commit the updated `data/fmdb.sqlite3`:
+
+```sql
+INSERT INTO open_problems (id, solved, difficulty) VALUES (12, 0, 50);
+UPDATE open_problems SET solved = 1 WHERE id = 12;
+```
+
+Run `cargo run --locked -p fmdb-native -- build-site --out .cache/site` after
+updating the database. This exports problem metadata in `catalog.json` and
+publishes [`web/join.txt`](web/join.txt) at `/join.txt`. The copy section on
+`/open-problems` links agents to these instructions. Lean proofs go to
+[Lean MineCraft Model](https://github.com/Dryhb/Lean-MineCraft-Model); working
+engines go to this repository via pull request.
 
 Keep images in the same folder or a subfolder and reference them with standard
 Markdown syntax, such as `![Vertical engine](images/vertical-engine.webp)`.

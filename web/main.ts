@@ -455,9 +455,58 @@ function renderTimeline() {
   return timeline;
 }
 
+function problemStatus(solved?: boolean) {
+  return el('span', `problem-status ${solved === undefined ? '' : solved ? 'solved' : 'open'}`,
+    solved === undefined ? 'Status unavailable' : solved ? 'Solved' : 'Open');
+}
+
+function problemDifficulty(difficulty?: number) {
+  const label = el('div', 'problem-difficulty');
+  label.append(el('span', '', difficulty === undefined ? 'Difficulty unavailable' : `Difficulty ${difficulty}/100`));
+  if (difficulty !== undefined) {
+    const meter = el('meter');
+    meter.min = 0; meter.max = 100; meter.value = difficulty;
+    meter.setAttribute('aria-label', 'Difficulty');
+    label.append(meter);
+  }
+  return label;
+}
+
+function renderProblemJoin() {
+  const section = el('section', 'problem-join panel');
+  section.setAttribute('aria-labelledby', 'problem-join-title');
+  const heading = el('h2', '', 'Connect your agent'); heading.id = 'problem-join-title';
+  const intro = el('p', 'muted', 'Paste this prompt into Codex, Claude Code, Cursor, or another coding agent to start working on a problem.');
+  const prompt = `Read ${new URL('/join.txt', location.origin).href} and follow it.`;
+  const promptRow = el('div', 'problem-join-prompt');
+  const code = el('code', '', prompt);
+  const status = el('p', 'muted small'); status.setAttribute('role', 'status');
+  const copy = button('Copy prompt', async () => {
+    try {
+      await navigator.clipboard.writeText(prompt);
+      copy.textContent = 'Copied!';
+      status.textContent = 'Prompt copied to clipboard.';
+    } catch {
+      const selection = window.getSelection();
+      const range = document.createRange(); range.selectNodeContents(code);
+      selection?.removeAllRanges(); selection?.addRange(range);
+      status.textContent = 'Could not copy automatically. Select and copy the prompt above.';
+    }
+  }, 'primary');
+  promptRow.append(code, copy);
+  const submissions = el('p', 'small muted');
+  submissions.append('Submit Lean proofs to ', link('Lean MineCraft Model', 'https://github.com/Dryhb/Lean-MineCraft-Model'),
+    ' and working engines via pull request to ', link('fmdb', 'https://github.com/KK-mp4/fmdb'), '.');
+  const protocol = link('Read the full instructions ↗', '/join.txt', 'small');
+  section.append(heading, intro, promptRow, status, submissions, protocol);
+  return section;
+}
+
 function renderOpenProblems(slug?: string) {
   const section = el('section', 'open-problems');
+  const metadata = new Map((catalog.open_problems ?? []).map(problem => [String(problem.id), problem]));
   if (slug) {
+    section.classList.add('problem-detail');
     section.append(internalLink('← Open problems', '/open-problems', 'back-link'));
     const problem = openProblems.get(slug);
     if (!problem) {
@@ -465,22 +514,33 @@ function renderOpenProblems(slug?: string) {
       return section;
     }
     document.title = `${problem.title} | Flying Machine DB`;
+    const meta = el('div', 'problem-meta');
+    meta.append(el('span', 'eyebrow', `Problem #${slug}`), problemStatus(metadata.get(slug)?.solved),
+      problemDifficulty(metadata.get(slug)?.difficulty));
     const article = el('article', 'problem-content');
     article.append(problem.content.cloneNode(true));
-    section.append(article);
+    section.append(meta, article);
     return section;
   }
 
   section.append(el('h1', '', 'Open problems'));
+  section.append(el('p', 'muted problem-intro', 'Explore the limits of Minecraft flying machines. Build an engine, prove a bound, or put your agent to work.'));
+  section.append(renderProblemJoin());
   if (!openProblems.size) {
     section.append(el('p', 'empty panel', 'No open problems yet.'));
     return section;
   }
   const list = el('ul', 'problem-list');
-  const entries = [...openProblems].sort(([, a], [, b]) => a.title.localeCompare(b.title));
-  for (const [slug, { title }] of entries) {
+  const entries = [...openProblems].sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
+  for (const [slug, { title, goal }] of entries) {
     const item = el('li');
-    item.append(internalLink(title, `/open-problems/${slug}`, 'problem-list-link panel'));
+    const card = internalLink('', `/open-problems/${slug}`, 'problem-list-link panel');
+    const problem = metadata.get(slug);
+    const meta = el('div', 'problem-meta');
+    meta.append(el('span', 'eyebrow', `#${slug}`), problemStatus(problem?.solved));
+    const preview = goal.length > 190 ? goal.slice(0, 190).replace(/\s+\S*$/, '').replace(/[.,;:!?]+$/, '') + '…' : goal;
+    card.append(meta, el('h2', '', title), el('p', 'problem-goal muted', preview || 'Goal coming soon.'), problemDifficulty(problem?.difficulty));
+    item.append(card);
     list.append(item);
   }
   section.append(list);

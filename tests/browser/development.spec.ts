@@ -4,6 +4,21 @@ import { expectMinecart } from './entities';
 import type { SchematicRenderer } from 'schematic-renderer';
 import type { Mesh, MeshStandardMaterial, Object3D, OrthographicCamera } from 'three';
 
+test('open problem document routes and join instructions work in development', async ({ page, request }) => {
+  const response = await page.goto('/open-problems');
+  expect(response?.headers()['content-type']).toContain('text/html');
+  await expect(page.locator('.problem-list-link')).toHaveCount(12);
+  await expect(page.locator('.problem-list-link[href="/open-problems/2"] .problem-status')).toHaveText('Solved');
+  await page.goto('/open-problems/5');
+  await expect(page.getByRole('heading', { name: 'Goal', exact: true })).toBeVisible();
+  await expect.poll(() => page.getByRole('article').getByRole('img').first()
+    .evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  const instructions = await request.get('/join.txt');
+  expect(instructions.ok()).toBe(true);
+  expect(instructions.headers()['content-type']).toContain('text/plain');
+  expect(await instructions.text()).toContain('https://github.com/Dryhb/Lean-MineCraft-Model/pulls');
+});
+
 test('machine 863 renders its saved minecart in the development viewer', async ({ page }) => {
   await expectMinecart(page);
 });

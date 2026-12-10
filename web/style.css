@@ -71,10 +71,33 @@
 
 @media(max-width:760px){.site-nav{gap:4px clamp(8px,2.8vw,20px)}}
 
-.open-problems{max-width:760px}
-.problem-list{list-style:none;margin:20px 0 0;padding:0;display:grid;gap:8px}
-.problem-list-link{display:block;padding:12px 16px;color:var(--text);text-decoration:none;overflow-wrap:anywhere}
-.problem-list-link:hover,.problem-list-link:focus-visible{border-color:var(--accent);color:var(--primary)}
+.open-problems{max-width:1080px}
+.problem-detail{max-width:760px}
+.problem-intro{max-width:65ch;margin-top:12px}
+.problem-join{display:grid;gap:12px;margin:26px 0;padding:24px}
+.problem-join>p:empty{display:none}
+.problem-join-prompt{display:flex;align-items:center;gap:16px;padding:12px;background:var(--background);border:1px solid var(--border);border-radius:6px}
+.problem-join-prompt code{flex:1;min-width:0;overflow-wrap:anywhere;font-size:.9rem;user-select:all}
+.problem-join-prompt button{flex:none}
+.problem-list{list-style:none;margin:24px 0 0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.problem-list-link{display:flex;flex-direction:column;gap:14px;height:100%;padding:20px;color:var(--text);text-decoration:none;overflow-wrap:anywhere;transition:border-color .15s}
+.problem-list-link:hover,.problem-list-link:focus-visible{border-color:var(--accent)}
+.problem-list-link h2{font-size:1.15rem;line-height:1.4}
+.problem-list-link:hover h2{color:var(--primary)}
+.problem-meta{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px}
+.problem-meta>.eyebrow{margin-right:auto}
+.problem-detail>.problem-meta{margin-top:24px}
+.problem-status{padding:2px 9px;border:1px solid var(--border);border-radius:4px;font-size:.75rem;color:var(--muted)}
+.problem-status.open{color:var(--primary);border-color:color-mix(in srgb,var(--primary) 35%,var(--background))}
+.problem-status.solved{color:var(--accent);border-color:var(--secondary);background:color-mix(in srgb,var(--accent) 8%,var(--background))}
+.problem-goal{font-size:.9rem}
+.problem-difficulty{display:flex;align-items:center;gap:12px;font-size:.75rem;color:var(--muted)}
+.problem-list-link>.problem-difficulty{margin-top:auto;padding-top:6px}
+.problem-difficulty meter{width:80px;height:6px;appearance:none;background:var(--border);border:0;border-radius:3px;overflow:hidden}
+.problem-difficulty meter::-webkit-meter-bar{height:6px;background:var(--border);border:0;border-radius:3px}
+.problem-difficulty meter::-webkit-meter-optimum-value{background:var(--primary)}
+.problem-difficulty meter::-moz-meter-bar{background:var(--primary)}
+@media(max-width:650px){.problem-list{grid-template-columns:minmax(0,1fr)}.problem-join{padding:18px}.problem-join-prompt{align-items:stretch;flex-direction:column}.problem-list-link{padding:18px}}
 .problem-content{margin-top:16px;overflow-wrap:anywhere}
 .problem-content>*+*{margin-top:1em}
 .problem-content :is(h2,h3){margin-top:1.5em}

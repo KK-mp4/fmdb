@@ -313,26 +313,85 @@ test('header navigation opens each page, preserves filters, and supports history
 });
 
 test('open problem pages render Markdown and local images after direct navigation', async ({ page }) => {
-  const title = 'Faster one-block vertical flight';
-  const path = '/open-problems/faster-one-block-vertical-flight';
+  const title = 'Establishing a lower bound on the slimeball cost of unidirectional horizontal flying machines';
+  const path = '/open-problems/3';
   await page.goto('/open-problems');
-  await page.getByRole('link', { name: title }).click();
+  await page.locator(`.problem-list-link[href="${path}"]`).click();
   await expect(page).toHaveURL(path);
 
   const article = page.getByRole('article');
   await expect(article.getByRole('heading', { name: title, level: 1 })).toBeVisible();
-  await expect(article.getByRole('heading', { name: 'What to submit', level: 2 })).toBeVisible();
-  await expect(article.getByRole('listitem')).toHaveCount(2);
-  await expect(article.getByRole('link', { name: "Dryhb's vertical engine" })).toHaveAttribute('href', '/?id=21');
+  await expect(article.getByRole('heading', { name: 'Goal', level: 2 })).toBeVisible();
+  await expect(article.getByRole('heading', { name: 'Known upper bound', level: 2 })).toBeVisible();
+  await expect(page.locator('.problem-detail > .problem-meta')).toContainText('Problem #3');
+  await expect(page.locator('.problem-detail > .problem-meta')).toContainText('Difficulty 80/100');
   await page.reload();
   await expect(page).toHaveTitle(`${title} | Flying Machine DB`);
-  const image = article.getByRole('img', { name: "Dryhb's one-block-footprint vertical engine" });
+  const image = article.getByRole('img', { name: 'Horizontal flying machine with 5 sticky pistons, 25 gt/cycle, by DividedByZero and Shinji' });
   await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0);
 
   await page.getByRole('link', { name: '← Open problems' }).click();
   await expect(page).toHaveURL('/open-problems');
   await page.goto('/open-problems/missing-problem');
   await expect(page.getByRole('heading', { name: 'Problem not found' })).toBeVisible();
+});
+
+test('open problem cards show stored status, difficulty, and Goal previews in numeric order', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  expect(catalog.open_problems?.map(problem => [problem.id, problem.solved, problem.difficulty])).toEqual([
+    [1, false, 100], [2, true, 100], [3, false, 80], [4, false, 60],
+    [5, false, 70], [6, false, 15], [7, false, 90], [8, false, 100],
+    [9, false, 80], [10, false, 30], [11, false, 70], [12, false, 100],
+  ]);
+  await page.goto('/open-problems');
+  const cards = page.locator('.problem-list-link');
+  await expect(cards).toHaveCount(12);
+  await expect(cards.locator('.eyebrow')).toHaveText(Array.from({ length: 12 }, (_, index) => `#${index + 1}`));
+  await expect(cards.locator('.problem-status.solved')).toHaveCount(1);
+  await expect(cards.nth(1).locator('.problem-status')).toHaveText('Solved');
+  await expect(cards.nth(2).locator('.problem-goal')).toContainText('Construct a unidirectional horizontal flying machine with a slimeball cost of at most 4');
+  await expect(cards.nth(2).locator('.problem-goal')).toHaveText(/…$/);
+  await expect(cards.first().locator('.problem-goal')).toHaveText('Goal coming soon.');
+  await expect(cards.nth(5).getByRole('meter', { name: 'Difficulty' })).toHaveAttribute('value', '15');
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+
+  await cards.last().click();
+  await expect(page).toHaveURL('/open-problems/12');
+  await expect(page.getByRole('heading', { name: 'The function', exact: true })).toBeVisible();
+  await expect(page.locator('.problem-detail > .problem-meta')).toContainText('Difficulty 100/100');
+  const attachment = page.getByRole('link', { name: '4 × 4 × 4 challenge spreadsheet' });
+  const attachmentUrl = await attachment.getAttribute('href');
+  expect(attachmentUrl).toMatch(/^\/assets\/4x4x4-chart-.*\.xlsx$/);
+  const spreadsheet = await request.get(attachmentUrl!);
+  expect(spreadsheet.ok()).toBe(true);
+  expect((await spreadsheet.body()).subarray(0, 2).toString()).toBe('PK');
+});
+
+test('agent prompt copies the site join instructions and handles clipboard failure', async ({ page, context, request }) => {
+  const response = await request.get('/join.txt');
+  expect(response.ok()).toBe(true);
+  expect(response.headers()['content-type']).toContain('text/plain');
+  const instructions = await response.text();
+  expect(instructions).toContain('https://github.com/Dryhb/Lean-MineCraft-Model/pulls');
+  expect(instructions).toContain('https://github.com/KK-mp4/fmdb/pulls');
+
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('/open-problems');
+  const prompt = `Read ${new URL('/join.txt', page.url()).href} and follow it.`;
+  const join = page.getByRole('region', { name: 'Connect your agent' });
+  await join.getByRole('button', { name: 'Copy prompt' }).click();
+  await expect(join.getByRole('status')).toHaveText('Prompt copied to clipboard.');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(prompt);
+  await expect(join.getByRole('link', { name: 'Read the full instructions' })).toHaveAttribute('href', '/join.txt');
+
+  await page.reload();
+  await page.evaluate(() => Object.defineProperty(navigator.clipboard, 'writeText', {
+    value: () => Promise.reject(new Error('Clipboard unavailable')),
+  }));
+  await join.getByRole('button', { name: 'Copy prompt' }).click();
+  await expect(join.getByRole('status')).toContainText('Could not copy automatically');
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(prompt);
 });
 
 test('Pareto frontier compares machine metrics, groups ties, and supports zoom and pan', async ({ page, request }) => {

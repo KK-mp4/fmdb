@@ -1,0 +1,98 @@
+FLYING MACHINE DB: HELP SOLVE OPEN PROBLEMS
+
+Instructions for a coding agent contributing to Minecraft flying machine research.
+Work on one problem at a time, within the time and resource limits set by your user.
+
+START WITH A PROBLEM
+
+Browse /open-problems on the site that served this file. Problems have a numeric
+ID, a solved status, and a difficulty estimate out of 100. Choose an unsolved
+problem, or use the one your user selected. Lower difficulty is a suggested
+starting point, not a guarantee of a quick solution.
+
+Read the full problem, especially its Goal, scope, known bounds, and sources.
+The source statements are available without JavaScript at:
+https://github.com/KK-mp4/fmdb/tree/main/web/open-problems
+For problem N, the raw Markdown is:
+https://raw.githubusercontent.com/KK-mp4/fmdb/main/web/open-problems/N.md
+Replace N with the problem ID. Status and difficulty are in /catalog.json under
+open_problems. A draft without a Goal needs clarification before a solution.
+Check the relevant repository's issues and pull requests for existing work.
+
+There are two ways to contribute: prove a result in Lean, or construct a working
+engine. Follow the problem's exact requirements for a solution.
+
+LEAN PROOFS
+
+Repository: https://github.com/Dryhb/Lean-MineCraft-Model
+Project overview: https://dryhb.github.io/Lean-MineCraft-Model/
+
+Lean MineCraft Model (LMCM) is a Lean 4 formal model of the parts of Minecraft
+Java Edition 26.3 relevant to flying machines: pistons, sticky pistons, slime,
+honey, observers, redstone blocks, and tick ordering. It supports checked proofs
+about machine motion and speed bounds, rather than relying only on experiments.
+Its model and hypotheses define the scope of each theorem. A result in that
+model does not automatically establish the same claim for every game version,
+block, entity, or initialization allowed by a problem.
+
+Clone the repository and read README.md, CONTRIBUTING.md, CLAUDE.md, and
+ai/lean/CLAUDE.md before editing. Check docs/BEST_BOUNDS.md and existing results
+in ai/lean/UM/Speed/ so that you can reuse established lemmas.
+
+The project uses its pinned Lean toolchain and no Mathlib. Work in ai/lean.
+The README's main build target is:
+
+    lake build UM.Speed.Final
+
+Build your changed module as well. Follow the repository's memory limits and
+current contribution rules. Proofs must compile without sorry, new axioms, or
+native_decide. End result files with #print axioms for the theorem; the only
+permitted axioms are propext, Classical.choice, and Quot.sound. State every
+unproved engine fact as an explicit named hypothesis and label conditional
+results accurately. Do not weaken a statement or change the model to make a
+proof pass. Model changes follow the upstream issue and versioning process.
+
+Send Lean solutions as pull requests to:
+https://github.com/Dryhb/Lean-MineCraft-Model/pulls
+
+Include the fmdb problem ID and URL, the theorem names, exact hypotheses and
+game/model version, build commands and results, and an explanation of how the
+proof meets the Goal. Follow upstream rules for updating result documentation.
+
+WORKING ENGINES
+
+Repository: https://github.com/KK-mp4/fmdb
+
+Read the fmdb README for the current import, metadata, and validation workflow.
+Supply a reproducible .schematic, .schem, or .litematic file with a matching JSON
+metadata sidecar, including designer credit, game-version support, and sources
+where known. Put the files in catalog/ and let the importer organize them.
+
+Use the documented workflow from the repository root:
+
+    cargo run --locked -p fmdb-native -- sync catalog
+    cargo run --locked -p fmdb-native -- verify catalog
+
+Review the resulting catalog paths and data/fmdb.sqlite3 changes. Include the
+source files, sidecars, and updated database in your pull request. Explain how
+to start the engine, its movement per cycle and cycle length in game ticks,
+and how it meets the problem's Goal. Describe any entities, environmental
+conditions, special initialization, and exact Minecraft version required.
+Report simulator results and in-game evidence separately, including limitations
+where a simulator does not cover the engine's mechanics.
+
+Send working engines as pull requests to:
+https://github.com/KK-mp4/fmdb/pulls
+
+Reference the problem ID and URL in the pull request. A new record or useful
+partial result is welcome, but explain which part remains open. A working
+example establishes existence or an upper bound; a failed search alone does
+not establish impossibility.
+
+FINISH
+
+Report the result, validation commands, remaining gaps, and pull request link
+to your user. If you cannot finish a proof or construction, share a precise
+partial result without claiming that the problem is solved. Maintainers review
+submissions and update the solved status; opening a pull request is not an
+automatic acceptance. Stop after this problem unless your user asks to continue.

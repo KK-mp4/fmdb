@@ -1,5 +1,5 @@
 use crate::{
-    archive::{validate_thumbnail, Archive, TimelineEvent},
+    archive::{validate_thumbnail, Archive, OpenProblem, TimelineEvent},
     export::{verified_export, TARGETS},
     write_atomic,
 };
@@ -17,6 +17,7 @@ struct SiteCatalog<'a> {
     #[serde(flatten)]
     catalog: &'a Catalog,
     timeline_events: Vec<TimelineEvent>,
+    open_problems: Vec<OpenProblem>,
     /// The model of every engine (`Engine::model`), for the Models page.
     models: Vec<serde_json::Value>,
 }
@@ -116,8 +117,13 @@ pub fn build(archive: &Archive, output: &Path) -> Result<()> {
         &serde_json::to_vec_pretty(&SiteCatalog {
             catalog: &catalog,
             timeline_events: archive.timeline_events()?,
+            open_problems: archive.open_problems()?,
             models: crate::engine::Engine::ALL.into_iter().map(crate::engine::Engine::model).collect::<Result<_>>()?,
         })?,
+    )?;
+    write_atomic(
+        &output.join("join.txt"),
+        include_bytes!("../../../web/join.txt"),
     )?;
     write_atomic(
         &output.join("transformations.json"),

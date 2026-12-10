@@ -4,7 +4,7 @@ use fmdb_core::{Catalog, Designer, Machine};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::{collections::BTreeMap, path::Path};
 
-const SCHEMA_VERSION: i32 = 10;
+const SCHEMA_VERSION: i32 = 11;
 
 pub struct Archive {
     pub connection: Connection,
@@ -29,6 +29,13 @@ pub(crate) struct ImportState {
     /// What each engine measured when the machine was last imported (empty before schema 9).
     pub engine_results: BTreeMap<String, fmdb_core::EngineResult>,
     pub max_ticks: u32,
+}
+
+#[derive(serde::Serialize)]
+pub struct OpenProblem {
+    pub id: i64,
+    pub solved: bool,
+    pub difficulty: u8,
 }
 
 #[derive(serde::Serialize)]
@@ -170,6 +177,9 @@ impl Archive {
         }
         if version < 10 {
             tx.execute_batch(include_str!("../../../migrations/010_engine_revisions.sql"))?;
+        }
+        if version < 11 {
+            tx.execute_batch(include_str!("../../../migrations/011_open_problems.sql"))?;
         }
         tx.commit()?;
         Ok(Self {
@@ -413,6 +423,22 @@ impl Archive {
             }
         }
         Ok(ids)
+    }
+    pub fn open_problems(&self) -> Result<Vec<OpenProblem>> {
+        if self.schema_version < 11 {
+            return Ok(Vec::new());
+        }
+        let mut statement = self
+            .connection
+            .prepare("SELECT id, solved, difficulty FROM open_problems ORDER BY id")?;
+        let rows = statement.query_map([], |row| {
+            Ok(OpenProblem {
+                id: row.get(0)?,
+                solved: row.get(1)?,
+                difficulty: row.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
     pub fn timeline_events(&self) -> Result<Vec<TimelineEvent>> {
         if self.schema_version < 3 {

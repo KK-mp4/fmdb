@@ -47,4 +47,5 @@ export interface TimelineEvent {
   title: string; occurred_at: number; date_precision: 'day' | 'minute' | 'second';
   description: string | null; source_url: string | null;
 }
-export interface Catalog { schema_version: number; machines: Machine[]; designers: Designer[]; stats: StatInfo[]; models: EngineModel[]; timeline_events?: TimelineEvent[] }
+export interface OpenProblem { id: number; solved: boolean; difficulty: number }
+export interface Catalog { schema_version: number; machines: Machine[]; designers: Designer[]; stats: StatInfo[]; models: EngineModel[]; timeline_events?: TimelineEvent[]; open_problems?: OpenProblem[] }

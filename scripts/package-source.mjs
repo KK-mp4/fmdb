@@ -12,7 +12,7 @@ const standalone = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'package.
 const settings = { mtime: new Date(2000, 0, 1), level: 6 };
 async function add(path) {
   const name = relative(root, path).replaceAll('\\', '/');
-  if (name === 'web/pkg' || name.startsWith('web/pkg/') || name.split('/').includes('.vscode') || name.includes('/.update-') || name.includes('/__snapshots__/')) return;
+  if (name === 'web/pkg' || name.startsWith('web/pkg/') || name.split('/').some(part => ['.vscode', '__pycache__'].includes(part)) || name.includes('/.update-') || name.includes('/__snapshots__/')) return;
   const entries = await readdir(path, { withFileTypes: true });
   for (const entry of entries.sort((a,b) => a.name.localeCompare(b.name, 'en'))) {
     if (entry.isSymbolicLink()) throw new Error('Symlinks cannot be included in source archives');

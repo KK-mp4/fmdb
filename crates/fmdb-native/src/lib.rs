@@ -1,10 +1,12 @@
 pub mod archive;
+pub mod engine;
 pub mod export;
 pub mod import;
 mod prepare;
 pub mod schematic;
 pub mod simulation;
 pub mod site;
+pub mod stats;
 
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};

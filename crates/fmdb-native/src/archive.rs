@@ -4,7 +4,7 @@ use fmdb_core::{Catalog, Designer, Machine};
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use std::{collections::BTreeMap, path::Path};
 
-const SCHEMA_VERSION: i32 = 6;
+const SCHEMA_VERSION: i32 = 10;
 
 pub struct Archive {
     pub connection: Connection,
@@ -25,6 +25,8 @@ pub(crate) struct ImportState {
     pub id: i64,
     pub source_path: String,
     pub pipeline_revision: String,
+    /// What each engine measured when the machine was last imported (empty before schema 9).
+    pub engine_results: BTreeMap<String, fmdb_core::EngineResult>,
     pub max_ticks: u32,
 }
 
@@ -42,6 +44,7 @@ pub fn pipeline_revision() -> String {
     for bytes in [
         include_bytes!("schematic.rs").as_slice(),
         include_bytes!("simulation.rs").as_slice(),
+        include_bytes!("engine/xcom.rs").as_slice(),
         include_bytes!("export.rs").as_slice(),
         include_bytes!("../../fmdb-core/src/transform.rs").as_slice(),
         include_bytes!("../../fmdb-core/src/model.rs").as_slice(),
@@ -49,16 +52,16 @@ pub fn pipeline_revision() -> String {
         include_bytes!("../../../Cargo.lock").as_slice(),
         include_bytes!("../../../pnpm-lock.yaml").as_slice(),
         include_bytes!("../../../package.json").as_slice(),
-        include_bytes!("../../../vendor/simulator/adapter/adapter.cpp").as_slice(),
-        include_bytes!("../../../vendor/simulator/adapter/adapter.h").as_slice(),
-        include_bytes!("../../../vendor/simulator/adapter/hooks.patch").as_slice(),
-        include_bytes!("../../../vendor/simulator/adapter/piston-move.patch").as_slice(),
+        include_bytes!("../../../vendor/engines/xcom-1.12.2/adapter/adapter.cpp").as_slice(),
+        include_bytes!("../../../vendor/engines/xcom-1.12.2/adapter/adapter.h").as_slice(),
+        include_bytes!("../../../vendor/engines/xcom-1.12.2/adapter/hooks.patch").as_slice(),
+        include_bytes!("../../../vendor/engines/xcom-1.12.2/adapter/piston-move.patch").as_slice(),
         include_bytes!("../../../web/renderer.ts").as_slice(),
         include_bytes!("../../../web/render.ts").as_slice(),
         include_bytes!("../../../web/render.html").as_slice(),
         include_bytes!("../../../web/theme.css").as_slice(),
         include_bytes!("../../../scripts/render.mjs").as_slice(),
-        include_bytes!("../../../vendor/simulator/upstream.lock.json").as_slice(),
+        include_bytes!("../../../vendor/engines/xcom-1.12.2/upstream.lock.json").as_slice(),
     ] {
         content.extend_from_slice(bytes);
     }
@@ -77,6 +80,16 @@ pub fn pipeline_revision() -> String {
             | "298b197294d79b9fd6f520ec49249a634fef7eabf5a480151423829f52895d6c"
     ) {
         return "3a9edd17bdac16045ec78b88868e3bee5a5bbb9409a962ae96271cd0c062f2f4".into();
+    }
+    // Only added verification fields to model.rs and prepare.rs (engine results carry their own engine revisions);
+    // nothing simulated or rendered changed, so thumbnails stay valid.
+    if matches!(
+        revision.as_str(),
+        "e72c45989e70cc59b997fa5cc252989b0cb998662ecacd72cbcdb623e17bc8ec"
+            | "cf2d6fc481851f8622e01315cfcbca3576db9a7f08bdf6c893398763fd71d71b"
+            | "345c1dbc5a9e7ac34ee7e32348f68d6dd95c341eed1f619b4c6fdbc97ee7d568"
+    ) {
+        return "49d5d5fdf0d940c61ccc8c52da8330f18425fc0372fd87e165c98b2562f567c6".into();
     }
     revision
 }
@@ -134,6 +147,20 @@ impl Archive {
         if version < 6 {
             tx.execute_batch(include_str!("../../../migrations/006_designers.sql"))?;
         }
+        if version < 7 {
+            tx.execute_batch(include_str!(
+                "../../../migrations/007_verified_movement.sql"
+            ))?;
+        }
+        if version < 8 {
+            tx.execute_batch(include_str!("../../../migrations/008_verified_stats.sql"))?;
+        }
+        if version < 9 {
+            tx.execute_batch(include_str!("../../../migrations/009_engine_results.sql"))?;
+        }
+        if version < 10 {
+            tx.execute_batch(include_str!("../../../migrations/010_engine_revisions.sql"))?;
+        }
         tx.commit()?;
         Ok(Self {
             connection,
@@ -155,7 +182,7 @@ impl Archive {
         Ok(self
             .connection
             .query_row(
-                "SELECT id, source_path, pipeline_revision, max_ticks
+                "SELECT id, source_path, pipeline_revision, COALESCE(engine_results, '{}'), max_ticks
                  FROM flying_machines WHERE original_sha256=?1",
                 [hash],
                 |row| {
@@ -163,7 +190,8 @@ impl Archive {
                         id: row.get(0)?,
                         source_path: row.get(1)?,
                         pipeline_revision: row.get(2)?,
-                        max_ticks: row.get(3)?,
+                        engine_results: serde_json::from_str(&row.get::<_, String>(3)?).unwrap_or_default(),
+                        max_ticks: row.get(4)?,
                     })
                 },
             )
@@ -257,19 +285,22 @@ impl Archive {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute("INSERT INTO flying_machines(name,original_filename,original_format,original_sha256,source_path,source_data_version,
             original_file,ir,isometric,viewer,designers,creation_date,source_url,block_palette,movement_modes,size_x,size_y,size_z,
-            block_count,metadata_json,pipeline_revision,max_ticks,assumed_mcje_version_support,metadata_sha256)
-            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,jsonb(?11),?12,?13,jsonb(?14),jsonb(?15),?16,?17,?18,?19,?20,?21,?22,?23,?24)
+            block_count,metadata_json,pipeline_revision,max_ticks,assumed_mcje_version_support,metadata_sha256,
+            verified,engine_results)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,jsonb(?11),?12,?13,jsonb(?14),jsonb(?15),?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26)
             ON CONFLICT(original_sha256) DO UPDATE SET name=excluded.name,original_filename=excluded.original_filename,
             original_format=excluded.original_format,source_path=excluded.source_path,source_data_version=excluded.source_data_version,
             original_file=excluded.original_file,ir=excluded.ir,isometric=excluded.isometric,viewer=excluded.viewer,designers=excluded.designers,
             creation_date=excluded.creation_date,source_url=excluded.source_url,block_palette=excluded.block_palette,
             movement_modes=excluded.movement_modes,size_x=excluded.size_x,size_y=excluded.size_y,size_z=excluded.size_z,
             block_count=excluded.block_count,metadata_json=excluded.metadata_json,pipeline_revision=excluded.pipeline_revision,max_ticks=excluded.max_ticks,
-            assumed_mcje_version_support=excluded.assumed_mcje_version_support,metadata_sha256=excluded.metadata_sha256",
+            assumed_mcje_version_support=excluded.assumed_mcje_version_support,metadata_sha256=excluded.metadata_sha256,
+            verified=excluded.verified,engine_results=excluded.engine_results",
             params![p.name,p.original_filename,p.original_format,p.original_sha256,p.source_path,p.source_data_version,p.original,p.ir,webp,p.viewer,
                 store_designer_ids(&tx, &p.metadata)?,p.metadata.timestamp()?,p.metadata.source_url,serde_json::to_string(&p.palette)?,
                 serde_json::to_string(&p.modes)?,p.dimensions[0],p.dimensions[1],p.dimensions[2],p.blocks.len() as u32,
-                serde_json::to_string(&p.metadata)?,revision,max_ticks,p.assumed_mcje_version_support.as_str(),metadata_sha256])?;
+                serde_json::to_string(&p.metadata)?,revision,max_ticks,p.assumed_mcje_version_support.as_str(),metadata_sha256,
+                serde_json::to_string(&p.verified)?,serde_json::to_string(&p.engine_results)?])?;
         let id = tx.query_row(
             "SELECT id FROM flying_machines WHERE original_sha256=?1",
             [&p.original_sha256],
@@ -286,16 +317,27 @@ impl Archive {
             "NULL"
         };
         let designer_column = designer_storage_name(self.schema_version);
+        let verified = match self.schema_version {
+            8.. => "COALESCE(verified,'{}')",
+            7 => "json_object('movement_modes',json(COALESCE(verified_movement,'[]')))",
+            _ => "'{}'",
+        };
+        let engine_results = if self.schema_version >= 9 {
+            "COALESCE(engine_results,'{}')"
+        } else {
+            "'{}'"
+        };
         let mut statement=self.connection.prepare(&format!("SELECT json_object('id',id,'name',name,'original_filename',original_filename,
             'original_format',original_format,'original_sha256',original_sha256,'source_data_version',source_data_version,
             'assumed_mcje_version_support',{version_support},
             'creation_date',creation_date,'source_url',source_url,'designers',json('[]'),
             'size_x',size_x,'size_y',size_y,'size_z',size_z,'block_count',block_count,
             'block_palette',json(block_palette),'movement_modes',json(movement_modes),
-            'thumbnail_url','','viewer_url','','original_url','','exports',json('[]'),'simulation_version','1.12.2'),json({designer_column})
+            'thumbnail_url','','viewer_url','','original_url','','exports',json('[]'),'verified',json({verified}),'engine_results',json({engine_results})),json({designer_column})
             FROM flying_machines ORDER BY id"))?;
         let mut catalog = Catalog {
             designers: self.designers()?,
+            stats: crate::stats::stat_infos(),
             ..Catalog::default()
         };
         let designers: BTreeMap<_, _> = catalog.designers.iter().map(|d| (d.id, d)).collect();
@@ -385,7 +427,7 @@ impl Archive {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
     pub fn blobs(&self, id: i64) -> Result<Blobs> {
-        Ok(self.connection.query_row("SELECT original_file,ir,isometric,viewer,metadata_json,source_path,pipeline_revision,max_ticks FROM flying_machines WHERE id=?1",[id],|r| {
+        Ok(self.connection.query_row(&format!("SELECT original_file,ir,isometric,viewer,metadata_json,source_path,pipeline_revision,max_ticks FROM flying_machines WHERE id=?1"),[id],|r| {
             Ok(Blobs{original:r.get(0)?,ir:r.get(1)?,isometric:r.get(2)?,viewer:r.get(3)?,metadata:r.get(4)?,source_path:r.get(5)?,pipeline_revision:r.get(6)?,max_ticks:r.get(7)?})
         }).with_context(||format!("unknown machine id {id}"))?)
     }

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
-pub const CATALOG_VERSION: u32 = 2;
+pub const CATALOG_VERSION: u32 = 4;
 pub const TRANSFORMATION_BITS: u64 = (1_u64 << 48) - 1;
 pub const VIEWER_MC_VERSION: &str = "1.20.4";
 pub const VIEWER_DATA_VERSION: i32 = 3700;
@@ -207,7 +207,14 @@ pub struct Machine {
     pub viewer_url: String,
     pub original_url: String,
     pub exports: Vec<ExportCapability>,
-    pub simulation_version: String,
+    /// For each stat of `Catalog::stats` (by id), the labels of the engines that confirm this machine's value; the other
+    /// engines of that stat failed to.
+    #[serde(default)]
+    pub verified: BTreeMap<String, Vec<String>>,
+    /// What each engine (by label, every engine of `Catalog::stats`) found for this machine: the moving cycles it measured
+    /// and why some activations failed. The upstream simulator's entry is the stored modes themselves.
+    #[serde(default)]
+    pub engine_results: BTreeMap<String, EngineResult>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -216,6 +223,41 @@ pub struct Catalog {
     pub machines: Vec<Machine>,
     #[serde(default)]
     pub designers: Vec<Designer>,
+    /// The stats that are verified, in display order.
+    #[serde(default)]
+    pub stats: Vec<StatInfo>,
+}
+
+/// What one engine measured for a machine.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EngineResult {
+    /// Hash of the engine's code when this was measured (`Engine::revision`); a result is reused only while it matches.
+    #[serde(default)]
+    pub revision: String,
+    /// Every moving cycle the engine found, in the order of its shift and period.
+    pub modes: Vec<EngineMode>,
+    /// Why activations failed to produce a result (one entry per distinct message): an unsupported block, an
+    /// out-of-scope event, a spent tick budget. Empty when every activation ran to a result.
+    pub errors: Vec<String>,
+}
+
+/// One moving cycle measured by an engine.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EngineMode {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub cycle_gt: u32,
+    pub minimal_push_limit: u32,
+    pub pinhole_size: u32,
+}
+
+/// A verified stat and the engines that compute it: every engine for a cross-engine stat, one for a static stat.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StatInfo {
+    pub id: String,
+    pub label: String,
+    pub engines: Vec<String>,
 }
 
 impl Default for Catalog {
@@ -224,6 +266,7 @@ impl Default for Catalog {
             schema_version: CATALOG_VERSION,
             machines: Vec::new(),
             designers: Vec::new(),
+            stats: Vec::new(),
         }
     }
 }

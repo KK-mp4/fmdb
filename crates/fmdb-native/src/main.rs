@@ -138,7 +138,7 @@ fn sync(database: &Path, directory: &Path, max_ticks: u32) -> Result<()> {
 
 fn update_simulator(reference: &str) -> Result<()> {
     let root = fmdb_native::project_root().canonicalize()?;
-    let parent = root.join("vendor/simulator").canonicalize()?;
+    let parent = root.join("vendor/engines/xcom-1.12.2").canonicalize()?;
     ensure!(
         parent.starts_with(&root),
         "simulator directory escapes project root"

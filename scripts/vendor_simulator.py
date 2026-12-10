@@ -17,7 +17,7 @@ def fetch(url):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--ref", default="main")
-    parser.add_argument("--output", type=Path, default=ROOT / "vendor" / "simulator" / "upstream")
+    parser.add_argument("--output", type=Path, default=ROOT / "vendor" / "engines" / "xcom-1.12.2" / "upstream")
     args = parser.parse_args()
     commit = json.loads(fetch(f"https://api.github.com/repos/{REPO}/commits/{args.ref}"))["sha"]
     tree = json.loads(fetch(f"https://api.github.com/repos/{REPO}/git/trees/{commit}?recursive=1"))

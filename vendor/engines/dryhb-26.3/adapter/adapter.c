@@ -1,0 +1,199 @@
+/* mc263_core_tnt.c: fmdb's C entry point into the MC26.3/Core_tnt engine (vendor/engines/dryhb-26.3/upstream). fmdb code; the
+   engine files are included unchanged.
+
+   The engine's own `umcases --classify` prints only an outcome code and a tick count. fmdb also needs where the repeating
+   cycle starts and how far the machine moved, so this file re-runs the engine's outcome loop (um_classify in umrun.h,
+   same steps, same snapshots) and records those two values.
+
+   The driver source is included whole (with its main renamed) to reuse its start-line parser (`parseLine`), world bounds
+   (`startBounds`) and the engine state `ST`. Compiled by build.rs with the same box and flags as the engine's build.sh
+   (-DBX/-DBY/-DBZ=192, -ffp-contract=off). Not thread-safe: the engine state is global (the Rust side serialises calls). */
+#include "../../compat.h"
+#include <stdint.h>
+#include <string.h>
+#define main mc263_driver_main
+#include "drv_cases.c"
+#undef main
+
+typedef struct {
+    int32_t code;   /* outcome code, see the engine README: 0..240 dead, 250 flying, 251 in place, 252 undecided, 253, 254 */
+    int32_t gt;     /* game tick counter when the outcome was decided (1 = after the trigger tick) */
+    int32_t start;  /* gt of the earlier snapshot the state repeated (250 and 251 only) */
+    int32_t x, y, z; /* translation between the two snapshots (250 and 251 only) */
+    int32_t complete; /* 250 only: some snapshot of the cycle holds the machine's original material (see mc263_body) */
+    int32_t push;     /* most blocks moved by one piston push or pull during the run (see mc263_tick) */
+    char error[256];
+} FmdbMc263Trial;
+
+/* Push measurement. Upstream reports the largest number of blocks one piston move carried ("minimal push limit": the push
+   limit the machine needs). The engine does not report it, so this file runs serverTick's phases itself (same order, same
+   calls) with a block-event loop that counts, after every event, the moving blocks that event created. The piston's own
+   head or arm entity (source) is not a pushed block. */
+static int mc263_push;
+static void mc263_count_moved(St *s, int before) {
+    int moved = 0;
+    for (int i = before; i < s->nbes; i++) moved += !s->bes[i].source;
+    if (moved > mc263_push) mc263_push = moved;
+}
+static void mc263_tick(St *s, int n) {
+    s->handling = 1; s->gameTime++;
+    blockTicksPhase(s, n);
+    for (int budget = n; s->nev > 0;) {   /* runBlockEvents */
+        if (budget-- == 0) OOS(s);
+        BEvent e = s->ev[0];
+        memmove(s->ev, s->ev + 1, sizeof(BEvent) * (s->nev - 1)); s->nev--;
+        BS st = get(s, e.pos);
+        int before = s->nbes;
+        if (btype(st) == e.type) triggerEvent(s, budget, st, e.pos, e.b0, e.b1);
+        mc263_count_moved(s, before);
+    }
+    s->handling = 0;
+    if (s->nent) entityPhase(s, n);
+    tickBlockEntities(s, n);
+    if (s->nent != s->nlive) entCompact(s);
+}
+
+/* The machine's body as upstream's bodySignature defines it, so a moving cycle only counts when the machine itself survives:
+   a hash over every block, ignoring operating state (extended, powered, open, lit), skipping piston heads, and counting the
+   block a moving piston carries. */
+static uint64_t mc263_fnv(uint64_t h, const char *s, size_t n) {
+    for (size_t i = 0; i < n; i++) h = (h ^ (uint8_t)s[i]) * 1099511628211ull;
+    return h;
+}
+static uint64_t mc263_block_hash(const char *str) {
+    static const struct { const char *block, *keys; } ignored[] = {
+        {"piston", ",extended,"}, {"sticky_piston", ",extended,"}, {"observer", ",powered,"}, {"powered_rail", ",powered,"},
+        {"activator_rail", ",powered,"}, {"detector_rail", ",powered,"}, {"iron_trapdoor", ",open,powered,"},
+        {"oak_fence_gate", ",open,powered,"}, {"redstone_lamp", ",lit,"}};
+    const char *bracket = strchr(str, '[');
+    size_t name_len = bracket ? (size_t)(bracket - str) : strlen(str);
+    const char *drop = "";
+    for (size_t i = 0; i < sizeof ignored / sizeof *ignored; i++)
+        if (strlen(ignored[i].block) == name_len && !strncmp(ignored[i].block, str, name_len)) drop = ignored[i].keys;
+    uint64_t h = mc263_fnv(14695981039346656037ull, str, name_len);
+    if (!bracket) return h;
+    for (const char *p = bracket + 1; *p && *p != ']';) {
+        const char *end = p;
+        while (*end && *end != ',' && *end != ']') end++;
+        const char *eq = memchr(p, '=', (size_t)(end - p));
+        char key[40];
+        size_t key_len = eq ? (size_t)(eq - p) : (size_t)(end - p);
+        if (key_len < sizeof key - 2) {
+            key[0] = ','; memcpy(key + 1, p, key_len); key[key_len + 1] = ','; key[key_len + 2] = 0;
+            if (!strstr(drop, key)) h = mc263_fnv(h, p, (size_t)(end - p) + 1);
+        }
+        p = *end == ',' ? end + 1 : end;
+    }
+    return h;
+}
+static uint64_t mc263_body(St *s) {
+    uint64_t sum = 0;
+    for (int i = 0; i < s->ntl; i++) {
+        int ci = s->tlist[i];
+        BS bs = s->cell[ci].bs;
+        if (isAirB(bs)) continue;
+        if (TY(bs) == T_MOVING) {
+            int id = s->cell[ci].be;
+            if (id < 0 || s->bes[id].removed) continue;
+            bs = s->bes[id].moved;
+        }
+        if (isAirB(bs) || TY(bs) == T_HEAD || TY(bs) == T_MOVING) continue;
+        char text[128];
+        bsStr(bs, text);
+        sum += mc263_block_hash(text);
+    }
+    return sum;
+}
+
+/* um_classify (umrun.h) with the extra outputs. Any change here must stay in step with that function. */
+static int mc263_classify(St *s, int tmax, volatile int *n, uint64_t original, int *start, P3 *shift, int *complete) {
+    static Snap hist[1024];
+    static int hist_gt[1024];
+    static char hist_body[1024];
+    int nh = 0;
+    cuse = tuse = euse = 0;
+    for (int it = 0; it < tmax; it++) {
+        if (s->nticks == 0 && s->nev == 0 && s->ntickers == 0 && s->npend == 0 && s->nlive == 0) return *n <= 239 ? *n : 240;
+        if (s->nev == 0) {
+            Snap a;
+            if (!takeSnap(s, &a)) return 254;
+            for (int i = 0; i < nh; i++) {
+                if (hist[i].h != a.h || !snapEq(&a, &hist[i])) continue;
+                *start = hist_gt[i];
+                *complete = 0;
+                for (int j = i; j < nh; j++) *complete |= hist_body[j];
+                shift->x = a.base.x - hist[i].base.x;
+                shift->y = a.base.y - hist[i].base.y;
+                shift->z = a.base.z - hist[i].base.z;
+                return shift->x == 0 && shift->y == 0 && shift->z == 0 ? 251 : 250;
+            }
+            if (nh >= 1024) return 254;
+            cuse += a.nc; tuse += a.nt; euse += a.ne;
+            hist_gt[nh] = *n;
+            hist_body[nh] = mc263_body(s) == original;
+            hist[nh++] = a;
+        }
+        mc263_tick(s, NF);
+        *n = *n + 1;
+    }
+    return 252;
+}
+
+/* start_lines: newline-separated `x y z name key=value ...` lines (the umcases start.txt block syntax, no entities).
+   kind 0: block update at (tx,ty,tz) (pistons); kind 1: observer tick scheduled in 2 gt (observers);
+   kind 2: upstream's starting power pulse on a piston: it extends as if powered (the engine's own extend step: push the
+   blocks, set the base extended), and after the first tick the pulse is over: the piston is checked on real power alone. */
+void fmdb_mc263_trial(const char *start_lines, int32_t kind, int32_t tx, int32_t ty, int32_t tz, uint32_t max_ticks,
+                      FmdbMc263Trial *r) {
+    memset(r, 0, sizeof *r);
+    if (!ST) {
+        ST = calloc(1, sizeof(St));
+        for (long i = 0; i < NCELL; i++) ST->cell[i] = AIRCELL;
+    }
+    NF = 100000;  /* engine fuel of the generic run (umcases), not the 64 of the brute-force searches */
+    NINITE = 0;
+    mc263_push = 0;
+    static PB init[100000];
+    int ni = 0;
+    char *copy = strdup(start_lines);
+    char *save = 0;
+    for (char *line = strtok_r(copy, "\n", &save); line; line = strtok_r(0, "\n", &save)) {
+        PB e;
+        if (parseLine(line, &e) && !isAirB(e.b)) {
+            if (ni == 100000) { free(copy); r->code = 254; snprintf(r->error, sizeof r->error, "more than 100000 blocks"); return; }
+            init[ni++] = e;
+        }
+    }
+    free(copy);
+    long mn[3], mx[3];
+    PB trig = {{tx, ty, tz}, AIR};
+    startBounds(init, ni, &trig, 1, mn, mx);
+    St *s = ST;
+    volatile int n = 1;
+    int start = 0, complete = 0;
+    P3 shift = {0, 0, 0};
+    uint64_t original = 0;
+    int code = setjmp(s->jb);
+    if (!code) {
+        um_reset(s, (mn[0] + mx[0]) / 2 - BX / 2, (mn[1] + mx[1]) / 2 - BY / 2, (mn[2] + mx[2]) / 2 - BZ / 2);
+        for (int i = 0; i < ni; i++) { Pos q = toIx(s, init[i].p); if (cget(s, q)->bs == AIR) writeCell(s, q, init[i].b); }
+        original = mc263_body(s);
+        Pos t = toIx(s, trig.p);
+        if (kind == 0) addAndRun(s, NF, uSimple(t, T_AIR));
+        else if (kind == 1) scheduleTick(s, t, T_OBS, 2);
+        else {
+            BS st = get(s, t);
+            if (TY(st) != T_PISTON) { r->code = 254; snprintf(r->error, sizeof r->error, "pulse trigger is not a piston"); return; }
+            int sticky = B2(st), dir = FA(st);
+            int before = s->nbes;
+            if (moveBlocks(s, NF, t, dir, sticky, 1)) setBlock(s, NF, t, PISTON(sticky, dir, 1), 67, 512);
+            mc263_count_moved(s, before);
+        }
+        mc263_tick(s, NF);
+        if (kind == 2) { BS st = get(s, t); if (TY(st) == T_PISTON) checkIfExtend(s, NF, t, st); }
+        code = mc263_classify(s, (int)max_ticks, &n, original, &start, &shift, &complete);
+    }
+    r->code = code; r->gt = n; r->start = start; r->complete = complete; r->push = mc263_push; r->x = shift.x; r->y = shift.y; r->z = shift.z;
+    if (code == 253) snprintf(r->error, sizeof r->error, "out of the engine's scope");
+    if (code == 254) snprintf(r->error, sizeof r->error, "engine box or capacity overflow");
+}

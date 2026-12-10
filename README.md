@@ -7,7 +7,7 @@ and schematic-renderer provide a static, server-free website.
 ## Setup
 
 Install Rust 1.96.0, a C++17 toolchain (Visual Studio C++ Build Tools on Windows,
-or GCC/Clang on Linux), Node.js 24+, pnpm 11.20.0, Python 3, and wasm-pack 0.13.1.
+plus LLVM/Clang on Windows, or GCC/Clang on Linux), Node.js 24+, pnpm 11.20.0, Python 3, and wasm-pack 0.13.1.
 The Rust toolchain file includes `wasm32-unknown-unknown`. No CMake is required.
 
 ```sh
@@ -154,6 +154,55 @@ The pinned Nucleation classic reader has an incomplete ID table. fmdb instead
 uses Nucleation's complete vanilla flattening tables after bounded validation,
 preserving observers, slime, rails, trapdoors, and piston metadata. Unknown legacy
 IDs never silently become stone or air.
+
+## Verified stats and simulator engines
+
+All three engines live under `vendor/engines/`: `xcom-1.12.2`, `dryhb-1.12.2` and
+`dryhb-26.3`. Each has unchanged `upstream/` sources with a pinned manifest,
+fmdb-owned `adapter/` code, and a `model.json` capability description. Dryhb's
+engines come from https://github.com/Dryhb/Lean-MineCraft-Model. See
+[`vendor/engines/README.md`](vendor/engines/README.md) for the layout and upgrade workflow.
+
+The application calls the shared `Engine` API in `crates/fmdb-native/src/engine/`.
+Each private wrapper maps fmdb blocks and converts engine output into the same
+`Trial`. Xcom determines admission, the stored movement modes and the 48-transformation
+mask. The two Dryhb engines check the imported orientation, independently trying
+each observer trigger, piston update and piston power pulse. Pulse mapping follows
+each engine's implementation; the trials are not strictly identical across engines.
+
+`stats.rs` defines cross-engine statistics (movement modes, minimum push limit and
+pinhole size) and static statistics (block count, computed by fmdb). An engine verifies
+a cross-engine statistic when it finds every stored mode with matching displacement,
+period and statistic value. Additional modes are retained but do not invalidate
+verification. Pinhole geometry is computed by shared fmdb code, not independently by
+three implementations. A failed activation is recorded as a diagnostic; disagreement
+does not reject an otherwise valid Xcom machine. An unavailable engine is an import error.
+
+The database stores `verified` (statistic ID to confirming engine labels) and
+`engine_results` (engine label to code revision, measured modes and activation errors).
+Imports reuse results whose engine revision, pipeline and tick budget still match;
+`verify` always measures again. Engines run concurrently, with up to four activations
+per engine; the 26.3 wrapper serializes access to its global native state.
+
+All engines build on Windows/MSVC, Linux and macOS. Windows uses clang-cl for Dryhb's
+GNU C extensions with Visual Studio's C++ tools and Windows SDK. The 1.12 helper is
+embedded in the CLI and extracted into a private temporary directory at runtime;
+it does not depend on the build directory. `FMDB_ENGINE_CC` can override the Dryhb
+compiler. Builds never download engine sources.
+
+The **Simulator engines** page (`/?page=engines`; old `/?page=models` links still work)
+compares capabilities and catalog results. Machine pages show per-statistic engine
+results in a collapsed **Verification** section below assumed MCJE version support.
+
+Compare the engines without changing the database:
+
+```sh
+cargo run --release --example engines_probe -- catalog/10gt.schematic 6000 [engine ...]
+```
+
+Engine IDs are the directory names above; the old `upstream`, `MC1.12/Core_tnt` and
+`MC26.3/Core_tnt` arguments remain aliases. Set `PULSE=1` to probe starting power pulses.
+After engine or wrapper changes, run `pnpm catalog:sync` to refresh cached results.
 
 ## Website and exports
 

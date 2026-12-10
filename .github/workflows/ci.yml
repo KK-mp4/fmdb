@@ -12,6 +12,8 @@ concurrency:
 jobs:
   validate:
     runs-on: ubuntu-24.04
+    env:
+      CC: gcc
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -19,6 +21,8 @@ jobs:
           toolchain: 1.96.0
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
+      - name: C compiler for the engines
+        run: gcc --version
       - uses: pnpm/action-setup@v4
         with:
           version: 11.20.0
@@ -31,8 +35,17 @@ jobs:
       - run: pnpm assets
       - name: Native regression tests
         run: |
-          python scripts/check_simulator.py
+          python scripts/check_engines.py
           cargo test --workspace --locked
+      - name: Engines are built and run
+        shell: bash
+        run: |
+          set -eo pipefail
+          cargo run --locked --release --example engines_probe -- schemas/test_engine_2.schematic 600 2>&1 | tee probe.txt
+          if ! { grep -q 'dryhb-1.12.2 *Ok' probe.txt && grep -q 'dryhb-26.3 *Ok' probe.txt; }; then
+            echo "::error::A C engine (MC1.12/Core_tnt or MC26.3/Core_tnt) was not built or did not return Ok; see probe.txt output above"
+            exit 1
+          fi
       - name: Verify committed source and SQLite content
         run: cargo run --locked -p fmdb-native -- verify catalog
       - name: Build WASM and static website
@@ -63,3 +76,17 @@ jobs:
           else
             echo "Vercel is not configured; validated deployment artifact is available."
           fi
+
+  windows-engines:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.96.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Check native Windows engines
+        run: |
+          clang-cl --version
+          python scripts/check_engines.py
+          cargo test --locked -p fmdb-native --test engines

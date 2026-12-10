@@ -1,0 +1,249 @@
+//! Verified stats. A machine's stats come from the upstream simulator (`simulation::classify`) or from its blocks. A *stat*
+//! is verified when something other than its source reproduces it; the result is stored with the machine (`verified`, one
+//! list of engine labels per stat) and shown on its page as one green or red line per engine.
+//!
+//! There are two kinds of stat:
+//! - [`CrossEngineStat`]: measured by every [`Engine`]. It is built from an id, a label and one function that says whether
+//!   what an engine found for a movement mode ([`EngineMode`]) agrees with the stored mode. Everything else (running the engine on
+//!   every activation, matching modes, never marking an engine green for a mode it did not find) is shared. A new
+//!   cross-engine stat is one line in [`STATS`], plus a field in [`EngineMode`] if the engine has to measure something new.
+//! - [`StaticStat`]: computed once by one fixed source (fmdb's own code, e.g. the block count). It has no engine to compare
+//!   against, so it is always verified by that source.
+//!
+//! How an engine is run: with the machine in its stored orientation, every activation upstream tries is run on the engine
+//! (a natural update of each piston and observer, and the starting power pulse on each piston). Each moving cycle (status 1)
+//! is a *mode* keyed by its shift and period. When several activations give the same mode, the push limit is the largest of
+//! them, as in `simulation::classify`. Modes the machine does not store are ignored.
+//!
+//! An engine verifies a stat when, for every stored mode, it found that mode and the stat's function agrees. An engine that
+//! cannot simulate the machine (a block it has no mapping for, a box overflow, an out-of-scope event, a spent tick budget)
+//! simply does not verify it. An engine that cannot run at all ([`Unavailable`]) is an error here, never "not verified":
+//! stored results would otherwise depend on which platform imported the machine.
+//!
+//! The upstream engine produced the stored values, so it verifies every cross-engine stat by construction and is not re-run.
+//! The other engines are independent, so [`verify`] runs them in parallel, one thread each, and [`measure`] runs an engine's
+//! activations in parallel. The result of each engine (the modes it found and the message of every failed activation) is kept
+//! so the website can show what an engine did, not only whether it agreed. It is stamped with the engine's code revision
+//! ([`Engine::revision`]): when the machine is imported again only the engines whose code changed are run again.
+use crate::{
+    engine::{Engine, Unavailable},
+    simulation::Trial,
+};
+use anyhow::Result;
+use fmdb_core::{Block, EngineMode, EngineResult, MovementMode, Pos, StatInfo};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Mutex,
+    },
+};
+
+/// A stat every engine measures and is compared with the stored value.
+pub struct CrossEngineStat {
+    pub id: &'static str,
+    pub label: &'static str,
+    /// Does what the engine found for a stored mode agree with that mode?
+    agrees: fn(&MovementMode, &EngineMode) -> bool,
+}
+
+impl CrossEngineStat {
+    pub const fn new(id: &'static str, label: &'static str, agrees: fn(&MovementMode, &EngineMode) -> bool) -> Self {
+        Self { id, label, agrees }
+    }
+}
+
+/// A stat computed once by `source` (shown as its only "engine"), not compared across engines.
+pub struct StaticStat {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub source: &'static str,
+}
+
+pub enum Stat {
+    CrossEngine(CrossEngineStat),
+    Static(StaticStat),
+}
+
+/// Every verified stat, in display order. The ids are the keys of `Machine::verified`.
+pub const STATS: [Stat; 4] = [
+    // Finding the mode at all is the verification: it already checks shift and period.
+    Stat::CrossEngine(CrossEngineStat::new("movement_modes", "Movement modes", |_, _| true)),
+    Stat::CrossEngine(CrossEngineStat::new("minimal_push_limit", "Minimal push limit", |stored, found| {
+        stored.minimal_push_limit == Some(found.minimal_push_limit)
+    })),
+    Stat::CrossEngine(CrossEngineStat::new("pinhole_size", "Pinhole size", |stored, found| {
+        stored.pinhole_size == Some(found.pinhole_size)
+    })),
+    Stat::Static(StaticStat { id: "block_count", label: "Block count", source: "fmdb" }),
+];
+
+impl Stat {
+    pub fn id(&self) -> &'static str {
+        match self {
+            Stat::CrossEngine(s) => s.id,
+            Stat::Static(s) => s.id,
+        }
+    }
+}
+
+/// The stats and who computes them, as published in the catalog.
+pub fn stat_infos() -> Vec<StatInfo> {
+    STATS
+        .iter()
+        .map(|stat| match stat {
+            Stat::CrossEngine(s) => StatInfo {
+                id: s.id.into(),
+                label: s.label.into(),
+                engines: Engine::ALL.map(|e| e.label().to_owned()).to_vec(),
+            },
+            Stat::Static(s) => StatInfo { id: s.id.into(), label: s.label.into(), engines: vec![s.source.into()] },
+        })
+        .collect()
+}
+
+/// Distinct failure messages kept per engine and machine.
+const MAX_ERRORS: usize = 8;
+/// Activations run at once. Each 1.12 trial is a process holding about 100 MB; the 26.3 engine serialises its own calls.
+const WORKERS: usize = 4;
+
+/// Run `engine` on every activation of the machine and collect the modes it finds, in parallel. A failing activation is not
+/// an error: its message is kept in [`EngineResult::errors`] (in activation order, so the result does not depend on
+/// scheduling). Only an engine that cannot run at all ([`Unavailable`]) is an `Err`.
+pub fn measure(engine: Engine, blocks: &[Block], max_ticks: u32) -> Result<EngineResult> {
+    let jobs: Vec<(Pos, bool)> = blocks
+        .iter()
+        .filter(|b| ["minecraft:piston", "minecraft:sticky_piston", "minecraft:observer"].contains(&b.name.as_str()))
+        .flat_map(|b| [(b.pos, false), (b.pos, true)].into_iter().take(if b.name.ends_with("observer") { 1 } else { 2 }))
+        .collect();
+    let next = AtomicUsize::new(0);
+    let trials: Vec<Mutex<Option<Result<Trial>>>> = jobs.iter().map(|_| Mutex::new(None)).collect();
+    std::thread::scope(|scope| {
+        for _ in 0..WORKERS.min(jobs.len()) {
+            scope.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(&(pos, pulse)) = jobs.get(i) else { break };
+                *trials[i].lock().unwrap() = Some(engine.trial(blocks, pos, max_ticks, pulse));
+            });
+        }
+    });
+    let mut found = BTreeMap::<(i32, i32, i32, u32), EngineMode>::new();
+    let mut errors: Vec<String> = Vec::new();
+    for trial in trials {
+        match trial.into_inner().unwrap().expect("every activation ran") {
+            Ok(t) if t.status == 1 => {
+                let mode = found.entry((t.shift.x, t.shift.y, t.shift.z, t.period)).or_insert(EngineMode {
+                    x: t.shift.x,
+                    y: t.shift.y,
+                    z: t.shift.z,
+                    cycle_gt: t.period,
+                    minimal_push_limit: 0,
+                    pinhole_size: t.pinhole_size,
+                });
+                mode.minimal_push_limit = mode.minimal_push_limit.max(t.minimal_push_limit);
+            }
+            Ok(_) => {}
+            Err(error) if error.is::<Unavailable>() => return Err(error),
+            Err(error) => {
+                let message = format!("{error:#}");
+                if errors.len() < MAX_ERRORS && !errors.contains(&message) {
+                    errors.push(message);
+                }
+            }
+        }
+    }
+    Ok(EngineResult { revision: engine.revision(), modes: found.into_values().collect(), errors })
+}
+
+/// The outcome of checking a machine: who verifies each stat, and what every engine measured.
+pub struct Verification {
+    /// For every stat (by id), the labels of the engines that verify it, in [`Engine::ALL`] order.
+    pub verified: BTreeMap<String, Vec<String>>,
+    /// For every engine (by label), what it measured. Upstream's entry is the stored modes.
+    pub results: BTreeMap<String, EngineResult>,
+}
+
+/// Was any engine result measured by different engine code than the current one?
+pub fn stale(results: &BTreeMap<String, EngineResult>) -> bool {
+    Engine::ALL.iter().any(|e| results.get(e.label()).map(|r| r.revision.as_str()) != Some(e.revision().as_str()))
+}
+
+/// Check the machine on every engine. The engines run in parallel, one thread each. A result in `cache` (the stored results of
+/// the same machine, blocks and tick budget) is reused for an engine whose code has not changed; pass an empty map to measure
+/// everything again.
+pub fn verify(
+    blocks: &[Block],
+    modes: &[MovementMode],
+    max_ticks: u32,
+    cache: &BTreeMap<String, EngineResult>,
+) -> Result<Verification> {
+    let measured: Vec<Result<EngineResult>> = std::thread::scope(|scope| {
+        let threads: Vec<_> = Engine::ALL
+            .iter()
+            .map(|&engine| {
+                scope.spawn(move || match cache.get(engine.label()) {
+                    // Upstream produced the stored values.
+                    _ if engine == Engine::Upstream => Ok(upstream_result(modes)),
+                    Some(result) if result.revision == engine.revision() => Ok(result.clone()),
+                    _ => measure(engine, blocks, max_ticks),
+                })
+            })
+            .collect();
+        threads.into_iter().map(|t| t.join().expect("engine thread panicked")).collect()
+    });
+    let mut verified: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut results = BTreeMap::new();
+    for stat in &STATS {
+        if let Stat::Static(s) = stat {
+            verified.insert(s.id.into(), vec![s.source.into()]);
+        }
+    }
+    for (engine, result) in Engine::ALL.into_iter().zip(measured) {
+        let result = result?;
+        for stat in &STATS {
+            let Stat::CrossEngine(s) = stat else { continue };
+            let ok = engine == Engine::Upstream
+                || modes.iter().all(|mode| {
+                    result
+                        .modes
+                        .iter()
+                        .find(|f| (f.x, f.y, f.z, f.cycle_gt) == (mode.x, mode.y, mode.z, mode.cycle_gt))
+                        .is_some_and(|f| (s.agrees)(mode, f))
+                });
+            if ok {
+                verified.entry(s.id.into()).or_default().push(engine.label().to_owned());
+            }
+        }
+        results.insert(engine.label().to_owned(), result);
+    }
+    Ok(Verification { verified, results })
+}
+
+/// The stored modes, as the result of the engine that produced them.
+fn upstream_result(modes: &[MovementMode]) -> EngineResult {
+    EngineResult {
+        revision: Engine::Upstream.revision(),
+        modes: modes
+            .iter()
+            .map(|m| EngineMode {
+                x: m.x,
+                y: m.y,
+                z: m.z,
+                cycle_gt: m.cycle_gt,
+                minimal_push_limit: m.minimal_push_limit.unwrap_or(0),
+                pinhole_size: m.pinhole_size.unwrap_or(0),
+            })
+            .collect(),
+        errors: Vec::new(),
+    }
+}
+
+/// One line for the import log: each cross-engine stat with how many of the engines verify it, e.g. `movement_modes 3/3`.
+pub fn summary(verified: &BTreeMap<String, Vec<String>>) -> String {
+    STATS
+        .iter()
+        .filter(|stat| matches!(stat, Stat::CrossEngine(_)))
+        .map(|stat| format!("{} {}/{}", stat.id(), verified.get(stat.id()).map_or(0, Vec::len), Engine::ALL.len()))
+        .collect::<Vec<_>>()
+        .join(", ")
+}

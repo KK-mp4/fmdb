@@ -1,0 +1,113 @@
+{
+  "id": "dryhb-26.3",
+  "name": "Core TNT, Minecraft 26.3",
+  "game_version": "26.3",
+  "summary": "A C transcription of the 26.3 server code: pistons with moving-piston block entities, slime and honey, observers, neighbour and shape update order, falling blocks, minecarts, TNT, rails and pistons against entities on exact shapes. Random values are taken as 0.",
+  "properties": {
+    "Rules": "Vanilla 26.3 server code, transcribed to C",
+    "Language": "C",
+    "How fmdb runs it": "Compiled into fmdb and called directly (Windows, Linux and macOS)",
+    "Starting power pulse": "The piston extends as if powered, then settles on real power",
+    "Minimal push limit": "Counted by fmdb's adapter",
+    "Push limit": "12",
+    "World box": "192 x 192 x 192 blocks, fixed",
+    "Random values": "Taken as 0"
+  },
+  "blocks": [
+    "stone",
+    "cyan_terracotta",
+    "sandstone",
+    "glass",
+    "slime_block",
+    "honey_block",
+    "redstone_block",
+    "obsidian",
+    "note_block",
+    "redstone_lamp",
+    "*_glazed_terracotta",
+    "observer",
+    "piston",
+    "sticky_piston",
+    "iron_trapdoor",
+    "oak_fence_gate",
+    "rail",
+    "powered_rail",
+    "detector_rail",
+    "activator_rail"
+  ],
+  "features": [
+    {
+      "id": "pistons",
+      "name": "Pistons and sticky pistons",
+      "support": "full",
+      "note": "moving-piston block entities, quasi-connectivity"
+    },
+    {
+      "id": "sticky_blocks",
+      "name": "Slime blocks",
+      "support": "full",
+      "note": ""
+    },
+    {
+      "id": "honey",
+      "name": "Honey blocks",
+      "support": "full",
+      "note": ""
+    },
+    {
+      "id": "observers",
+      "name": "Observers",
+      "support": "full",
+      "note": ""
+    },
+    {
+      "id": "shape_updates",
+      "name": "Shape updates",
+      "support": "full",
+      "note": "same order as the game"
+    },
+    {
+      "id": "note_blocks",
+      "name": "Note blocks",
+      "support": "partial",
+      "note": "only the harp, basedrum, hat and bass instruments"
+    },
+    {
+      "id": "rails",
+      "name": "Rails, powered, activator and detector rails",
+      "support": "full",
+      "note": ""
+    },
+    {
+      "id": "tnt",
+      "name": "TNT and primed TNT",
+      "support": "partial",
+      "note": "ignition direction taken as 0; an explosion stops the run"
+    },
+    {
+      "id": "falling_blocks",
+      "name": "Falling sand and anvils",
+      "support": "partial",
+      "note": "an anvil landing with a fall distance above 1 stops the run"
+    },
+    {
+      "id": "minecarts",
+      "name": "Minecarts (normal, chest, hopper, furnace)",
+      "support": "partial",
+      "note": "no passengers; a hopper minecart with two or more sources stops the run"
+    },
+    {
+      "id": "pistons_vs_entities",
+      "name": "Pistons moving entities",
+      "support": "full",
+      "note": "slime bounce, honey sticking"
+    }
+  ],
+  "limits": [
+    "Randomness is not emulated: every random draw is 0.",
+    "An explosion, an anvil landing with a large fall, or a hopper minecart with two or more sources is out of scope: the run stops.",
+    "The world is a fixed box with fixed capacities; a machine that travels or grows past them overflows.",
+    "No players, mobs, fluids, redstone dust, repeaters or comparators; all chunks are loaded and entities always tick.",
+    "Not proved equal to a formal model: a rare isolated bug would not be caught by sampling."
+  ]
+}

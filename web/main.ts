@@ -3,6 +3,7 @@ import defaultAvatarUrl from './default-avatar.webp?no-inline';
 import { assumedMcjeVersions, type Designer, type Catalog, type Machine, type MovementMode, type TimelineEvent } from './types';
 import { fastestSpeed, speed } from './metrics';
 import { openProblems } from './open-problems';
+import { mountModels } from './models';
 import { mountPareto } from './pareto';
 import { mountViewer } from './viewer';
 import './style.css';
@@ -24,8 +25,9 @@ const openProblemsRoute = /^\/open-problems(?:\/([a-z0-9-]+))?\/?$/;
 const routePage = () => {
   if (/^\/designers\/?$/.test(location.pathname)) return 'designers';
   if (openProblemsRoute.test(location.pathname)) return 'open-problems';
-  const page = new URLSearchParams(location.search).get('page');
-  return page === 'timeline' || page === 'pareto' || page === 'about' ? page : 'catalog';
+  const requestedPage = new URLSearchParams(location.search).get('page');
+  const page = requestedPage === 'models' ? 'engines' : requestedPage;
+  return page === 'timeline' || page === 'pareto' || page === 'engines' || page === 'about' ? page : 'catalog';
 };
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag); node.className = className;
@@ -311,12 +313,26 @@ function statistics(machine: Machine) {
     ['Created', machine.creation_date === null ? null : formatCreationDate(machine.creation_date)],
     ['Source data version', machine.source_data_version],
     ['Assumed MCJE version support', machine.assumed_mcje_version_support],
-    ['Movement verified', `Java ${machine.simulation_version}`],
   ];
   for (const [name, value] of stats) {
     if (value != null) list.append(el('dt', '', name), el('dd', '', String(value)));
   }
   aside.append(list);
+  const verification = el('details', 'verification');
+  verification.append(el('summary', '', 'Verification'));
+  for (const stat of catalog.stats) {
+    verification.append(el('h3', 'stat-check-title', stat.label));
+    const checks = el('ul', 'engine-checks');
+    for (const engine of stat.engines) {
+      const verified = machine.verified[stat.id]?.includes(engine) ?? false;
+      const item = el('li', `engine-check ${verified ? 'verified' : 'failed'}`);
+      item.append(el('span', 'engine-mark', verified ? '✓' : '✗'), el('span', 'engine-name', engine), el('span', 'engine-state', verified ? 'Verified' : 'Failed to verify'));
+      checks.append(item);
+    }
+    verification.append(checks);
+  }
+  aside.append(verification);
+
   if (machine.designers.length) aside.append(el('h2', 'eyebrow', 'Designers'));
   for (const designer of machine.designers) {
     const item = designerLink('', designer, 'designer');
@@ -496,7 +512,7 @@ function render() {
   disposePage?.(); disposePage = undefined; viewerStatus = ''; root.replaceChildren();
   document.body.classList.remove('machine-page');
   const route = routeId(), page = routePage();
-  const pageTitle = { designers: 'Designers', timeline: 'Timeline', pareto: 'Pareto frontier', 'open-problems': 'Open problems', about: '', catalog: '' }[page];
+  const pageTitle = { designers: 'Designers', timeline: 'Timeline', pareto: 'Pareto frontier', 'open-problems': 'Open problems', engines: 'Simulator engines', about: '', catalog: '' }[page];
   document.title = pageTitle ? `${pageTitle} | Flying Machine DB` : 'Flying Machine DB';
   document.querySelectorAll<HTMLAnchorElement>('.site-nav a').forEach(item => {
     if (item.dataset.page === page) item.setAttribute('aria-current', 'page');
@@ -510,10 +526,12 @@ function render() {
     disposePage = mountPareto(root, catalog.machines, archiveLink);
   } else if (page === 'open-problems') {
     root.append(renderOpenProblems(openProblemsRoute.exec(location.pathname)?.[1]));
+  } else if (page === 'engines') {
+    mountModels(root, catalog, archiveLink);
   } else if (page === 'about') {
     root.append(el('h1', '', 'About'));
   } else if (!route) {
-    const hero = el('section', 'hero'); hero.append(el('h1', '', 'A collection in motion.'), el('p', 'muted', 'Explore flying machines with verified movement in Minecraft Java 1.12.2.'));
+    const hero = el('section', 'hero'); hero.append(el('h1', '', 'A collection in motion.'), el('p', 'muted', 'Explore flying machines with verified movement.'));
     root.append(hero, filterPanel(), resultsSection()); renderGrid();
   } else {
     const machine = catalog.machines.find(m => String(m.id) === route);

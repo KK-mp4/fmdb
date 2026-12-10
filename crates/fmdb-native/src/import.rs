@@ -205,6 +205,7 @@ pub fn prepare(path: &Path, root: &Path, max_ticks: u32) -> Result<Prepared> {
         hash,
         Sidecar::read(path)?.parse()?,
         max_ticks,
+        &Default::default(),
     )
 }
 
@@ -263,6 +264,7 @@ pub fn import_directory(
             if let Some(existing) = cached.as_ref().filter(|record| {
                 record.source_path == source_path
                     && record.pipeline_revision == revision
+                    && !crate::stats::stale(&record.engine_results)
                     && record.max_ticks == max_ticks
             }) {
                 let metadata = sidecar.parse()?;
@@ -282,6 +284,13 @@ pub fn import_directory(
                 return Ok((hash, outcome));
             }
 
+            // Engine results are reused only for the same blocks (same pipeline) and tick budget; an engine whose code
+            // changed is measured again.
+            let reusable = cached
+                .as_ref()
+                .filter(|record| record.pipeline_revision == revision && record.max_ticks == max_ticks)
+                .map(|record| record.engine_results.clone())
+                .unwrap_or_default();
             let prepared = prepare_machine(
                 &path,
                 source_path,
@@ -289,6 +298,7 @@ pub fn import_directory(
                 hash.clone(),
                 sidecar.parse()?,
                 max_ticks,
+                &reusable,
             )?;
             seen.insert(hash.clone());
             let thumbnail = match cached {
@@ -307,10 +317,11 @@ pub fn import_directory(
                 Some(&metadata_sha256),
             )?;
             eprintln!(
-                "imported #{id}: {} ({} blocks, {} movement modes)",
+                "imported #{id}: {} ({} blocks, {} movement modes, verified: {})",
                 path.display(),
                 prepared.blocks.len(),
-                prepared.modes.len()
+                prepared.modes.len(),
+                crate::stats::summary(&prepared.verified)
             );
             Ok((hash, ImportOutcome::Imported))
         })();
@@ -361,6 +372,8 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
             hash,
             Sidecar::read(&path)?.parse()?,
             blobs.max_ticks,
+            // `verify` measures again: reusing stored results would check nothing.
+            &Default::default(),
         )
         .with_context(|| format!("verify {}", path.display()))?;
         ensure!(
@@ -371,6 +384,11 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
         ensure!(
             blobs.pipeline_revision == revision,
             "generation pipeline changed; reimport {}",
+            path.display()
+        );
+        ensure!(
+            !crate::stats::stale(&machine.engine_results),
+            "movement engines changed; reimport {}",
             path.display()
         );
         ensure!(
@@ -402,6 +420,14 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
         ensure!(
             machine.block_palette == prepared.palette && machine.movement_modes == prepared.modes,
             "computed statistics mismatch"
+        );
+        ensure!(
+            machine.verified == prepared.verified && machine.engine_results == prepared.engine_results,
+            "engine verification mismatch: stored {:?} {:?}, computed {:?} {:?}",
+            machine.verified,
+            machine.engine_results,
+            prepared.verified,
+            prepared.engine_results
         );
         ensure!(
             machine.assumed_mcje_version_support == Some(prepared.assumed_mcje_version_support),

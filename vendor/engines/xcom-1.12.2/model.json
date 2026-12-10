@@ -1,0 +1,109 @@
+{
+  "id": "xcom-1.12.2",
+  "name": "Upstream simulator, Minecraft 1.12.2",
+  "game_version": "1.12.2",
+  "summary": "The pinned C++ simulator of Minecraft Java 1.12.2 piston machines that produced every stored stat of the archive. It is built into fmdb with a few hooks that report the starting pulse and the largest push.",
+  "properties": {
+    "Rules": "1.12.2 server code, ported to C++",
+    "Language": "C++",
+    "How fmdb runs it": "Compiled into fmdb and called directly",
+    "Starting power pulse": "Built in: two game ticks of power on the piston",
+    "Minimal push limit": "Reported by the simulator",
+    "Push limit": "12",
+    "World box": "256 blocks tall (the machine must be under 128 tall)"
+  },
+  "blocks": [
+    "stone",
+    "cyan_terracotta",
+    "glass",
+    "slime_block",
+    "redstone_block",
+    "obsidian",
+    "bedrock",
+    "barrier",
+    "note_block",
+    "redstone_lamp",
+    "*_glazed_terracotta",
+    "observer",
+    "piston",
+    "sticky_piston",
+    "iron_trapdoor",
+    "oak_fence_gate",
+    "rail",
+    "powered_rail",
+    "detector_rail",
+    "activator_rail"
+  ],
+  "features": [
+    {
+      "id": "pistons",
+      "name": "Pistons and sticky pistons",
+      "support": "full",
+      "note": ""
+    },
+    {
+      "id": "sticky_blocks",
+      "name": "Slime blocks",
+      "support": "full",
+      "note": ""
+    },
+    {
+      "id": "honey",
+      "name": "Honey blocks",
+      "support": "none",
+      "note": "do not exist in 1.12"
+    },
+    {
+      "id": "observers",
+      "name": "Observers",
+      "support": "full",
+      "note": ""
+    },
+    {
+      "id": "shape_updates",
+      "name": "Shape updates",
+      "support": "none",
+      "note": "do not exist in 1.12"
+    },
+    {
+      "id": "note_blocks",
+      "name": "Note blocks",
+      "support": "full",
+      "note": ""
+    },
+    {
+      "id": "rails",
+      "name": "Rails, powered, activator and detector rails",
+      "support": "full",
+      "note": ""
+    },
+    {
+      "id": "tnt",
+      "name": "TNT and primed TNT",
+      "support": "none",
+      "note": "not accepted by fmdb"
+    },
+    {
+      "id": "falling_blocks",
+      "name": "Falling sand and anvils",
+      "support": "none",
+      "note": "not accepted by fmdb"
+    },
+    {
+      "id": "minecarts",
+      "name": "Minecarts (empty, chest, hopper, furnace)",
+      "support": "none",
+      "note": "not accepted by fmdb"
+    },
+    {
+      "id": "pistons_vs_entities",
+      "name": "Pistons moving entities",
+      "support": "none",
+      "note": "not accepted by fmdb"
+    }
+  ],
+  "limits": [
+    "fmdb feeds it blocks only, from the list above.",
+    "The machine must be under 128 blocks tall."
+  ]
+}

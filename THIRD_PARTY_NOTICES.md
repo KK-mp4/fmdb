@@ -7,9 +7,14 @@
 - **markdown-it**, Vitaly Puzrin and Alex Kocharin: MIT. License preserved in `licenses/markdown-it-MIT.txt`.
   https://github.com/markdown-it/markdown-it
 - **slimestone-AI C++ simulator**, X-com: MIT. Original source, copyright, and license
-  are preserved in `vendor/simulator/upstream/`; provenance is in `upstream.lock.json`.
+  are preserved in `vendor/engines/xcom-1.12.2/upstream/`; provenance is in `upstream.lock.json`.
   The separately maintained adapter is fmdb code under AGPL-3.0-only.
   https://github.com/X-com/slimestone-AI
+- **Lean-MineCraft-Model C engines**, Dryhb / LMCM contributors: MIT.
+  Unmodified 1.12.2 and 26.3 sources, licenses and notices are preserved under
+  `vendor/engines/dryhb-*/upstream/`; each engine's `upstream.lock.json` pins provenance.
+  fmdb's adapters and wrappers are AGPL-3.0-only.
+  https://github.com/Dryhb/Lean-MineCraft-Model
 - **Minecraft block models and textures**, Mojang: downloaded from the official
   1.20.4 client, not included in the source checkout. `assets.lock.json` records
   the client SHA-1 and generated asset-pack SHA-256. Minecraft is a trademark of

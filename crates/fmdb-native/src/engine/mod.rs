@@ -1,0 +1,207 @@
+//! Choice of simulation engine. Every engine answers the same question: given a machine and an activated block, does it
+//! move, and with what start, period and shift. The answer is the same [`Trial`] struct for all of them, so a caller can
+//! pick an engine by value and run it without knowing which one it is. Besides the cycle (start, period, shift) an engine
+//! reports `minimal_push_limit`, the most blocks one piston move carried; `pinhole_size` is filled in here from the shift.
+//! `stats` compares what every engine reports with the stored values.
+//!
+//! To add an engine:
+//! 1. write a module with `trial(blocks, trigger, max_ticks, pulse) -> Result<Trial>` (see `dryhb263`), including the
+//!    largest push (`minimal_push_limit`);
+//! 2. add a variant to [`Engine`], put it in [`Engine::ALL`], and give it an id in [`Engine::id`], a label in
+//!    [`Engine::label`] and a line in [`Engine::trial`]. The compiler points at each match that still needs the new variant.
+mod dryhb112;
+mod dryhb263;
+pub(crate) mod xcom;
+use crate::simulation;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Trial {
+    pub status: i32,
+    pub ticks: u32,
+    pub start: u32,
+    pub period: u32,
+    pub shift: Pos,
+    pub pinhole_size: u32,
+    pub minimal_push_limit: u32,
+}
+
+use anyhow::{bail, Result};
+use fmdb_core::{Block, Pos};
+use std::{fmt, str::FromStr};
+
+/// Returned (inside an `anyhow::Error`) when an engine cannot run at all on this machine, as opposed to failing on one
+/// machine: a missing binary or a platform the engine's C does not build on. Callers that store results must not treat it
+/// as "this machine failed" (`err.is::<Unavailable>()`).
+#[derive(Debug)]
+pub struct Unavailable(pub String);
+impl fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Unavailable {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Engine {
+    /// The pinned upstream C++ simulator (`vendor/engines/xcom-1.12.2`), the engine the archive uses today.
+    Upstream,
+    /// `vendor/engines/dryhb-1.12.2`, run as a subprocess; `build.rs` compiles its program.
+    Mc112CoreTnt,
+    /// `vendor/engines/dryhb-26.3`, compiled into fmdb.
+    Mc263CoreTnt,
+}
+
+impl Engine {
+    pub const ALL: [Engine; 3] = [Engine::Upstream, Engine::Mc112CoreTnt, Engine::Mc263CoreTnt];
+
+    /// Stable directory name under `vendor/engines/`. Used on command lines and in output.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Engine::Upstream => "xcom-1.12.2",
+            Engine::Mc112CoreTnt => "dryhb-1.12.2",
+            Engine::Mc263CoreTnt => "dryhb-26.3",
+        }
+    }
+
+    /// Name shown with a machine's verified stats (website and database): game version, then who wrote the engine.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Engine::Upstream => "Java 1.12.2 (Xcom C++)",
+            Engine::Mc112CoreTnt => "Java 1.12.2 (dryhb C)",
+            Engine::Mc263CoreTnt => "Java 26.3 (dryhb C)",
+        }
+    }
+
+    /// Hash of everything that decides what this engine measures: its code, fmdb's mapping to it, and the measuring code
+    /// shared by all engines. Stored with each result; a different hash means the result must be measured again. It is
+    /// separate from `pipeline_revision` because changing an engine must not regenerate thumbnails. Upstream's results are
+    /// the stored modes themselves, so they follow the pipeline instead.
+    pub fn revision(self) -> String {
+        let files: &[&[u8]] = match self {
+            Engine::Upstream => return String::new(),
+            Engine::Mc112CoreTnt => &[
+                include_bytes!("dryhb112.rs"),
+                include_bytes!("../../../../vendor/engines/dryhb-1.12.2/adapter/adapter.c"),
+                include_bytes!("../../../../vendor/engines/dryhb-1.12.2/upstream/drv_cases.c"),
+                include_bytes!(
+                    "../../../../vendor/engines/dryhb-1.12.2/upstream/engine/umengine.h"
+                ),
+                include_bytes!("../../../../vendor/engines/dryhb-1.12.2/upstream/engine/ument.h"),
+                include_bytes!(
+                    "../../../../vendor/engines/dryhb-1.12.2/upstream/engine/ument_types.h"
+                ),
+                include_bytes!("../../../../vendor/engines/dryhb-1.12.2/upstream/engine/boxes12.h"),
+            ],
+            Engine::Mc263CoreTnt => &[
+                include_bytes!("dryhb263.rs"),
+                include_bytes!("../../../../vendor/engines/dryhb-26.3/adapter/adapter.c"),
+                include_bytes!("../../../../vendor/engines/dryhb-26.3/upstream/drv_cases.c"),
+                include_bytes!("../../../../vendor/engines/dryhb-26.3/upstream/engine/umengine.h"),
+                include_bytes!("../../../../vendor/engines/dryhb-26.3/upstream/engine/ument.h"),
+                include_bytes!("../../../../vendor/engines/dryhb-26.3/upstream/engine/umrun.h"),
+                include_bytes!("../../../../vendor/engines/dryhb-26.3/upstream/engine/umvox.h"),
+                include_bytes!(
+                    "../../../../vendor/engines/dryhb-26.3/upstream/engine/blockshapes.h"
+                ),
+                include_bytes!("../../../../vendor/engines/dryhb-26.3/upstream/engine/mthtables.h"),
+            ],
+        };
+        let shared: [&[u8]; 4] = [
+            include_bytes!("mod.rs"),
+            include_bytes!("../stats.rs"),
+            include_bytes!("../../build.rs"),
+            include_bytes!("../../../../vendor/engines/compat.h"),
+        ];
+        let mut content = Vec::new();
+        for bytes in shared.iter().chain(files) {
+            content.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+            content.extend_from_slice(bytes);
+        }
+        crate::sha256(&content)
+    }
+
+    /// What the engine can and cannot simulate, as the "Simulator engines" page shows it: the `model.json` stored next to the engine's
+    /// code, plus its `label`. Properties and features use the same keys in every file so the page can compare them.
+    pub fn model(self) -> Result<serde_json::Value> {
+        let text = match self {
+            Engine::Upstream => include_str!("../../../../vendor/engines/xcom-1.12.2/model.json"),
+            Engine::Mc112CoreTnt => {
+                include_str!("../../../../vendor/engines/dryhb-1.12.2/model.json")
+            }
+            Engine::Mc263CoreTnt => {
+                include_str!("../../../../vendor/engines/dryhb-26.3/model.json")
+            }
+        };
+        let mut model: serde_json::Value = serde_json::from_str(text)?;
+        anyhow::ensure!(
+            model["id"] == self.id(),
+            "model.json of {} has id {}",
+            self.id(),
+            model["id"]
+        );
+        model["label"] = self.label().into();
+        Ok(model)
+    }
+
+    /// Run one trial of `blocks` with the block at `trigger` activated (`pulse`: the upstream starting power pulse, which not
+    /// every engine supports). Tick numbers are the engine's own; compare period and shift across engines, not `start`.
+    pub fn trial(
+        self,
+        blocks: &[Block],
+        trigger: Pos,
+        max_ticks: u32,
+        pulse: bool,
+    ) -> Result<Trial> {
+        self.trial_with_measurement(blocks, trigger, max_ticks, pulse, true)
+    }
+
+    pub(crate) fn trial_with_measurement(
+        self,
+        blocks: &[Block],
+        trigger: Pos,
+        max_ticks: u32,
+        pulse: bool,
+        measure: bool,
+    ) -> Result<Trial> {
+        let mut trial = match self {
+            Engine::Upstream => xcom::trial(blocks, trigger, max_ticks, pulse, measure)?,
+            Engine::Mc112CoreTnt => dryhb112::trial(blocks, trigger, max_ticks, pulse)?,
+            Engine::Mc263CoreTnt => dryhb263::trial(blocks, trigger, max_ticks, pulse)?,
+        };
+        // The opening depends only on the blocks and the shift, so it is the same code for every engine.
+        if measure && trial.status == 1 {
+            trial.pinhole_size = simulation::pinhole_size(blocks, trial.shift)?;
+        }
+        Ok(trial)
+    }
+}
+
+impl fmt::Display for Engine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.id())
+    }
+}
+
+impl FromStr for Engine {
+    type Err = anyhow::Error;
+    /// Accepts an engine's id, ignoring case.
+    fn from_str(s: &str) -> Result<Self> {
+        let id = match s.to_ascii_lowercase().as_str() {
+            "upstream" => "xcom-1.12.2",
+            "mc1.12/core_tnt" => "dryhb-1.12.2",
+            "mc26.3/core_tnt" => "dryhb-26.3",
+            _ => s,
+        };
+        match Engine::ALL
+            .into_iter()
+            .find(|e| e.id().eq_ignore_ascii_case(id))
+        {
+            Some(e) => Ok(e),
+            None => bail!(
+                "unknown engine {s:?}; available: {}",
+                Engine::ALL.map(Engine::id).join(", ")
+            ),
+        }
+    }
+}

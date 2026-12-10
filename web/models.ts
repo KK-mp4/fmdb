@@ -194,7 +194,7 @@ export function mountModels(
   const selected = new Set(models.map(model => model.id));
   const page = el('div', 'models-page');
   const hero = el('header', 'models-hero');
-  hero.append(el('h1', '', 'Models'), el('p', 'muted', 'Every machine is simulated by the engines below. The upstream simulator produced the stored values; the others check them. Each engine has its own rules and limits.'));
+  hero.append(el('h1', '', 'Simulator engines'), el('p', 'muted', 'Every machine is simulated by the engines below. The upstream simulator produced the stored values; the others check them. Each engine has its own rules and limits.'));
 
   const engines = section('Engines', 'Open Details for what an engine can simulate. Add engines to the comparison below.');
   const cards = el('div', 'model-cards');

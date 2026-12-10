@@ -1,13 +1,25 @@
 use std::{env, fs, path::PathBuf};
 
 fn main() {
+    // clang-cl needs the same SDK include/library environment as cl.exe. cc discovers
+    // Visual Studio even when Cargo is launched from an ordinary PowerShell window.
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        let tools = cc::windows_registry::find_tool(&env::var("TARGET").unwrap(), "cl.exe")
+            .expect("install Visual Studio C++ Build Tools and a Windows SDK");
+        let command = tools.to_command();
+        for (key, value) in command.get_envs() {
+            if let Some(value) = value {
+                env::set_var(key, value);
+            }
+        }
+    }
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../..");
     println!("cargo:rerun-if-env-changed=FMDB_SIMULATOR_SOURCE");
     let source = env::var_os("FMDB_SIMULATOR_SOURCE")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("vendor/simulator/upstream"))
+        .unwrap_or_else(|| root.join("vendor/engines/xcom-1.12.2/upstream"))
         .join("src");
-    let adapter = root.join("vendor/simulator/adapter");
+    let adapter = root.join("vendor/engines/xcom-1.12.2/adapter");
     let output = PathBuf::from(env::var("OUT_DIR").unwrap()).join("simulator");
     fs::create_dir_all(&output).unwrap();
     println!("cargo:rerun-if-changed={}", source.display());
@@ -23,9 +35,11 @@ fn main() {
         let name = path.file_name().unwrap();
         let dest = output.join(name);
         let patch_source = match name.to_str() {
-            Some("simulator.h") => Some(include_str!("../../vendor/simulator/adapter/hooks.patch")),
+            Some("simulator.h") => Some(include_str!(
+                "../../vendor/engines/xcom-1.12.2/adapter/hooks.patch"
+            )),
             Some("simulator.cpp") => Some(include_str!(
-                "../../vendor/simulator/adapter/piston-move.patch"
+                "../../vendor/engines/xcom-1.12.2/adapter/piston-move.patch"
             )),
             _ => None,
         };
@@ -50,51 +64,71 @@ fn main() {
     build.flag_if_supported("-Wno-unused-parameter");
     build.compile("fmdb_simulator");
 
-    // MC26.3/Core_tnt engine: fmdb's C entry point includes the engine's own sources unchanged. The engine is GCC/POSIX C
-    // (statement expressions, strtok_r, clock_gettime), so it is only built where that compiles; elsewhere
-    // `mc263_core_tnt::trial` reports that the engine is unavailable.
-    println!("cargo::rustc-check-cfg=cfg(mc263_engine)");
-    if env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
-        build_mc112_program(&root);
-        let engine = root.join("ai/engines/MC26.3/Core_tnt/c");
-        let adapter = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("adapters/mc263_core_tnt.c");
-        println!("cargo:rerun-if-changed={}", engine.display());
-        println!("cargo:rerun-if-changed={}", adapter.display());
-        cc::Build::new()
-            .file(adapter)
-            .include(&engine)
-            .define("BX", "192")
-            .define("BY", "192")
-            .define("BZ", "192")
-            .define("MAXBE", "(1<<20)")
-            .opt_level(2)
-            .flag_if_supported("-ffp-contract=off")
-            .warnings(false)
-            .compile("fmdb_mc263_core_tnt");
-        println!("cargo:rustc-cfg=mc263_engine");
-    }
+    build_mc112_program(&root);
+    let mut engine = dryhb_build(&root, "dryhb-26.3");
+    engine
+        .define("MAXBE", "(1<<20)")
+        .compile("fmdb_mc263_core_tnt");
 }
 
-/// MC1.12/Core_tnt is driven as a program: compile fmdb's `adapters/mc112_core_tnt.c` (the engine's driver plus a push
-/// counter, engine files included unchanged) into `OUT_DIR` with a 192^3 box (the engine's `build.sh` uses 96^3) and tell the
-/// crate where it is (`FMDB_UMCASES_MC112`).
-fn build_mc112_program(root: &std::path::Path) {
-    let engine = root.join("ai/engines/MC1.12/Core_tnt/c");
-    let adapter = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("adapters/mc112_core_tnt.c");
+/// Both Dryhb adapters compile unchanged GNU C with Clang on MSVC, GCC/Clang elsewhere.
+/// Clang-cl uses cc's Visual Studio/SDK discovery, producing native MSVC-compatible objects.
+fn dryhb_build(root: &std::path::Path, name: &str) -> cc::Build {
+    let engine = root.join("vendor/engines").join(name);
     println!("cargo:rerun-if-changed={}", engine.display());
-    println!("cargo:rerun-if-changed={}", adapter.display());
-    let program = PathBuf::from(env::var("OUT_DIR").unwrap()).join("umcases_mc112");
-    let compiler = cc::Build::new().get_compiler();
+    println!(
+        "cargo:rerun-if-changed={}",
+        root.join("vendor/engines/compat.h").display()
+    );
+    println!("cargo:rerun-if-env-changed=FMDB_ENGINE_CC");
+    let mut build = cc::Build::new();
+    if let Some(compiler) = env::var_os("FMDB_ENGINE_CC") {
+        build.compiler(compiler);
+    } else if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        build.compiler("clang-cl");
+    }
+    build
+        .file(engine.join("adapter/adapter.c"))
+        .include(engine.join("upstream"))
+        .define("BX", "192")
+        .define("BY", "192")
+        .define("BZ", "192")
+        .opt_level(2)
+        .warnings(false);
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        build.flag("/clang:-ffp-contract=off");
+    } else {
+        build.flag("-ffp-contract=off");
+    }
+    build
+}
+
+/// The trace driver is embedded into the Rust binary and extracted at runtime, so installed/copied CLIs work too.
+fn build_mc112_program(root: &std::path::Path) {
+    let build = dryhb_build(root, "dryhb-1.12.2");
+    let out = PathBuf::from(env::var("OUT_DIR").unwrap());
+    let msvc = env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
+    let windows = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
+    let program = out.join(if windows {
+        "umcases_mc112.exe"
+    } else {
+        "umcases_mc112"
+    });
+    let compiler = build.get_compiler();
     let mut command = compiler.to_command();
-    command
-        .args(["-O2", "-ffp-contract=off", "-w", "-DBX=192", "-DBY=192", "-DBZ=192"])
-        .arg("-I")
-        .arg(&engine)
-        .arg("-o")
-        .arg(&program)
-        .arg(&adapter)
-        .arg("-lm");
-    let status = command.status().expect("run the C compiler for MC1.12/Core_tnt");
+    let engine = root.join("vendor/engines/dryhb-1.12.2");
+    command.arg(engine.join("adapter/adapter.c"));
+    if msvc {
+        command
+            .arg(format!("/Fe{}", program.display()))
+            .arg(format!("/Fo{}", out.join("umcases_mc112.obj").display()))
+            .args(["/link", "/STACK:16777216"]);
+    } else {
+        command.arg("-o").arg(&program).arg("-lm");
+    }
+    let status = command
+        .status()
+        .expect("run the C compiler for MC1.12/Core_tnt");
     assert!(status.success(), "compiling MC1.12/Core_tnt failed");
     println!("cargo:rustc-env=FMDB_UMCASES_MC112={}", program.display());
 }

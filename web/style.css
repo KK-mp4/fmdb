@@ -93,3 +93,5 @@
 .engine-check.verified{border-left-color:#3fb950}.engine-check.verified .engine-mark,.engine-check.verified .engine-state{color:#3fb950}
 .engine-check.failed{border-left-color:#f85149}.engine-check.failed .engine-mark,.engine-check.failed .engine-state{color:#f85149}
 .engine-mark{font-weight:700}.engine-state{font-size:.8rem;white-space:nowrap}
+
+.verification{margin:12px 0 20px}.verification>summary{cursor:pointer;font-weight:600}.verification[open]>summary{margin-bottom:12px}

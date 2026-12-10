@@ -1,14 +1,14 @@
 {
-  "id": "MC26.3/Core_tnt",
-  "name": "Core TNT, Minecraft 26.3",
-  "game_version": "26.3",
-  "summary": "A C transcription of the 26.3 server code: pistons with moving-piston block entities, slime and honey, observers, neighbour and shape update order, falling blocks, minecarts, TNT, rails and pistons against entities on exact shapes. Random values are taken as 0.",
+  "id": "dryhb-1.12.2",
+  "name": "Core TNT, Minecraft 1.12.2",
+  "game_version": "1.12.2",
+  "summary": "A C transcription of the vanilla 1.12.2 server code: recursive neighbour updates, observers, scheduled ticks, double-buffered block events, tile-entity lists, pistons, rails, TNT, falling blocks and minecarts. Random values are taken as 0.",
   "properties": {
-    "Rules": "Vanilla 26.3 server code, transcribed to C",
+    "Rules": "Vanilla 1.12.2 server code, transcribed to C",
     "Language": "C",
-    "How fmdb runs it": "Compiled into fmdb and called directly",
-    "Starting power pulse": "The piston extends as if powered, then settles on real power",
-    "Minimal push limit": "Counted by fmdb's adapter",
+    "How fmdb runs it": "Bundled native helper executable (Windows, Linux and macOS)",
+    "Starting power pulse": "A redstone block in a free cell beside the piston for one tick",
+    "Minimal push limit": "Counted by fmdb's driver",
     "Push limit": "12",
     "World box": "192 x 192 x 192 blocks, fixed",
     "Random values": "Taken as 0"
@@ -19,7 +19,6 @@
     "sandstone",
     "glass",
     "slime_block",
-    "honey_block",
     "redstone_block",
     "obsidian",
     "note_block",
@@ -40,7 +39,7 @@
       "id": "pistons",
       "name": "Pistons and sticky pistons",
       "support": "full",
-      "note": "moving-piston block entities, quasi-connectivity"
+      "note": "push limit 12, quasi-connectivity, block dropping on short pulses"
     },
     {
       "id": "sticky_blocks",
@@ -51,8 +50,8 @@
     {
       "id": "honey",
       "name": "Honey blocks",
-      "support": "full",
-      "note": ""
+      "support": "none",
+      "note": "do not exist in 1.12"
     },
     {
       "id": "observers",
@@ -63,14 +62,14 @@
     {
       "id": "shape_updates",
       "name": "Shape updates",
-      "support": "full",
-      "note": "same order as the game"
+      "support": "none",
+      "note": "do not exist in 1.12"
     },
     {
       "id": "note_blocks",
       "name": "Note blocks",
-      "support": "partial",
-      "note": "only the harp, basedrum, hat and bass instruments"
+      "support": "full",
+      "note": "have a tile entity in 1.12: immovable, no block updates when played"
     },
     {
       "id": "rails",
@@ -82,17 +81,17 @@
       "id": "tnt",
       "name": "TNT and primed TNT",
       "support": "partial",
-      "note": "ignition direction taken as 0; an explosion stops the run"
+      "note": "ignition angle taken as 0; an explosion stops the run"
     },
     {
       "id": "falling_blocks",
       "name": "Falling sand and anvils",
       "support": "partial",
-      "note": "an anvil landing with a fall distance above 1 stops the run"
+      "note": "an anvil landing with damage stops the run"
     },
     {
       "id": "minecarts",
-      "name": "Minecarts (normal, chest, hopper, furnace)",
+      "name": "Minecarts (empty, chest, hopper, furnace)",
       "support": "partial",
       "note": "no passengers; a hopper minecart with two or more sources stops the run"
     },
@@ -100,14 +99,13 @@
       "id": "pistons_vs_entities",
       "name": "Pistons moving entities",
       "support": "full",
-      "note": "slime bounce, honey sticking"
+      "note": ""
     }
   ],
   "limits": [
     "Randomness is not emulated: every random draw is 0.",
-    "An explosion, an anvil landing with a large fall, or a hopper minecart with two or more sources is out of scope: the run stops.",
+    "An explosion, an anvil landing with damage, or a hopper minecart with two or more sources is out of scope: the run stops.",
     "The world is a fixed box with fixed capacities; a machine that travels or grows past them overflows.",
-    "No players, mobs, fluids, redstone dust, repeaters or comparators; all chunks are loaded and entities always tick.",
-    "Not proved equal to a formal model: a rare isolated bug would not be caught by sampling."
+    "No players, mobs, fluids or redstone dust; all chunks are loaded and entities always tick."
   ]
 }

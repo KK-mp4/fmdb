@@ -1,12 +1,12 @@
-//! Adapter between fmdb and the Ultimate_Model engine `ai/engines/MC1.12/Core_tnt` (Minecraft 1.12.2).
+//! Adapter between fmdb and the Ultimate_Model engine `vendor/engines/dryhb-1.12.2` (Minecraft 1.12.2).
 //!
 //! This file is specific to that one engine. It knows its binary, its block names and its trace format, so it is not a
-//! general layer for the other engines in `ai/engines/`. The engine's own files are never edited: they are an unchanged
+//! general layer for the other engines in `vendor/engines/`. The engine's own files are never edited: they are an unchanged
 //! copy, and everything fmdb needs to bridge the two lives here.
 //!
 //! # What the engine is
 //! A C transcription of the vanilla 1.12.2 server code (pistons, observers, rails, TNT, ...). It is driven as a
-//! subprocess, `umcases start.txt trigger.txt maxTicks` (fmdb's `adapters/mc112_core_tnt.c`: the engine's driver, plus the push
+//! subprocess, `umcases start.txt trigger.txt maxTicks` (fmdb's `vendor/engines/dryhb-1.12.2/adapter/adapter.c`: the engine's driver, plus the push
 //! counter), and prints a text trace of the world after every tick:
 //!
 //! ```text
@@ -57,24 +57,67 @@
 //! - Results are not guaranteed to equal the upstream simulator: on the catalog the engine agreed with it on most trials
 //!   and differed on some observer triggers.
 //!
-//! The engine program (`umcases`) is compiled from `adapters/mc112_core_tnt.c` (which includes the engine's `drv_cases.c`) by `build.rs` (GCC or Clang;
-//! not on MSVC, where the engine is unavailable). Compare with the other engines:
+//! The bundled engine program (`umcases`) is compiled by `build.rs` using clang-cl on MSVC or GCC/Clang elsewhere. Compare with the other engines:
 //! `cargo run --example engines_probe -- <schematic> [maxTicks]`.
 use crate::{engine::Unavailable, simulation::Trial};
 use anyhow::{bail, ensure, Context, Result};
 use fmdb_core::{Block, Pos};
-use std::{collections::HashMap, fmt::Write as _, path::PathBuf, process::Command};
+use std::{collections::HashMap, fmt::Write as _, process::Command};
 
 /// Largest distance of the two sentinel blocks from the machine's bounding box, per axis.
 const MAX_PAD: i32 = 40;
 /// The engine box edge (`-DBX/-DBY/-DBZ` in `build.rs`) minus its write margin and the trace window.
 const USABLE_BOX: i32 = 176;
 
-/// The engine program built by `build.rs`, if this platform has it.
-pub fn umcases_path() -> Result<PathBuf> {
-    match option_env!("FMDB_UMCASES_MC112") {
-        Some(path) => Ok(PathBuf::from(path)),
-        None => Err(Unavailable("MC1.12/Core_tnt is not built on this platform (its C needs GCC or Clang)".into()).into()),
+/// Share the embedded helper between concurrent trials. The final trial removes its private
+/// directory; Rust statics do not run destructors, so the registry holds only a weak reference.
+fn umcases_program() -> Result<std::sync::Arc<tempfile::TempDir>> {
+    use std::sync::{Arc, Mutex, Weak};
+    static PROGRAM: Mutex<Weak<tempfile::TempDir>> = Mutex::new(Weak::new());
+    let mut slot = PROGRAM.lock().unwrap_or_else(|error| error.into_inner());
+    if let Some(directory) = slot.upgrade() {
+        return Ok(directory);
+    }
+    let directory = (|| -> Result<tempfile::TempDir> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join(if cfg!(windows) {
+            "umcases.exe"
+        } else {
+            "umcases"
+        });
+        std::fs::write(&path, include_bytes!(env!("FMDB_UMCASES_MC112")))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(directory)
+    })()
+    .map_err(|error| Unavailable(format!("unpack bundled MC1.12/Core_tnt engine: {error:#}")))?;
+    let directory = Arc::new(directory);
+    *slot = Arc::downgrade(&directory);
+    Ok(directory)
+}
+
+#[cfg(test)]
+mod helper_tests {
+    #[test]
+    fn bundled_helper_is_shared_and_cleaned_up() {
+        let first = super::umcases_program().unwrap();
+        let second = super::umcases_program().unwrap();
+        assert!(std::sync::Arc::ptr_eq(&first, &second));
+        let path = first.path().to_owned();
+        assert!(path
+            .join(if cfg!(windows) {
+                "umcases.exe"
+            } else {
+                "umcases"
+            })
+            .is_file());
+        drop(first);
+        assert!(path.exists());
+        drop(second);
+        assert!(!path.exists());
     }
 }
 
@@ -95,11 +138,18 @@ pub fn block_line(b: &Block) -> Result<String> {
         "redstone_block" => "redstone_block".into(),
         "obsidian" => "obsidian".into(),
         "note_block" => "noteblock note=0 powered=0".into(),
-        "redstone_lamp" => if flag("lit") == "true" { "lit_redstone_lamp" } else { "redstone_lamp" }.into(),
+        "redstone_lamp" => if flag("lit") == "true" {
+            "lit_redstone_lamp"
+        } else {
+            "redstone_lamp"
+        }
+        .into(),
         // every glazed terracotta is the engine's PUSH_ONLY block
         "white_glazed_terracotta" => format!("cyan_glazed_terracotta facing={facing}"),
         "observer" => format!("observer facing={facing} powered={}", flag("powered")),
-        "piston" | "sticky_piston" => format!("{name} facing={facing} extended={}", flag("extended")),
+        "piston" | "sticky_piston" => {
+            format!("{name} facing={facing} extended={}", flag("extended"))
+        }
         "piston_head" => format!(
             "piston_head facing={facing} short={} type={}",
             flag("short"),
@@ -119,7 +169,11 @@ pub fn block_line(b: &Block) -> Result<String> {
         "rail" => format!("rail shape={}", prop(b, "shape", "north_south")),
         "powered_rail" | "detector_rail" | "activator_rail" => format!(
             "{} shape={} powered={}",
-            if name == "powered_rail" { "golden_rail" } else { name },
+            if name == "powered_rail" {
+                "golden_rail"
+            } else {
+                name
+            },
             prop(b, "shape", "north_south"),
             flag("powered")
         ),
@@ -129,8 +183,15 @@ pub fn block_line(b: &Block) -> Result<String> {
 
 /// Natural activation of the block at `trigger`. Observers are fired (tick in 2 gt); everything else gets a block update.
 pub fn trigger_line(blocks: &[Block], trigger: Pos) -> Result<String> {
-    let b = blocks.iter().find(|b| b.pos == trigger).context("trigger is not a machine block")?;
-    let verb = if b.name.ends_with("observer") { "fire" } else { "update" };
+    let b = blocks
+        .iter()
+        .find(|b| b.pos == trigger)
+        .context("trigger is not a machine block")?;
+    let verb = if b.name.ends_with("observer") {
+        "fire"
+    } else {
+        "update"
+    };
     Ok(format!("{verb} {} {} {}", trigger.x, trigger.y, trigger.z))
 }
 
@@ -138,8 +199,14 @@ pub fn trigger_line(blocks: &[Block], trigger: Pos) -> Result<String> {
 /// from its front), empty, touching no other machine block and not under a cell next to another piston (quasi-connectivity), so
 /// the pulse reaches the trigger piston alone.
 fn pulse_cell(blocks: &[Block], trigger: &Block) -> Result<Pos> {
-    const DIRS: [(&str, [i32; 3]); 6] =
-        [("down", [0, -1, 0]), ("up", [0, 1, 0]), ("north", [0, 0, -1]), ("south", [0, 0, 1]), ("west", [-1, 0, 0]), ("east", [1, 0, 0])];
+    const DIRS: [(&str, [i32; 3]); 6] = [
+        ("down", [0, -1, 0]),
+        ("up", [0, 1, 0]),
+        ("north", [0, 0, -1]),
+        ("south", [0, 0, 1]),
+        ("west", [-1, 0, 0]),
+        ("east", [1, 0, 0]),
+    ];
     let at = |p: Pos| blocks.iter().find(|b| b.pos == p);
     let step = |p: Pos, d: [i32; 3]| Pos::new(p.x + d[0], p.y + d[1], p.z + d[2]);
     let front = prop(trigger, "facing", "north");
@@ -151,7 +218,8 @@ fn pulse_cell(blocks: &[Block], trigger: &Block) -> Result<Pos> {
         let alone = DIRS.iter().all(|(_, e)| {
             let beside = step(cell, *e);
             let quasi = step(beside, [0, -1, 0]);
-            let other_piston = |p: Pos| at(p).is_some_and(|b| b.pos != trigger.pos && b.name.ends_with("piston"));
+            let other_piston =
+                |p: Pos| at(p).is_some_and(|b| b.pos != trigger.pos && b.name.ends_with("piston"));
             (beside == trigger.pos || at(beside).is_none()) && !other_piston(quasi)
         });
         if alone {
@@ -179,30 +247,70 @@ fn build_input(blocks: &[Block], trigger: Pos, pulse: bool) -> Result<Input> {
     // Sentinels widen the box and the trace window; the wider the machine, the less room is left for them.
     let pad = |lo: i32, hi: i32| ((USABLE_BOX - (hi - lo)).max(0) / 2).min(MAX_PAD);
     let (px, py, pz) = (pad(x0, x1), pad(y0, y1), pad(z0, z1));
-    ensure!(y1 - y0 < 200, "machine too tall for the engine's 0..255 world");
+    ensure!(
+        y1 - y0 < 200,
+        "machine too tall for the engine's 0..255 world"
+    );
     let dy = 128 - (y0 + y1) / 2; // engine wants y in 0..255
     let mut start = String::new();
     for b in blocks {
-        writeln!(start, "{} {} {} {}", b.pos.x, b.pos.y + dy, b.pos.z, block_line(b)?)?;
+        writeln!(
+            start,
+            "{} {} {} {}",
+            b.pos.x,
+            b.pos.y + dy,
+            b.pos.z,
+            block_line(b)?
+        )?;
     }
-    let sentinels = [(x0 - px, y0 + dy - py, z0 - pz), (x1 + px, y1 + dy + py, z1 + pz)];
+    let sentinels = [
+        (x0 - px, y0 + dy - py, z0 - pz),
+        (x1 + px, y1 + dy + py, z1 + pz),
+    ];
     for (x, y, z) in sentinels {
         writeln!(start, "{x} {y} {z} sandstone")?;
     }
     let t = Pos::new(trigger.x, trigger.y + dy, trigger.z);
-    let shifted: Vec<Block> = blocks.iter().map(|b| Block { pos: Pos::new(b.pos.x, b.pos.y + dy, b.pos.z), ..b.clone() }).collect();
+    let shifted: Vec<Block> = blocks
+        .iter()
+        .map(|b| Block {
+            pos: Pos::new(b.pos.x, b.pos.y + dy, b.pos.z),
+            ..b.clone()
+        })
+        .collect();
     if pulse {
-        let piston = shifted.iter().find(|b| b.pos == t).context("trigger is not a machine block")?;
-        ensure!(piston.name.ends_with("piston"), "the starting power pulse applies to pistons only");
+        let piston = shifted
+            .iter()
+            .find(|b| b.pos == t)
+            .context("trigger is not a machine block")?;
+        ensure!(
+            piston.name.ends_with("piston"),
+            "the starting power pulse applies to pistons only"
+        );
         let c = pulse_cell(&shifted, piston)?;
-        return Ok(Input { start, trigger: format!("pulse {} {} {}\n", c.x, c.y, c.z), sentinels, pulse: Some((c.x, c.y, c.z)) });
+        return Ok(Input {
+            start,
+            trigger: format!("pulse {} {} {}\n", c.x, c.y, c.z),
+            sentinels,
+            pulse: Some((c.x, c.y, c.z)),
+        });
     }
-    Ok(Input { start, trigger: trigger_line(&shifted, t)? + "\n", sentinels, pulse: None })
+    Ok(Input {
+        start,
+        trigger: trigger_line(&shifted, t)? + "\n",
+        sentinels,
+        pulse: None,
+    })
 }
 
 /// Run the engine and turn its trace into a fmdb `Trial`. The tick budget grows until a repeated state shows up.
 pub fn trial(blocks: &[Block], trigger: Pos, max_ticks: u32, pulse: bool) -> Result<Trial> {
-    let bin = umcases_path()?;
+    let program = umcases_program()?;
+    let bin = program.path().join(if cfg!(windows) {
+        "umcases.exe"
+    } else {
+        "umcases"
+    });
     let input = build_input(blocks, trigger, pulse)?;
     let dir = tempfile::tempdir()?;
     std::fs::write(dir.path().join("start.txt"), &input.start)?;
@@ -215,11 +323,22 @@ pub fn trial(blocks: &[Block], trigger: Pos, max_ticks: u32, pulse: bool) -> Res
             .arg(budget.to_string())
             .output()
             .with_context(|| format!("run {}", bin.display()))?;
-        ensure!(out.status.success(), "engine failed: {}", String::from_utf8_lossy(&out.stderr));
-        if let Some(trial) = analyse(&String::from_utf8(out.stdout)?, &input.sentinels, input.pulse)? {
+        ensure!(
+            out.status.success(),
+            "engine failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        if let Some(trial) = analyse(
+            &String::from_utf8(out.stdout)?,
+            &input.sentinels,
+            input.pulse,
+        )? {
             return Ok(trial);
         }
-        ensure!(budget < max_ticks, "tick budget exhausted after {max_ticks} ticks without a repeated state");
+        ensure!(
+            budget < max_ticks,
+            "tick budget exhausted after {max_ticks} ticks without a repeated state"
+        );
         budget = budget.saturating_mul(4).min(max_ticks);
     }
 }
@@ -261,8 +380,14 @@ fn body_item(rest: &str) -> Option<String> {
                 "fence_gate" => &["open", "powered"],
                 _ => &[],
             };
-            let name = if name == "lit_redstone_lamp" { "redstone_lamp" } else { name };
-            let kept: Vec<&str> = tokens.filter(|t| !ignored.iter().any(|k| t.split('=').next() == Some(*k))).collect();
+            let name = if name == "lit_redstone_lamp" {
+                "redstone_lamp"
+            } else {
+                name
+            };
+            let kept: Vec<&str> = tokens
+                .filter(|t| !ignored.iter().any(|k| t.split('=').next() == Some(*k)))
+                .collect();
             Some(format!("{name} {}", kept.join(" ")))
         }
     }
@@ -270,21 +395,44 @@ fn body_item(rest: &str) -> Option<String> {
 
 /// One tick of the trace, translation-normalized: lines keyed by coordinates relative to the lowest `B` cell.
 /// `None`: no repeat in this trace. A repeat among the complete ticks before an engine abort still counts.
-fn analyse(trace: &str, sentinels: &[(i32, i32, i32); 2], pulse: Option<(i32, i32, i32)>) -> Result<Option<Trial>> {
+fn analyse(
+    trace: &str,
+    sentinels: &[(i32, i32, i32); 2],
+    pulse: Option<(i32, i32, i32)>,
+) -> Result<Option<Trial>> {
     let mut ticks: Vec<(Pos, Vec<String>)> = Vec::new(); // (origin, normalized lines)
     let mut bodies: Vec<Vec<String>> = Vec::new(); // sorted body items per tick, see `body_item`
     let mut cur: Vec<(char, [i32; 3], &str)> = Vec::new();
     let mut flush = |cur: &mut Vec<(char, [i32; 3], &str)>, ticks: &mut Vec<(Pos, Vec<String>)>| {
         let now = ticks.len() as i64;
-        let o = cur.iter().filter(|c| c.0 == 'B').fold([i32::MAX; 3], |m, c| [m[0].min(c.1[0]), m[1].min(c.1[1]), m[2].min(c.1[2])]);
+        let o = cur
+            .iter()
+            .filter(|c| c.0 == 'B')
+            .fold([i32::MAX; 3], |m, c| {
+                [m[0].min(c.1[0]), m[1].min(c.1[1]), m[2].min(c.1[2])]
+            });
         let mut lines: Vec<String> = cur
             .iter()
-            .map(|(k, p, rest)| format!("{k} {} {} {} {}", p[0] - o[0], p[1] - o[1], p[2] - o[2], relative_time(*k, rest, now)))
+            .map(|(k, p, rest)| {
+                format!(
+                    "{k} {} {} {} {}",
+                    p[0] - o[0],
+                    p[1] - o[1],
+                    p[2] - o[2],
+                    relative_time(*k, rest, now)
+                )
+            })
             .collect();
         lines.sort();
         // the pulse's redstone block is in tick 0 only and is not part of the machine
-        let pulse_block = |c: &(char, [i32; 3], &str)| bodies.is_empty() && pulse == Some((c.1[0], c.1[1], c.1[2]));
-        let mut body: Vec<String> = cur.iter().filter(|c| c.0 == 'B' && !pulse_block(c)).filter_map(|c| body_item(c.2)).collect();
+        let pulse_block = |c: &(char, [i32; 3], &str)| {
+            bodies.is_empty() && pulse == Some((c.1[0], c.1[1], c.1[2]))
+        };
+        let mut body: Vec<String> = cur
+            .iter()
+            .filter(|c| c.0 == 'B' && !pulse_block(c))
+            .filter_map(|c| body_item(c.2))
+            .collect();
         body.sort();
         bodies.push(body);
         ticks.push((Pos::new(o[0], o[1], o[2]), lines));

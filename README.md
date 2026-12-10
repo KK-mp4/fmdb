@@ -7,7 +7,7 @@ and schematic-renderer provide a static, server-free website.
 ## Setup
 
 Install Rust 1.96.0, a C++17 toolchain (Visual Studio C++ Build Tools on Windows,
-or GCC/Clang on Linux), Node.js 24+, pnpm 11.20.0, Python 3, and wasm-pack 0.13.1.
+plus LLVM/Clang on Windows, or GCC/Clang on Linux), Node.js 24+, pnpm 11.20.0, Python 3, and wasm-pack 0.13.1.
 The Rust toolchain file includes `wasm32-unknown-unknown`. No CMake is required.
 
 ```sh
@@ -155,93 +155,54 @@ uses Nucleation's complete vanilla flattening tables after bounded validation,
 preserving observers, slime, rails, trapdoors, and piston metadata. Unknown legacy
 IDs never silently become stone or air.
 
-## Verified stats and simulation engines
+## Verified stats and simulator engines
 
-A machine's movement modes, minimal push limit and pinhole size come from the pinned upstream simulator (Java 1.12.2, X-com's
-C++). Each machine is also checked against two C engines of Minecraft piston machines from the Ultimate_Model project, copied
-unchanged into `ai/engines/`: `MC1.12/Core_tnt` (1.12.2 rules) and `MC26.3/Core_tnt` (26.3 rules). Each engine folder has a
-`README.md` with its blocks, input format and limits. fmdb never edits them; the translation from fmdb blocks lives in Rust
-and in two small C files in `crates/fmdb-native/adapters/`.
+All three engines live under `vendor/engines/`: `xcom-1.12.2`, `dryhb-1.12.2` and
+`dryhb-26.3`. Each has unchanged `upstream/` sources with a pinned manifest,
+fmdb-owned `adapter/` code, and a `model.json` capability description. Dryhb's
+engines come from https://github.com/Dryhb/Lean-MineCraft-Model. See
+[`vendor/engines/README.md`](vendor/engines/README.md) for the layout and upgrade workflow.
 
-There are two kinds of stat (`crates/fmdb-native/src/stats.rs`, list `STATS`):
+The application calls the shared `Engine` API in `crates/fmdb-native/src/engine/`.
+Each private wrapper maps fmdb blocks and converts engine output into the same
+`Trial`. Xcom determines admission, the stored movement modes and the 48-transformation
+mask. The two Dryhb engines check the imported orientation, independently trying
+each observer trigger, piston update and piston power pulse. Pulse mapping follows
+each engine's implementation; the trials are not strictly identical across engines.
 
-- **Cross-engine stats** are measured by every engine and compared with the stored value: *movement modes*, *minimal push
-  limit* and *pinhole size*. A new one is one line: an id, a label and a function that says whether what an engine found for a
-  movement mode agrees with the stored mode (`CrossEngineStat::new`). Everything else is shared.
-- **Static stats** are computed once by a fixed source and have no engine to compare with (for example *block count*, computed by
-  fmdb): `StaticStat`.
+`stats.rs` defines cross-engine statistics (movement modes, minimum push limit and
+pinhole size) and static statistics (block count, computed by fmdb). An engine verifies
+a cross-engine statistic when it finds every stored mode with matching displacement,
+period and statistic value. Additional modes are retained but do not invalidate
+verification. Pinhole geometry is computed by shared fmdb code, not independently by
+three implementations. A failed activation is recorded as a diagnostic; disagreement
+does not reject an otherwise valid Xcom machine. An unavailable engine is an import error.
 
-How an engine is checked: with the machine in its stored orientation, every activation upstream tries is run on the engine (a
-natural update of each piston and observer, and upstream's starting power pulse on each piston). A moving cycle that contains the
-machine's original material (upstream's own rule) is a mode, identified by its shift and period; when several activations give the
-same mode the push limit is the largest. An engine **verifies a stat** when, for every stored mode, it found that mode and the
-stat's function agrees. The engines run in parallel, one thread each, and the activations of one engine run in parallel too (up to 4 at a time; the 26.3 engine serialises its own calls), in `stats::verify`:
+The database stores `verified` (statistic ID to confirming engine labels) and
+`engine_results` (engine label to code revision, measured modes and activation errors).
+Imports reuse results whose engine revision, pipeline and tick budget still match;
+`verify` always measures again. Engines run concurrently, with up to four activations
+per engine; the 26.3 wrapper serializes access to its global native state.
 
-| stat | agrees when the engine's value is |
-|---|---|
-| movement modes | found, with the same shift and period |
-| minimal push limit | the same: the most blocks one piston move carried |
-| pinhole size | the same, computed from the blocks and the engine's shift (`simulation::pinhole_size`) |
+All engines build on Windows/MSVC, Linux and macOS. Windows uses clang-cl for Dryhb's
+GNU C extensions with Visual Studio's C++ tools and Windows SDK. The 1.12 helper is
+embedded in the CLI and extracted into a private temporary directory at runtime;
+it does not depend on the build directory. `FMDB_ENGINE_CC` can override the Dryhb
+compiler. Builds never download engine sources.
 
-The result is stored with the machine as `verified`, one list of engine labels per stat (the upstream simulator is always in
-the cross-engine lists), and the machine page lists every engine of every stat as **Verified** (green) or **Failed to verify**
-(red). A red engine is information, not an import error: that engine did not reproduce the value. It may not support a block, may
-overflow its fixed world, may reach an out-of-scope event, or may behave differently (the engines are different Minecraft
-versions' rules, and the 1.12 engine does not follow upstream on a few machines).
+The **Simulator engines** page (`/?page=engines`; old `/?page=models` links still work)
+compares capabilities and catalog results. Machine pages show per-statistic engine
+results in a collapsed **Verification** section below assumed MCJE version support.
 
-Besides the verified lists, the database stores what each engine measured: column `engine_results` (migration 009), a JSON
-object from engine label to `{revision, modes: [{x, y, z, cycle_gt, minimal_push_limit, pinhole_size}], errors: [strings]}`. The catalog
-exposes it as `machine.engine_results`. `errors` has one entry per distinct failure message of the engine's activations (max 8). `revision` is the hash of the engine's code
-(`Engine::revision()`: the engine's C files, fmdb's mapping and adapter, plus the shared `engine.rs`, `stats.rs` and `build.rs`).
-
-**Engine models.** Each engine has a `model.json` next to its code (`ai/engines/MC1.12/Core_tnt/model.json`,
-`ai/engines/MC26.3/Core_tnt/model.json`, `vendor/simulator/model.json`) describing what it simulates:
-
-- `id` (must equal `Engine::id`), `name`, `game_version`, `summary`
-- `properties`: key to string; the same keys in every file so the page can compare them
-- `blocks`: the fmdb block names the mapping can feed it
-- `features`: shared ids such as `pistons`, `honey`, `tnt`, each with `support` (`full`, `partial` or `none`) and a `note`
-- `limits`
-
-`Engine::model()` in `crates/fmdb-native/src/engine.rs` embeds the file, and `build-site` puts all models into `catalog.json`
-(`models`). Adding an engine means adding its `model.json` too.
-
-The website's **Models** page (nav entry "Models", `/?page=models`, `web/models.ts`) shows a card per engine with a Details
-dropdown and an "Add to comparison" toggle, a Differences table with only what differs between the selected engines, and a table
-of every catalog machine with, for each cross-engine stat, one column per selected engine showing that engine's result (green
-matches the stored value, red does not; the first error message is shown on red movement cells). The header shows per engine
-"agrees on N of M machines", and the checkbox 'Only machines where a selected engine disagrees' filters the rows.
-
-The pulse is mapped per engine: 26.3 extends the piston with the engine's own extend step and then lets it settle on real
-power; 1.12 uses the engine's `pulse` trigger, a redstone block in a free cell beside the piston. The push limit is counted by
-the adapters, since the engines do not report it: both run the engine's tick phases with a block-event loop that counts the
-moving blocks each event created.
-
-**Adding a machine to the catalog needs no extra step.** `fmdb import catalog` verifies every new or changed machine
-(`imported #12: ... verified: movement_modes 3/3, minimal_push_limit 3/3, ...`), `fmdb verify catalog` recomputes the results and
-fails if the stored ones differ, and CI runs it. The check runs every activation on both engines, so importing takes roughly the
-time of the slowest engine (a few minutes; about 5 for 37 machines). Both C engines are compiled by `cargo build` (GCC or Clang; CI builds them with `CC: gcc` and its step 'Engines are built and run' fails if they do not run; on MSVC they are unavailable
-and import fails with a clear message). Each stored engine result carries the `revision` of its engine, so `import` measures a
-machine again only on the engines whose revision changed and reuses the stored results for the others (only while the pipeline
-revision and tick budget are unchanged; thumbnails are not regenerated). `verify` always measures everything again, since
-reusing stored results would check nothing, and fails with 'movement engines changed; reimport' when stored revisions are stale.
-
-| code | role |
-|---|---|
-| `crates/fmdb-native/src/engine.rs` | `Engine` enum: pick an engine (`Engine::ALL`, `id()`, `label()`, `FromStr`) and call `engine.trial(blocks, trigger, max_ticks, pulse)`; all return `simulation::Trial` (cycle, push limit, pinhole). Adding an engine is one variant plus one module. |
-| `crates/fmdb-native/src/stats.rs` | the stats, the cross-engine builder and the verification (cached and parallelised); produces `verified` |
-| `crates/fmdb-native/src/mc112_core_tnt.rs`, `adapters/mc112_core_tnt.c` | maps blocks to the 1.12 engine, runs its program (the engine's driver plus the push counter, compiled by `build.rs`) and finds the repeating cycle in the trace |
-| `crates/fmdb-native/src/mc263_core_tnt.rs`, `adapters/mc263_core_tnt.c` | maps blocks to the 26.3 engine; the C file is compiled into fmdb and calls the engine directly |
-| `ai/engines/MC1.12/Core_tnt/model.json`, `ai/engines/MC26.3/Core_tnt/model.json`, `vendor/simulator/model.json` | what each engine simulates (see Engine models above); embedded by `Engine::model()` |
-| `web/models.ts` | the Models page: engine cards, differences table, per-engine results for every machine |
-| `migrations/007_verified_movement.sql`-`010` | the `verified` (JSON object, stat id to engine labels) and `engine_results` columns (010 drops the old machine-wide `engines_revision`) |
-
-Compare engines on a schematic (each prints `(status, start, period, shift, minimal push limit)` per piston and observer; `start`
-is each engine's own tick numbering, so compare the rest; set `PULSE=1` for the starting power pulse):
+Compare the engines without changing the database:
 
 ```sh
 cargo run --release --example engines_probe -- catalog/10gt.schematic 6000 [engine ...]
 ```
+
+Engine IDs are the directory names above; the old `upstream`, `MC1.12/Core_tnt` and
+`MC26.3/Core_tnt` arguments remain aliases. Set `PULSE=1` to probe starting power pulses.
+After engine or wrapper changes, run `pnpm catalog:sync` to refresh cached results.
 
 ## Website and exports
 

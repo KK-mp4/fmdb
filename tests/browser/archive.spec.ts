@@ -175,7 +175,12 @@ test('the What? preset finds different counts and the details show known values'
   await expect(page.locator('.statistics').getByRole('heading', { name: 'Designers' })).toHaveCount(0);
 
   // every engine of every verified stat is listed, green when it confirmed the value and red when it failed to
-  const checks = page.locator('.statistics .engine-check');
+  const verification = page.locator('.statistics details.verification');
+  await expect(verification).not.toHaveAttribute('open', '');
+  await expect(verification.locator('.engine-check').first()).toBeHidden();
+  await verification.locator('summary').click();
+  await expect(verification.locator('.engine-check').first()).toBeVisible();
+  const checks = verification.locator('.engine-check');
   await expect(page.locator('.statistics .stat-check-title')).toHaveText(catalog.stats.map(stat => stat.label));
   await expect(checks).toHaveCount(catalog.stats.reduce((count, stat) => count + stat.engines.length, 0));
   let index = 0;
@@ -263,7 +268,7 @@ test('header navigation opens each page, preserves filters, and supports history
   const navigation = page.getByRole('navigation', { name: 'Primary navigation' });
   await page.locator('#filter-input').fill('{ block_count: { lte: 7 } }');
   await page.getByRole('button', { name: 'Apply filter', exact: true }).click();
-  for (const name of ['Designers', 'Timeline', 'Pareto frontier', 'Open problems', 'About', 'Models']) {
+  for (const name of ['Designers', 'Timeline', 'Pareto frontier', 'Open problems', 'About', 'Simulator engines']) {
     await navigation.getByRole('link', { name, exact: true }).click();
     await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
     await expect(navigation.getByRole('link', { name, exact: true })).toHaveAttribute('aria-current', 'page');
@@ -275,7 +280,7 @@ test('header navigation opens each page, preserves filters, and supports history
   await expect(page.locator('#filter-input')).toHaveValue('{ block_count: { lte: 7 } }');
   await expect(navigation.getByRole('link', { name: 'Catalog', exact: true })).toHaveAttribute('aria-current', 'page');
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const name of ['Catalog', 'Designers', 'Timeline', 'Pareto frontier', 'Open problems', 'About', 'Models']) await expect(navigation.getByRole('link', { name, exact: true })).toBeVisible();
+  for (const name of ['Catalog', 'Designers', 'Timeline', 'Pareto frontier', 'Open problems', 'About', 'Simulator engines']) await expect(navigation.getByRole('link', { name, exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await page.goto('/?page=about'); await expect(page.locator('#app')).toHaveText('About');
 });
@@ -382,8 +387,8 @@ test('models page lists the engines, compares the selected ones and tabulates ca
   const stats = catalog.stats.filter(stat => stat.engines.length > 1);
   expect(models.length).toBeGreaterThanOrEqual(2);
   expect(stats.length).toBeGreaterThan(0);
-  await page.goto('/?page=models');
-  await expect(page.getByRole('heading', { name: 'Models', level: 1 })).toBeVisible();
+  await page.goto('/?page=engines');
+  await expect(page.getByRole('heading', { name: 'Simulator engines', level: 1 })).toBeVisible();
   const cards = page.locator('.model-card');
   await expect(cards).toHaveCount(models.length);
   for (const [i, model] of models.entries()) await expect(cards.nth(i)).toContainText(model.label);

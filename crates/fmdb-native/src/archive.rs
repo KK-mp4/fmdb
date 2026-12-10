@@ -44,6 +44,7 @@ pub fn pipeline_revision() -> String {
     for bytes in [
         include_bytes!("schematic.rs").as_slice(),
         include_bytes!("simulation.rs").as_slice(),
+        include_bytes!("engine/xcom.rs").as_slice(),
         include_bytes!("export.rs").as_slice(),
         include_bytes!("../../fmdb-core/src/transform.rs").as_slice(),
         include_bytes!("../../fmdb-core/src/model.rs").as_slice(),
@@ -51,16 +52,16 @@ pub fn pipeline_revision() -> String {
         include_bytes!("../../../Cargo.lock").as_slice(),
         include_bytes!("../../../pnpm-lock.yaml").as_slice(),
         include_bytes!("../../../package.json").as_slice(),
-        include_bytes!("../../../vendor/simulator/adapter/adapter.cpp").as_slice(),
-        include_bytes!("../../../vendor/simulator/adapter/adapter.h").as_slice(),
-        include_bytes!("../../../vendor/simulator/adapter/hooks.patch").as_slice(),
-        include_bytes!("../../../vendor/simulator/adapter/piston-move.patch").as_slice(),
+        include_bytes!("../../../vendor/engines/xcom-1.12.2/adapter/adapter.cpp").as_slice(),
+        include_bytes!("../../../vendor/engines/xcom-1.12.2/adapter/adapter.h").as_slice(),
+        include_bytes!("../../../vendor/engines/xcom-1.12.2/adapter/hooks.patch").as_slice(),
+        include_bytes!("../../../vendor/engines/xcom-1.12.2/adapter/piston-move.patch").as_slice(),
         include_bytes!("../../../web/renderer.ts").as_slice(),
         include_bytes!("../../../web/render.ts").as_slice(),
         include_bytes!("../../../web/render.html").as_slice(),
         include_bytes!("../../../web/theme.css").as_slice(),
         include_bytes!("../../../scripts/render.mjs").as_slice(),
-        include_bytes!("../../../vendor/simulator/upstream.lock.json").as_slice(),
+        include_bytes!("../../../vendor/engines/xcom-1.12.2/upstream.lock.json").as_slice(),
     ] {
         content.extend_from_slice(bytes);
     }
@@ -147,7 +148,9 @@ impl Archive {
             tx.execute_batch(include_str!("../../../migrations/006_designers.sql"))?;
         }
         if version < 7 {
-            tx.execute_batch(include_str!("../../../migrations/007_verified_movement.sql"))?;
+            tx.execute_batch(include_str!(
+                "../../../migrations/007_verified_movement.sql"
+            ))?;
         }
         if version < 8 {
             tx.execute_batch(include_str!("../../../migrations/008_verified_stats.sql"))?;
@@ -319,7 +322,11 @@ impl Archive {
             7 => "json_object('movement_modes',json(COALESCE(verified_movement,'[]')))",
             _ => "'{}'",
         };
-        let engine_results = if self.schema_version >= 9 { "COALESCE(engine_results,'{}')" } else { "'{}'" };
+        let engine_results = if self.schema_version >= 9 {
+            "COALESCE(engine_results,'{}')"
+        } else {
+            "'{}'"
+        };
         let mut statement=self.connection.prepare(&format!("SELECT json_object('id',id,'name',name,'original_filename',original_filename,
             'original_format',original_format,'original_sha256',original_sha256,'source_data_version',source_data_version,
             'assumed_mcje_version_support',{version_support},

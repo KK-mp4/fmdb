@@ -2,13 +2,11 @@ pub mod archive;
 pub mod engine;
 pub mod export;
 pub mod import;
-pub mod mc112_core_tnt;
-pub mod mc263_core_tnt;
-pub mod stats;
 mod prepare;
 pub mod schematic;
 pub mod simulation;
 pub mod site;
+pub mod stats;
 
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};

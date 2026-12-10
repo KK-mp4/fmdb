@@ -1,4 +1,4 @@
-/* mc263_core_tnt.c: fmdb's C entry point into the MC26.3/Core_tnt engine (ai/engines/MC26.3/Core_tnt/c). fmdb code; the
+/* mc263_core_tnt.c: fmdb's C entry point into the MC26.3/Core_tnt engine (vendor/engines/dryhb-26.3/upstream). fmdb code; the
    engine files are included unchanged.
 
    The engine's own `umcases --classify` prints only an outcome code and a tick count. fmdb also needs where the repeating
@@ -8,6 +8,7 @@
    The driver source is included whole (with its main renamed) to reuse its start-line parser (`parseLine`), world bounds
    (`startBounds`) and the engine state `ST`. Compiled by build.rs with the same box and flags as the engine's build.sh
    (-DBX/-DBY/-DBZ=192, -ffp-contract=off). Not thread-safe: the engine state is global (the Rust side serialises calls). */
+#include "../../compat.h"
 #include <stdint.h>
 #include <string.h>
 #define main mc263_driver_main

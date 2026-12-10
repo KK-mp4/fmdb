@@ -1,4 +1,4 @@
-/* mc112_core_tnt.c: fmdb's build of the MC1.12/Core_tnt test driver (ai/engines/MC1.12/Core_tnt/c/drv_cases.c). fmdb code; the
+/* mc112_core_tnt.c: fmdb's build of the MC1.12/Core_tnt test driver (vendor/engines/dryhb-1.12.2/upstream/drv_cases.c). fmdb code; the
    engine files are included unchanged.
 
    It behaves like the engine's `umcases start.txt trigger.txt maxTicks` and prints the same trace, plus one line before a
@@ -10,6 +10,7 @@
    so serverTick is replaced (by macro, after the engine header is read and before the driver is) with a copy of its phases
    whose block-event loop counts, after every event, the moving-piston tile entities that event created. The piston's own
    head or arm entity (source) is not a pushed block. Compiled by build.rs with -DBX/-DBY/-DBZ=192 and -ffp-contract=off. */
+#include "../../compat.h"
 #include "engine/umengine.h"
 
 static void fmdb_send_events_counting(St *s, int *most) {

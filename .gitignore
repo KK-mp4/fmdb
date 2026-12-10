@@ -3,6 +3,7 @@
 /node_modules/
 /web/pkg/
 /.cache/
+__pycache__/
 /test-results/
 /playwright-report/
 /artifacts/

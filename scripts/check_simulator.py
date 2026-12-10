@@ -3,7 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 
-root = Path(__file__).resolve().parent.parent / "vendor" / "simulator"
+root = Path(__file__).resolve().parent.parent / "vendor" / "engines" / "xcom-1.12.2"
 upstream = (root / "upstream").resolve()
 lock = json.loads((root / "upstream.lock.json").read_text(encoding="utf-8"))
 expected = lock["files"]

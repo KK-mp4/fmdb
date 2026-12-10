@@ -20,7 +20,7 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Commands {
-    /// Import new or changed sources, and update changed metadata in place.
+    /// Import and organize sources, reusing cached machine data.
     Import {
         directory: PathBuf,
         #[arg(long, default_value_t = 6000)]
@@ -100,15 +100,16 @@ fn existing(path: &Path) -> Result<Archive> {
 }
 fn report(report: &import::ImportReport) -> Result<()> {
     println!(
-        "{} imported, {} metadata updated, {} unchanged, {} rejected",
+        "{} imported, {} metadata updated, {} unchanged, {} relocated, {} rejected",
         report.imported,
         report.metadata_updated,
         report.unchanged,
+        report.relocated,
         report.failed.len()
     );
     ensure!(
         report.failed.is_empty(),
-        "one or more machines failed; no partial records were stored"
+        "one or more machines failed; rejected machines were not stored"
     );
     Ok(())
 }
@@ -127,12 +128,13 @@ fn sync(database: &Path, directory: &Path, max_ticks: u32) -> Result<()> {
             .backup(rusqlite::DatabaseName::Main, temp.path(), None)?;
     }
     let mut candidate = Archive::open(temp.path())?;
-    let imported = import::import_directory(&mut candidate, directory, max_ticks)?;
-    report(&imported)?;
-    candidate.prune_to(&imported.hashes)?;
+    let imported = import::stage_directory(&mut candidate, directory, max_ticks)?;
+    report(&imported.report)?;
+    candidate.prune_to(&imported.report.hashes)?;
     drop(candidate);
     temp.persist(database)
         .context("replace archive after successful sync")?;
+    imported.commit();
     Ok(())
 }
 

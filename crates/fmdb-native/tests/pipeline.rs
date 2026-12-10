@@ -10,6 +10,11 @@ use std::path::PathBuf;
 fn sample(name: &str) -> PathBuf {
     fmdb_native::project_root().join("schemas").join(name)
 }
+fn catalog_source(id: i64) -> PathBuf {
+    let root = fmdb_native::project_root();
+    let archive = Archive::read_only(&root.join("data/fmdb.sqlite3")).unwrap();
+    root.join("catalog").join(archive.blobs(id).unwrap().source_path)
+}
 fn prepared(name: &str) -> import::Prepared {
     import::prepare(
         &sample(name),
@@ -88,7 +93,7 @@ fn supplied_corpus_has_explicit_acceptance_and_rejection_expectations() -> Resul
 fn self_returning_engine_has_a_nineteen_cell_opening_in_both_directions() -> Result<()> {
     let root = fmdb_native::project_root().join("catalog");
     let p = import::prepare(
-        &root.join("9gt_self-returning_2way_engine.litematic"),
+        &catalog_source(45),
         &root,
         6000,
     )?;
@@ -101,12 +106,12 @@ fn self_returning_engine_has_a_nineteen_cell_opening_in_both_directions() -> Res
 
 #[test]
 fn vertical_catalog_engines_start_from_independent_piston_pulses() -> Result<()> {
-    for (name, period, count) in [
-        ("cool_mann_vertical.schematic", 11, 5),
-        ("dryhb_vertical.schematic", 25, 13),
+    for (id, name, period, count) in [
+        (20, "cool_mann_vertical", 11, 5),
+        (21, "dryhb_vertical", 25, 13),
     ] {
         let root = fmdb_native::project_root().join("catalog");
-        let p = import::prepare(&root.join(name), &root, 6000)?;
+        let p = import::prepare(&catalog_source(id), &root, 6000)?;
         assert_eq!(p.blocks.len(), count);
         assert!(
             p.modes
@@ -114,7 +119,7 @@ fn vertical_catalog_engines_start_from_independent_piston_pulses() -> Result<()>
                 .any(|m| (m.x, m.y, m.z, m.cycle_gt) == (0, 1, 0, period)),
             "{name}"
         );
-        if name == "cool_mann_vertical.schematic" {
+        if id == 20 {
             assert_eq!(p.modes[0].pinhole_size, Some(2));
             assert_eq!(fmdb_core::minimal_push_limit(&p.modes), Some(4));
         }
@@ -183,18 +188,33 @@ fn normalization_keeps_functional_blocks_and_rejects_unsupported_content() {
             .name,
         "minecraft:glass"
     );
-    for name in ["terracotta", "red_terracotta", "stained_hardened_clay"] {
+    for name in [
+        "terracotta",
+        "hardened_clay",
+        "stained_hardened_clay",
+        "stained_harden_clay",
+    ] {
         assert_eq!(
             schematic::normalize(block(name)).unwrap().name,
-            "minecraft:cyan_terracotta"
+            "minecraft:stone"
         );
     }
-    assert_eq!(
-        schematic::normalize(block("red_glazed_terracotta"))
-            .unwrap()
-            .name,
-        "minecraft:white_glazed_terracotta"
-    );
+    for color in [
+        "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
+        "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black",
+    ] {
+        let plain = schematic::normalize(block(&format!("{color}_terracotta"))).unwrap();
+        assert_eq!(plain.name, "minecraft:stone");
+        assert!(plain.properties.is_empty());
+        for facing in ["north", "east", "south", "west"] {
+            let mut glazed = block(&format!("{color}_glazed_terracotta"));
+            glazed.properties.insert("facing".into(), facing.into());
+            let normalized = schematic::normalize(glazed).unwrap();
+            assert_eq!(normalized.name, "minecraft:cyan_glazed_terracotta");
+            assert_eq!(normalized.properties["facing"], facing);
+            fmdb_native::simulation::legacy_state(&normalized).unwrap();
+        }
+    }
     for name in [
         "piston",
         "observer",
@@ -247,12 +267,12 @@ fn import_checks_version_before_replacing_wall_and_terracotta_materials() -> Res
     let terracotta = prepare(&source)?;
     assert_eq!(
         terracotta.assumed_mcje_version_support,
-        AssumedMcjeVersionSupport::V1_12
+        AssumedMcjeVersionSupport::V1_8
     );
     assert!(terracotta
         .blocks
         .iter()
-        .any(|b| b.name == "minecraft:cyan_terracotta"));
+        .any(|b| b.pos == Pos::new(0, 0, 1) && b.name == "minecraft:stone"));
     verified_export(&terracotta.schematic, "1.12.2", "litematic")?;
 
     source.set_block(
@@ -335,7 +355,6 @@ fn incremental_import_preserves_machine_data_and_tracks_sidecar_changes() -> Res
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("engine.schematic");
     std::fs::copy(sample("test_engine_1.schematic"), &path)?;
-    let sidecar = path.with_extension("json");
     let mut archive = Archive::memory()?;
     let machine = import::prepare(&path, temp.path(), 6000)?;
     let id = archive.put(&machine, &test_image(), 6000)?;
@@ -348,6 +367,9 @@ fn incremental_import_preserves_machine_data_and_tracks_sidecar_changes() -> Res
     let seeded = import::import_directory(&mut archive, temp.path(), 6000)?;
     assert!(seeded.failed.is_empty());
     assert_eq!(seeded.unchanged, 1);
+    assert_eq!(seeded.relocated, 1);
+    assert!(!path.exists());
+    let mut sidecar = temp.path().join(archive.blobs(id)?.source_path).with_extension("json");
     let before = archive.connection.total_changes();
     let unchanged = import::import_directory(&mut archive, temp.path(), 6000)?;
     assert_eq!(unchanged.unchanged, 1);
@@ -362,6 +384,8 @@ fn incremental_import_preserves_machine_data_and_tracks_sidecar_changes() -> Res
     let updated = import::import_directory(&mut archive, temp.path(), 6000)?;
     assert!(updated.failed.is_empty());
     assert_eq!((updated.imported, updated.metadata_updated), (0, 1));
+    assert_eq!(updated.relocated, 1);
+    sidecar = temp.path().join(archive.blobs(id)?.source_path).with_extension("json");
     let catalog = archive.catalog()?;
     let stored = &catalog.machines[0];
     assert_eq!(stored.id, id);
@@ -398,7 +422,7 @@ fn designer_profiles_resolve_by_any_field_and_reject_ambiguous_matches() -> Resu
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("engine.schematic");
     std::fs::copy(sample("test_engine_1.schematic"), &path)?;
-    let sidecar = path.with_extension("json");
+    let mut sidecar = path.with_extension("json");
     let mut archive = Archive::memory()?;
     archive.connection.execute_batch(
         "INSERT INTO designers (id, dc_username, dc_name, mc_name, youtube_name, youtube_username)
@@ -415,6 +439,7 @@ fn designer_profiles_resolve_by_any_field_and_reject_ambiguous_matches() -> Resu
     let report = import::import_directory(&mut archive, temp.path(), 6000)?;
     assert!(report.failed.is_empty());
     assert_eq!(report.metadata_updated, 1);
+    sidecar = temp.path().join(archive.blobs(archive.catalog()?.machines[0].id)?.source_path).with_extension("json");
     let catalog = archive.catalog()?;
     let designers = &catalog.machines[0].designers;
     assert_eq!(designers.len(), 2);

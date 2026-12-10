@@ -37,6 +37,31 @@ generated `data/fmdb.sqlite3`. `schemas/` is a regression corpus, not the
 production source directory. Source files may be `.schematic`, `.schem`, or
 `.litematic`; `.nbt` is deferred.
 
+Place new machines anywhere under `catalog/`. After successful preparation,
+`import` and `sync` move each schematic and its same-stem JSON sidecar into:
+
+```text
+catalog/<version>/<directions>/<archive name> by <designers> [FM-<id>].<format>
+```
+
+Version folders are `b1.7`, `1.5`, `1.8`, `1.11`, `1.12`, `1.13`, and `1.15`.
+Each contains `unidirectional` (one direction), `bidirectional` (two), and
+`multidirectional` (three or more), using `direction_count`, not movement-mode
+count. Empty folders are created by the importer. The stable suffix is the
+machine's SQLite ID, so different machines can share a display name and authors.
+For example:
+
+```text
+catalog/1.11/multidirectional/Quadridirectional Horizontal 1.429 blocks per s by MythicalPingu [FM-358].litematic
+```
+
+Designer names follow the website's display-name priority, with multiple names
+separated by commas and `Unknown designer` when no credit is available.
+`blocks/s` becomes `blocks per s`; Windows-reserved filename characters become
+underscores, and long titles are shortened while retaining the ID and extension.
+The original upload filename and original bytes remain in the archive. Existing
+cached machines are organized without repeating simulations or rendering.
+
 The database requires SQLite 3.45+ for JSONB and validation flags. The CLI bundles
 a compatible SQLite; use `fmdb list` or a recent SQLite tool for inspection.
 
@@ -74,11 +99,13 @@ cargo run -p fmdb-native -- verify catalog
 Imports check the SHA-256 hashes of each schematic and its JSON sidecar. An
 unchanged schematic reuses its stored simulation and generated files. Sidecar
 edits and removals update only SQLite metadata and preserve the machine ID.
-New schematic bytes, a moved or renamed source, a different simulation budget,
-or a generation pipeline change trigger preparation. Renames preserve IDs.
+New schematic bytes, a different simulation budget, or a generation pipeline
+change trigger preparation. Moves and renames preserve IDs and cached results.
+Designer metadata edits can also rename the organized source and sidecar.
 Failures leave existing records intact, continue to other files, print
 diagnostics, and produce a failing exit status. Duplicate input bytes in one
-directory are rejected.
+directory are rejected. Destination collisions are rejected without overwriting
+files; schematics sharing one sidecar are rejected before moving either source.
 
 Use `sync` after intentionally deleting source files from the catalog.
 
@@ -88,7 +115,8 @@ cargo run -p fmdb-native -- sync catalog
 
 `sync` stages a database copy, preserves known IDs, removes records missing from
 the source directory, and replaces the committed database only after every input
-succeeds. `verify` opens the database read-only and compares semantic content,
+succeeds. If sync fails, source-file and sidecar moves are also rolled back.
+`verify` opens the database read-only and compares semantic content,
 recomputed statistics, IR, viewer files, thumbnail pixels, and SQLite integrity.
 `--skip-render` omits only fresh thumbnail generation for faster local checks.
 Static generation also removes previously advertised downloads for deleted
@@ -97,17 +125,18 @@ records or unavailable export pairs, while preserving unrelated output files.
 ## Movement classification
 
 The normalized machine preserves supported functional blocks. Eligible passive
-materials become stone or glass, plain and stained terracotta become cyan
-terracotta, and trapdoors become iron trapdoors. Original file
-bytes are retained separately. Entities, block-entity data, fluids/waterlogging,
+materials become stone or glass. Plain and stained terracotta become stone,
+glazed terracotta becomes cyan glazed terracotta, and trapdoors become iron
+trapdoors. Original file bytes are retained separately. Entities, block-entity data, fluids/waterlogging,
 falling blocks, and unsupported mechanics fail explicitly. Conflicting occupied
 regions are rejected; negative Litematica dimensions and offsets are honored.
 
 Assumed MCJE version support is estimated from the source blocks before material
 normalization. The last matching rule in version order supplies the label,
 starting at `Beta 1.7+`. Each catalog preset includes the selected version
-label and all earlier labels. The simulator uses Java 1.12.2 mechanics,
-so a source containing honey still fails movement verification.
+label and all earlier labels. Glazed terracotta sets a minimum of `1.12+`;
+ordinary terracotta does not raise the version label. The simulator uses Java
+1.12.2 mechanics, so a source containing honey still fails movement verification.
 
 Limits are 16 MiB compressed input, 64 MiB decompressed NBT, 16,384 occupied
 blocks, and 256 blocks per occupied axis. Simulation additionally limits the
@@ -197,7 +226,7 @@ results in a collapsed **Verification** section below assumed MCJE version suppo
 Compare the engines without changing the database:
 
 ```sh
-cargo run --release --example engines_probe -- catalog/10gt.schematic 6000 [engine ...]
+cargo run --release --example engines_probe -- schemas/test_engine_2.schematic 6000 [engine ...]
 ```
 
 Engine IDs are the directory names above; the old `upstream`, `MC1.12/Core_tnt` and

@@ -2,6 +2,7 @@ pub mod archive;
 pub mod engine;
 pub mod export;
 pub mod import;
+mod organize;
 mod prepare;
 pub mod schematic;
 pub mod simulation;

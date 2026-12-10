@@ -1,7 +1,7 @@
 use crate::import::{DesignerProfile, Metadata, Prepared};
 use anyhow::{ensure, Context, Result};
 use fmdb_core::{Catalog, Designer, Machine};
-use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::{collections::BTreeMap, path::Path};
 
 const SCHEMA_VERSION: i32 = 10;
@@ -23,6 +23,7 @@ pub struct Blobs {
 
 pub(crate) struct ImportState {
     pub id: i64,
+    pub original_filename: String,
     pub source_path: String,
     pub pipeline_revision: String,
     /// What each engine measured when the machine was last imported (empty before schema 9).
@@ -182,12 +183,13 @@ impl Archive {
         Ok(self
             .connection
             .query_row(
-                "SELECT id, source_path, pipeline_revision, COALESCE(engine_results, '{}'), max_ticks
+                "SELECT id, source_path, pipeline_revision, COALESCE(engine_results, '{}'), max_ticks, original_filename
                  FROM flying_machines WHERE original_sha256=?1",
                 [hash],
                 |row| {
                     Ok(ImportState {
                         id: row.get(0)?,
+                        original_filename: row.get(5)?,
                         source_path: row.get(1)?,
                         pipeline_revision: row.get(2)?,
                         engine_results: serde_json::from_str(&row.get::<_, String>(3)?).unwrap_or_default(),
@@ -222,9 +224,7 @@ impl Archive {
         metadata: &Metadata,
         hash: &str,
     ) -> Result<bool> {
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.connection.savepoint()?;
         let (previous_metadata, previous_designers, previous_hash): (
             String,
             String,
@@ -280,9 +280,7 @@ impl Archive {
             !p.modes.is_empty(),
             "cannot store a machine without verified movement"
         );
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.connection.savepoint()?;
         tx.execute("INSERT INTO flying_machines(name,original_filename,original_format,original_sha256,source_path,source_data_version,
             original_file,ir,isometric,viewer,designers,creation_date,source_url,block_palette,movement_modes,size_x,size_y,size_z,
             block_count,metadata_json,pipeline_revision,max_ticks,assumed_mcje_version_support,metadata_sha256,
@@ -501,7 +499,7 @@ fn match_designer(
     Ok(first)
 }
 
-fn store_designer_ids(tx: &Transaction<'_>, metadata: &Metadata) -> Result<String> {
+fn store_designer_ids(tx: &Connection, metadata: &Metadata) -> Result<String> {
     let mut ids = Vec::new();
     for input in &metadata.designers {
         let profile = input.profile();

@@ -7,7 +7,7 @@ use anyhow::{anyhow, ensure, Context, Result};
 use fmdb_core::Machine;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs::File,
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
@@ -226,6 +226,7 @@ pub struct ImportReport {
     pub imported: usize,
     pub metadata_updated: usize,
     pub unchanged: usize,
+    pub relocated: usize,
     pub failed: Vec<ImportFailure>,
     pub hashes: Vec<String>,
 }
@@ -246,11 +247,54 @@ pub fn import_directory(
     directory: &Path,
     max_ticks: u32,
 ) -> Result<ImportReport> {
+    Ok(run_directory(archive, directory, max_ticks, false)?.commit())
+}
+
+/// A sync keeps the source moves reversible until its staged database replaces
+/// the real database. Dropping this value restores the original source paths.
+pub struct PendingImport {
+    pub report: ImportReport,
+    moves: crate::organize::Moves,
+}
+
+impl PendingImport {
+    pub fn commit(mut self) -> ImportReport {
+        self.moves.commit();
+        self.report
+    }
+}
+
+pub fn stage_directory(
+    archive: &mut Archive,
+    directory: &Path,
+    max_ticks: u32,
+) -> Result<PendingImport> {
+    run_directory(archive, directory, max_ticks, true)
+}
+
+fn run_directory(
+    archive: &mut Archive,
+    directory: &Path,
+    max_ticks: u32,
+    staged: bool,
+) -> Result<PendingImport> {
     let mut report = ImportReport::default();
+    let mut moves = crate::organize::Moves::default();
     let mut seen = BTreeSet::new();
     let revision = pipeline_revision();
-    for path in sources(directory)? {
-        let result = (|| -> Result<(String, ImportOutcome)> {
+    let root = directory.canonicalize().context("resolve import directory")?;
+    let directory = root.as_path();
+    let paths = sources(directory)?;
+    let mut sidecar_users = BTreeMap::<PathBuf, usize>::new();
+    for path in &paths {
+        if let Ok(sidecar) = path.with_extension("json").canonicalize() {
+            *sidecar_users.entry(sidecar).or_default() += 1;
+        }
+    }
+    for path in paths {
+        archive.connection.execute_batch("SAVEPOINT import_machine")?;
+        let mut file_moves = crate::organize::Moves::default();
+        let result = (|| -> Result<(String, ImportOutcome, i64)> {
             let original = read_schematic(&path)?;
             let hash = sha256(&original);
             ensure!(
@@ -259,19 +303,19 @@ pub fn import_directory(
             );
             let source_path = source_path(&path, directory);
             let sidecar = Sidecar::read(&path)?;
+            ensure!(sidecar.bytes.is_none() || sidecar_users.get(&sidecar.path.canonicalize()?) == Some(&1),
+                "metadata sidecar is shared by multiple source files: {}", sidecar.path.display());
             let metadata_sha256 = sidecar.sha256();
             let cached = archive.import_state(&hash)?;
             if let Some(existing) = cached.as_ref().filter(|record| {
-                record.source_path == source_path
-                    && record.pipeline_revision == revision
+                record.pipeline_revision == revision
                     && !crate::stats::stale(&record.engine_results)
                     && record.max_ticks == max_ticks
             }) {
                 let metadata = sidecar.parse()?;
-                seen.insert(hash.clone());
                 let changed = archive.update_metadata(
                     existing.id,
-                    &source_path,
+                    &existing.source_path,
                     &metadata,
                     &metadata_sha256,
                 )?;
@@ -281,7 +325,7 @@ pub fn import_directory(
                 } else {
                     ImportOutcome::Unchanged
                 };
-                return Ok((hash, outcome));
+                return Ok((hash, outcome, existing.id));
             }
 
             // Engine results are reused only for the same blocks (same pipeline) and tick budget; an engine whose code
@@ -292,7 +336,7 @@ pub fn import_directory(
                 .map(|record| record.engine_results.clone())
                 .unwrap_or_default();
             let prepared = prepare_machine(
-                &path,
+                cached.as_ref().map(|record| Path::new(&record.original_filename)).unwrap_or(&path),
                 source_path,
                 original,
                 hash.clone(),
@@ -300,7 +344,6 @@ pub fn import_directory(
                 max_ticks,
                 &reusable,
             )?;
-            seen.insert(hash.clone());
             let thumbnail = match cached {
                 Some(record) => archive.cached_thumbnail(record.id, &revision, &prepared.viewer)?,
                 None => None,
@@ -316,17 +359,34 @@ pub fn import_directory(
                 &revision,
                 Some(&metadata_sha256),
             )?;
-            eprintln!(
-                "imported #{id}: {} ({} blocks, {} movement modes, verified: {})",
-                path.display(),
-                prepared.blocks.len(),
-                prepared.modes.len(),
-                crate::stats::summary(&prepared.verified)
-            );
-            Ok((hash, ImportOutcome::Imported))
-        })();
+            Ok((hash, ImportOutcome::Imported, id))
+        })().and_then(|(hash, outcome, id)| {
+            let machine = archive.catalog()?.machines.into_iter().find(|m| m.id == id)
+                .context("imported machine is missing")?;
+            let destination = crate::organize::destination(directory, &machine)?;
+            let relocated = file_moves.relocate(directory, &path, &destination,
+                Sidecar::read(&path)?.bytes.is_some())?;
+            let relative = source_path(&destination, directory);
+            archive.connection.execute(
+                "UPDATE flying_machines SET source_path=?1 WHERE id=?2 AND source_path<>?1",
+                rusqlite::params![relative, id],
+            )?;
+            archive.connection.execute_batch("RELEASE import_machine")?;
+            if relocated {
+                eprintln!("organized #{id}: {} -> {}", path.display(), destination.display());
+            }
+            if matches!(outcome, ImportOutcome::Imported) {
+                eprintln!("imported #{id}: {} ({} blocks, {} movement modes, verified: {})",
+                    destination.display(), machine.block_count, machine.movement_modes.len(),
+                    crate::stats::summary(&machine.verified));
+            }
+            Ok((hash, outcome, relocated))
+        });
         match result {
-            Ok((hash, outcome)) => {
+            Ok((hash, outcome, relocated)) => {
+                if staged { moves.append(&mut file_moves); } else { file_moves.commit(); }
+                seen.insert(hash.clone());
+                report.relocated += usize::from(relocated);
                 match outcome {
                     ImportOutcome::Imported => report.imported += 1,
                     ImportOutcome::MetadataUpdated => report.metadata_updated += 1,
@@ -335,6 +395,9 @@ pub fn import_directory(
                 report.hashes.push(hash);
             }
             Err(error) => {
+                archive.connection.execute_batch("ROLLBACK TO import_machine; RELEASE import_machine")
+                    .context("roll back rejected machine")?;
+                file_moves.rollback()?;
                 eprintln!("rejected {}: {error:#}", path.display());
                 report.failed.push(ImportFailure {
                     path: path.display().to_string(),
@@ -343,7 +406,7 @@ pub fn import_directory(
             }
         }
     }
-    Ok(report)
+    Ok(PendingImport { report, moves })
 }
 
 pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
@@ -366,7 +429,8 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
         let blobs = archive.blobs(machine.id)?;
         ensure!(blobs.original == bytes, "original BLOB differs from source");
         let prepared = prepare_machine(
-            &path,
+            // The upload name is provenance, independent of the organized source path.
+            Path::new(&machine.original_filename),
             source_path(&path, directory),
             bytes,
             hash,

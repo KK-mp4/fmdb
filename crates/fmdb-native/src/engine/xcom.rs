@@ -88,8 +88,7 @@ pub fn legacy_state(b: &Block) -> Result<u32> {
         "minecraft:observer" => (218, facing()? | flag(b, "powered") << 3),
         "minecraft:redstone_lamp" => (if flag(b, "lit") == 1 { 124 } else { 123 }, 0),
         "minecraft:note_block" => (25, 0),
-        "minecraft:cyan_terracotta" => (159, 9),
-        "minecraft:white_glazed_terracotta" => (235, horizontal()?),
+        "minecraft:cyan_glazed_terracotta" => (244, horizontal()?),
         "minecraft:oak_fence_gate" => (
             107,
             horizontal()? | flag(b, "open") << 2 | flag(b, "powered") << 3,

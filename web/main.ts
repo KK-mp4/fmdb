@@ -151,7 +151,7 @@ function filterPanel() {
     ['Sunlight transparent', `{ block_palette: { none: { block: { in: [
       "minecraft:redstone_block", "minecraft:observer", "minecraft:redstone_lamp",
       "minecraft:note_block", "minecraft:stone", "minecraft:obsidian",
-      "minecraft:bedrock", "minecraft:cyan_terracotta", "minecraft:white_glazed_terracotta"
+      "minecraft:bedrock", "minecraft:cyan_glazed_terracotta"
     ] } } } }`],
   ]) actions.append(preset(name, example));
   const versions = el('div', 'actions');

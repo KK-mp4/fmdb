@@ -124,7 +124,7 @@ test('filter presets use the normalized block palette', async ({ page, request }
     ['sticky_piston', 'stone'],
     ['sticky_piston', 'slime_block'],
     ['piston', 'glass'],
-    ['sticky_piston', 'cyan_terracotta'],
+    ['sticky_piston', 'cyan_glazed_terracotta'],
   ];
   const machines = palettes.map((blocks, index) => ({
     ...catalog.machines[0],

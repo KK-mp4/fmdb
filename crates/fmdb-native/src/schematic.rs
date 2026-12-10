@@ -178,13 +178,10 @@ pub fn extract(schematic: &UniversalSchematic) -> Result<Vec<Block>> {
     Ok(cells.into_values().collect())
 }
 
-fn is_terracotta(name: &str) -> bool {
-    name.strip_prefix("minecraft:").is_some_and(|short| {
-        matches!(
-            short,
-            "terracotta" | "hardened_clay" | "stained_hardened_clay" | "stained_harden_clay"
-        ) || short.ends_with("_terracotta") && blockpedia::get_block(name).is_some()
-    })
+fn is_glazed_terracotta(name: &str) -> bool {
+    name.starts_with("minecraft:")
+        && name.ends_with("_glazed_terracotta")
+        && blockpedia::get_block(name).is_some()
 }
 
 pub(crate) fn assumed_mcje_version_support(blocks: &[Block]) -> AssumedMcjeVersionSupport {
@@ -195,7 +192,7 @@ pub(crate) fn assumed_mcje_version_support(blocks: &[Block]) -> AssumedMcjeVersi
             "minecraft:redstone_block" => V1_5,
             "minecraft:slime_block" => V1_8,
             "minecraft:observer" => V1_11,
-            name if is_terracotta(name) => V1_12,
+            name if is_glazed_terracotta(name) => V1_12,
             "minecraft:note_block"
             | "minecraft:cobblestone_wall"
             | "minecraft:mossy_cobblestone_wall" => V1_13,
@@ -241,13 +238,14 @@ pub fn normalize(mut block: Block) -> Result<Block> {
             .retain(|k, _| ["facing", "half", "open", "powered"].contains(&k.as_str()));
     } else if short.ends_with("fence_gate") {
         block.name = "minecraft:oak_fence_gate".into();
-    } else if is_terracotta(&block.name) {
-        if short.ends_with("_glazed_terracotta") {
-            block.name = "minecraft:white_glazed_terracotta".into();
-        } else {
-            block.name = "minecraft:cyan_terracotta".into();
-            block.properties.clear();
-        }
+    } else if is_glazed_terracotta(&block.name) {
+        block.name = "minecraft:cyan_glazed_terracotta".into();
+    } else if ["hardened_clay", "stained_hardened_clay", "stained_harden_clay"]
+        .contains(&short.as_str())
+    {
+        // Legacy names for ordinary terracotta have the same inert-solid behavior.
+        block.name = "minecraft:stone".into();
+        block.properties.clear();
     } else if ![
         "piston",
         "sticky_piston",
@@ -448,7 +446,10 @@ mod tests {
             ("redstone_block", "1.5+"),
             ("slime_block", "1.8+"),
             ("observer", "1.11+"),
-            ("stained_hardened_clay", "1.12+"),
+            ("terracotta", "1.11+"),
+            ("red_terracotta", "1.11+"),
+            ("stained_hardened_clay", "1.11+"),
+            ("red_glazed_terracotta", "1.12+"),
             ("note_block", "1.13+"),
             ("honey_block", "1.15+"),
         ] {

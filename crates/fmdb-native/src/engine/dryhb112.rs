@@ -36,7 +36,7 @@
 //! `pinhole_size` is left 0 here and filled from the shift by `Engine::trial` for every engine.
 //!
 //! # Input mapping
-//! - Plain `stone` and `cyan_terracotta` become the engine's one inert solid (`sandstone`); every glazed terracotta
+//! - Normalized `stone` becomes the engine's one inert solid (`sandstone`); normalized cyan glazed terracotta
 //!   becomes its push-only `cyan_glazed_terracotta`. Note blocks start at note 0, unpowered.
 //! - Blocks the engine does not have (bedrock, barrier, ...) are an error, never silently replaced.
 //! - Y is shifted so the machine sits near y = 128, because the engine wants 0..255.
@@ -131,8 +131,8 @@ pub fn block_line(b: &Block) -> Result<String> {
     let flag = |k: &str| prop(b, k, "false");
     let name = b.name.strip_prefix("minecraft:").unwrap_or(&b.name);
     Ok(match name {
-        // inert full solids: the engine has one (sandstone); plain terracotta is a normal movable solid
-        "stone" | "cyan_terracotta" | "sandstone" => "sandstone".into(),
+        // Inert full solids: the engine has one (sandstone).
+        "stone" | "sandstone" => "sandstone".into(),
         "glass" => "glass".into(),
         "slime_block" => "slime".into(),
         "redstone_block" => "redstone_block".into(),
@@ -145,7 +145,7 @@ pub fn block_line(b: &Block) -> Result<String> {
         }
         .into(),
         // every glazed terracotta is the engine's PUSH_ONLY block
-        "white_glazed_terracotta" => format!("cyan_glazed_terracotta facing={facing}"),
+        "cyan_glazed_terracotta" => format!("cyan_glazed_terracotta facing={facing}"),
         "observer" => format!("observer facing={facing} powered={}", flag("powered")),
         "piston" | "sticky_piston" => {
             format!("{name} facing={facing} extended={}", flag("extended"))

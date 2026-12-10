@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use fmdb_core::{AssumedMcjeVersionSupport, Block, Pos, TRANSFORMATION_BITS};
 use fmdb_native::{
     archive::Archive,
@@ -13,7 +13,8 @@ fn sample(name: &str) -> PathBuf {
 fn catalog_source(id: i64) -> PathBuf {
     let root = fmdb_native::project_root();
     let archive = Archive::read_only(&root.join("data/fmdb.sqlite3")).unwrap();
-    root.join("catalog").join(archive.blobs(id).unwrap().source_path)
+    root.join("catalog")
+        .join(archive.blobs(id).unwrap().source_path)
 }
 fn prepared(name: &str) -> import::Prepared {
     import::prepare(
@@ -92,11 +93,7 @@ fn supplied_corpus_has_explicit_acceptance_and_rejection_expectations() -> Resul
 #[test]
 fn self_returning_engine_has_a_nineteen_cell_opening_in_both_directions() -> Result<()> {
     let root = fmdb_native::project_root().join("catalog");
-    let p = import::prepare(
-        &catalog_source(45),
-        &root,
-        6000,
-    )?;
+    let p = import::prepare(&catalog_source(45), &root, 6000)?;
     assert_eq!(p.modes.len(), 2);
     for mode in &p.modes {
         assert_eq!(mode.pinhole_size, Some(19));
@@ -200,8 +197,22 @@ fn normalization_keeps_functional_blocks_and_rejects_unsupported_content() {
         );
     }
     for color in [
-        "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
-        "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black",
+        "white",
+        "orange",
+        "magenta",
+        "light_blue",
+        "yellow",
+        "lime",
+        "pink",
+        "gray",
+        "light_gray",
+        "cyan",
+        "purple",
+        "blue",
+        "brown",
+        "green",
+        "red",
+        "black",
     ] {
         let plain = schematic::normalize(block(&format!("{color}_terracotta"))).unwrap();
         assert_eq!(plain.name, "minecraft:stone");
@@ -220,6 +231,12 @@ fn normalization_keeps_functional_blocks_and_rejects_unsupported_content() {
         "observer",
         "redstone_block",
         "slime_block",
+        "honey_block",
+        "tnt",
+        "sand",
+        "anvil",
+        "chipped_anvil",
+        "damaged_anvil",
         "powered_rail",
         "redstone_lamp",
         "note_block",
@@ -229,15 +246,7 @@ fn normalization_keeps_functional_blocks_and_rejects_unsupported_content() {
             format!("minecraft:{name}")
         );
     }
-    for name in [
-        "water",
-        "lava",
-        "sand",
-        "red_sand",
-        "gravel",
-        "honey_block",
-        "redstone_wire",
-    ] {
+    for name in ["water", "lava", "red_sand", "gravel", "redstone_wire"] {
         assert!(schematic::normalize(block(name)).is_err(), "{name}");
     }
     let mut wet = block("oak_slab");
@@ -281,23 +290,189 @@ fn import_checks_version_before_replacing_wall_and_terracotta_materials() -> Res
         1,
         &nucleation::BlockState::new("minecraft:mossy_cobblestone_wall"),
     );
-    let imported = prepare(&source)?;
+    let imported = prepare(&source).context("wall version routing")?;
     assert_eq!(
         imported.assumed_mcje_version_support,
         AssumedMcjeVersionSupport::V1_13
     );
     assert!(imported.blocks.iter().any(|b| b.name == "minecraft:glass"));
+    let modern = fmdb_native::engine::Engine::Mc263CoreTnt.label();
+    assert_eq!(imported.verified["movement_modes"], [modern]);
 
-    source.set_block(
-        4,
-        0,
-        1,
-        &nucleation::BlockState::new("minecraft:honey_block"),
+    // Replace all slime with honey in a working machine: mixed slime/honey do not adhere.
+    let fixture = prepared("test_engine_2.schematic");
+    source = fixture.schematic;
+    for block in fixture
+        .blocks
+        .iter()
+        .filter(|b| b.name == "minecraft:slime_block")
+    {
+        source.set_block(
+            block.pos.x,
+            block.pos.y,
+            block.pos.z,
+            &nucleation::BlockState::new("minecraft:honey_block"),
+        );
+    }
+    let imported = prepare(&source).context("honey version routing")?;
+    assert_eq!(
+        imported.assumed_mcje_version_support,
+        AssumedMcjeVersionSupport::V1_15
     );
-    let Err(error) = prepare(&source) else {
-        panic!("the 1.12.2 simulator accepted honey")
+    assert_eq!(imported.verified["movement_modes"], [modern]);
+    assert!(verified_export(&imported.schematic, "1.12.2", "litematic").is_err());
+    Ok(())
+}
+
+#[test]
+fn tnt_payload_imports_with_dryhb_statistics_and_a_real_transformation_mask() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("tnt-engine.litematic");
+    let mut source = prepared("test_engine_2.schematic").schematic;
+    source.set_block(2, 0, -1, &nucleation::BlockState::new("minecraft:tnt"));
+    std::fs::write(
+        &path,
+        nucleation::formats::litematic::to_litematic(&source)?,
+    )?;
+    let machine = import::prepare(&path, temp.path(), 600)?;
+    let dryhb = fmdb_native::engine::Engine::Mc112CoreTnt.label();
+    let xcom = fmdb_native::engine::Engine::Upstream.label();
+    assert!(!machine.modes.is_empty());
+    assert!(machine
+        .modes
+        .iter()
+        .all(|mode| mode.transformation_mask & 1 == 1));
+    assert!(machine
+        .modes
+        .iter()
+        .any(|mode| mode.transformation_mask != 1));
+    for id in ["movement_modes", "minimal_push_limit", "pinhole_size"] {
+        assert!(machine.verified[id].iter().any(|engine| engine == dryhb));
+        assert!(!machine.verified[id].iter().any(|engine| engine == xcom));
+    }
+    assert!(machine.engine_results[xcom].errors[0].starts_with("Skipped:"));
+    assert!(!fmdb_native::stats::stale(&machine.engine_results));
+    verified_export(&machine.schematic, "1.12.2", "litematic")?;
+    Ok(())
+}
+
+#[test]
+fn supported_entities_survive_schematic_export() -> Result<()> {
+    let mut source = schematic::to_schematic(
+        &[Block {
+            pos: Pos::default(),
+            name: "minecraft:stone".into(),
+            properties: Default::default(),
+        }],
+        "minecart",
+    );
+    for (i, kind) in [
+        "minecart",
+        "chest_minecart",
+        "hopper_minecart",
+        "furnace_minecart",
+        "tnt",
+        "falling_block",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut entity =
+            nucleation::Entity::new(format!("minecraft:{kind}"), (i as f64 + 0.5, 1., 0.5));
+        entity.nbt.insert(
+            "Motion".into(),
+            nucleation::NbtValue::List(vec![
+                nucleation::NbtValue::Double(0.125),
+                nucleation::NbtValue::Double(0.),
+                nucleation::NbtValue::Double(-0.25),
+            ]),
+        );
+        if kind == "falling_block" {
+            entity.nbt.insert(
+                "BlockState".into(),
+                nucleation::NbtValue::Compound(
+                    [(
+                        "Name".into(),
+                        nucleation::NbtValue::String("minecraft:sand".into()),
+                    )]
+                    .into(),
+                ),
+            );
+        }
+        if kind == "tnt" {
+            entity
+                .nbt
+                .insert("fuse".into(), nucleation::NbtValue::Int(17));
+        }
+        entity
+            .nbt
+            .insert("fall_distance".into(), nucleation::NbtValue::Double(4.));
+        if kind == "chest_minecart" || kind == "hopper_minecart" {
+            entity.nbt.insert(
+                "Items".into(),
+                nucleation::NbtValue::List(vec![nucleation::NbtValue::Compound(
+                    [
+                        ("Slot".into(), nucleation::NbtValue::Byte(0)),
+                        (
+                            "id".into(),
+                            nucleation::NbtValue::String("minecraft:stone".into()),
+                        ),
+                        ("count".into(), nucleation::NbtValue::Int(7)),
+                        (
+                            "components".into(),
+                            nucleation::NbtValue::Compound(Default::default()),
+                        ),
+                    ]
+                    .into(),
+                )]),
+            );
+        }
+        source.add_entity(entity);
+    }
+    for (version, _) in TARGETS {
+        verified_export(&source, version, "litematic")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn parallel_import_keeps_ids_duplicate_handling_and_file_moves_deterministic() -> Result<()> {
+    let image = test_image();
+    let first = prepared("test_engine_1.schematic");
+    let second = prepared("test_engine_2.schematic");
+    let run = |jobs| -> Result<_> {
+        let temp = tempfile::tempdir()?;
+        let mut archive = Archive::memory()?;
+        for (name, seed) in [("01.schematic", &first), ("02.schematic", &second)] {
+            let path = temp.path().join(name);
+            std::fs::write(&path, &seed.original)?;
+            let mut machine = import::prepare(&path, temp.path(), 6000)?;
+            // Force preparation while preserving cached thumbnails, so this test
+            // exercises CPU work and ordered writes without launching a renderer.
+            machine.engine_results.clear();
+            archive.put(&machine, &image, 6000)?;
+        }
+        std::fs::write(temp.path().join("03-duplicate.schematic"), &first.original)?;
+        std::fs::write(temp.path().join("04-invalid.schematic"), b"invalid NBT")?;
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(jobs).build()?;
+        let report = pool.install(|| import::import_directory(&mut archive, temp.path(), 6000))?;
+        assert_eq!(
+            (report.imported, report.relocated, report.failed.len()),
+            (2, 2, 2)
+        );
+        assert!(report.failed[0].error.contains("duplicate source bytes"));
+        assert!(temp.path().join("03-duplicate.schematic").exists());
+        assert!(temp.path().join("04-invalid.schematic").exists());
+        let catalog = archive.catalog()?;
+        for machine in &catalog.machines {
+            assert!(temp
+                .path()
+                .join(archive.blobs(machine.id)?.source_path)
+                .exists());
+        }
+        Ok(catalog)
     };
-    assert!(format!("{error:#}").contains("assumed MCJE version support 1.15+"));
+    assert_eq!(run(1)?, run(4)?);
     Ok(())
 }
 
@@ -369,7 +544,10 @@ fn incremental_import_preserves_machine_data_and_tracks_sidecar_changes() -> Res
     assert_eq!(seeded.unchanged, 1);
     assert_eq!(seeded.relocated, 1);
     assert!(!path.exists());
-    let mut sidecar = temp.path().join(archive.blobs(id)?.source_path).with_extension("json");
+    let mut sidecar = temp
+        .path()
+        .join(archive.blobs(id)?.source_path)
+        .with_extension("json");
     let before = archive.connection.total_changes();
     let unchanged = import::import_directory(&mut archive, temp.path(), 6000)?;
     assert_eq!(unchanged.unchanged, 1);
@@ -385,7 +563,10 @@ fn incremental_import_preserves_machine_data_and_tracks_sidecar_changes() -> Res
     assert!(updated.failed.is_empty());
     assert_eq!((updated.imported, updated.metadata_updated), (0, 1));
     assert_eq!(updated.relocated, 1);
-    sidecar = temp.path().join(archive.blobs(id)?.source_path).with_extension("json");
+    sidecar = temp
+        .path()
+        .join(archive.blobs(id)?.source_path)
+        .with_extension("json");
     let catalog = archive.catalog()?;
     let stored = &catalog.machines[0];
     assert_eq!(stored.id, id);
@@ -439,7 +620,14 @@ fn designer_profiles_resolve_by_any_field_and_reject_ambiguous_matches() -> Resu
     let report = import::import_directory(&mut archive, temp.path(), 6000)?;
     assert!(report.failed.is_empty());
     assert_eq!(report.metadata_updated, 1);
-    sidecar = temp.path().join(archive.blobs(archive.catalog()?.machines[0].id)?.source_path).with_extension("json");
+    sidecar = temp
+        .path()
+        .join(
+            archive
+                .blobs(archive.catalog()?.machines[0].id)?
+                .source_path,
+        )
+        .with_extension("json");
     let catalog = archive.catalog()?;
     let designers = &catalog.machines[0].designers;
     assert_eq!(designers.len(), 2);

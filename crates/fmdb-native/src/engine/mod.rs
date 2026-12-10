@@ -27,7 +27,8 @@ pub struct Trial {
 }
 
 use anyhow::{bail, Result};
-use fmdb_core::{Block, Pos};
+use fmdb_core::{AssumedMcjeVersionSupport, Block, Pos};
+use nucleation::Entity;
 use std::{fmt, str::FromStr};
 
 /// Returned (inside an `anyhow::Error`) when an engine cannot run at all on this machine, as opposed to failing on one
@@ -44,7 +45,7 @@ impl std::error::Error for Unavailable {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Engine {
-    /// The pinned upstream C++ simulator (`vendor/engines/xcom-1.12.2`), the engine the archive uses today.
+    /// The pinned upstream C++ simulator (`vendor/engines/xcom-1.12.2`).
     Upstream,
     /// `vendor/engines/dryhb-1.12.2`, run as a subprocess; `build.rs` compiles its program.
     Mc112CoreTnt,
@@ -54,6 +55,51 @@ pub enum Engine {
 
 impl Engine {
     pub const ALL: [Engine; 3] = [Engine::Upstream, Engine::Mc112CoreTnt, Engine::Mc263CoreTnt];
+
+    /// Select before normalization: replacing passive materials must not lower the source's version.
+    pub fn for_machine(
+        version: AssumedMcjeVersionSupport,
+        blocks: &[Block],
+        has_entities: bool,
+    ) -> Self {
+        if version > AssumedMcjeVersionSupport::V1_12 {
+            Self::Mc263CoreTnt
+        } else if has_entities
+            || blocks.iter().any(|b| {
+                matches!(
+                    b.name.as_str(),
+                    "minecraft:tnt"
+                        | "minecraft:sand"
+                        | "minecraft:anvil"
+                        | "minecraft:chipped_anvil"
+                        | "minecraft:damaged_anvil"
+                )
+            })
+        {
+            Self::Mc112CoreTnt
+        } else {
+            Self::Upstream
+        }
+    }
+
+    pub fn skip_reason(self, primary: Engine) -> Option<&'static str> {
+        if primary == Self::Mc263CoreTnt && self != primary {
+            Some("Skipped: assumed MCJE version is newer than 1.12")
+        } else if primary == Self::Mc112CoreTnt && self == Self::Upstream {
+            Some("Skipped: this build requires Dryhb's TNT, falling-block or entity mechanics")
+        } else {
+            None
+        }
+    }
+
+    /// Keep reusable native workers alive for the duration of a batch of trials.
+    pub(crate) fn session(self) -> Result<Option<dryhb263::Session>> {
+        if self == Self::Mc263CoreTnt {
+            dryhb263::session().map(Some)
+        } else {
+            Ok(None)
+        }
+    }
 
     /// Stable directory name under `vendor/engines/`. Used on command lines and in output.
     pub const fn id(self) -> &'static str {
@@ -83,6 +129,9 @@ impl Engine {
             Engine::Mc112CoreTnt => &[
                 include_bytes!("dryhb112.rs"),
                 include_bytes!("../../../../vendor/engines/dryhb-1.12.2/adapter/adapter.c"),
+                include_bytes!(
+                    "../../../../vendor/engines/dryhb-1.12.2/adapter/ignore-anvil-damage.patch"
+                ),
                 include_bytes!("../../../../vendor/engines/dryhb-1.12.2/upstream/drv_cases.c"),
                 include_bytes!(
                     "../../../../vendor/engines/dryhb-1.12.2/upstream/engine/umengine.h"
@@ -96,6 +145,9 @@ impl Engine {
             Engine::Mc263CoreTnt => &[
                 include_bytes!("dryhb263.rs"),
                 include_bytes!("../../../../vendor/engines/dryhb-26.3/adapter/adapter.c"),
+                include_bytes!(
+                    "../../../../vendor/engines/dryhb-26.3/adapter/ignore-anvil-damage.patch"
+                ),
                 include_bytes!("../../../../vendor/engines/dryhb-26.3/upstream/drv_cases.c"),
                 include_bytes!("../../../../vendor/engines/dryhb-26.3/upstream/engine/umengine.h"),
                 include_bytes!("../../../../vendor/engines/dryhb-26.3/upstream/engine/ument.h"),
@@ -107,8 +159,9 @@ impl Engine {
                 include_bytes!("../../../../vendor/engines/dryhb-26.3/upstream/engine/mthtables.h"),
             ],
         };
-        let shared: [&[u8]; 4] = [
+        let shared: [&[u8]; 5] = [
             include_bytes!("mod.rs"),
+            include_bytes!("../entities.rs"),
             include_bytes!("../stats.rs"),
             include_bytes!("../../build.rs"),
             include_bytes!("../../../../vendor/engines/compat.h"),
@@ -156,6 +209,17 @@ impl Engine {
         self.trial_with_measurement(blocks, trigger, max_ticks, pulse, true)
     }
 
+    pub fn trial_with_entities(
+        self,
+        blocks: &[Block],
+        entities: &[Entity],
+        trigger: Pos,
+        max_ticks: u32,
+        pulse: bool,
+    ) -> Result<Trial> {
+        self.trial_world(blocks, entities, trigger, max_ticks, pulse, true)
+    }
+
     pub(crate) fn trial_with_measurement(
         self,
         blocks: &[Block],
@@ -164,10 +228,30 @@ impl Engine {
         pulse: bool,
         measure: bool,
     ) -> Result<Trial> {
+        self.trial_world(blocks, &[], trigger, max_ticks, pulse, measure)
+    }
+
+    pub(crate) fn trial_world(
+        self,
+        blocks: &[Block],
+        entities: &[Entity],
+        trigger: Pos,
+        max_ticks: u32,
+        pulse: bool,
+        measure: bool,
+    ) -> Result<Trial> {
+        anyhow::ensure!(
+            (1..=1_000_000).contains(&max_ticks),
+            "tick budget must be between 1 and 1000000"
+        );
+        anyhow::ensure!(entities.len() <= 256, "Dryhb entity limit exceeded (256)");
         let mut trial = match self {
-            Engine::Upstream => xcom::trial(blocks, trigger, max_ticks, pulse, measure)?,
-            Engine::Mc112CoreTnt => dryhb112::trial(blocks, trigger, max_ticks, pulse)?,
-            Engine::Mc263CoreTnt => dryhb263::trial(blocks, trigger, max_ticks, pulse)?,
+            Engine::Upstream => {
+                anyhow::ensure!(entities.is_empty(), "Xcom does not support entities");
+                xcom::trial(blocks, trigger, max_ticks, pulse, measure)?
+            }
+            Engine::Mc112CoreTnt => dryhb112::trial(blocks, entities, trigger, max_ticks, pulse)?,
+            Engine::Mc263CoreTnt => dryhb263::trial(blocks, entities, trigger, max_ticks, pulse)?,
         };
         // The opening depends only on the blocks and the shift, so it is the same code for every engine.
         if measure && trial.status == 1 {

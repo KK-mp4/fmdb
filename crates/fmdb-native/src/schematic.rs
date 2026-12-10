@@ -60,7 +60,7 @@ fn decode_classic_exact(bytes: &[u8], limits: &DecodeLimits) -> Result<Universal
     else {
         bail!("legacy root is not a compound");
     };
-    for key in ["Entities", "TileEntities"] {
+    for key in ["TileEntities"] {
         if let Some(NbtValue::List(xs)) = root.get(key) {
             ensure!(xs.is_empty(), "legacy {key} are unsupported");
         }
@@ -99,6 +99,16 @@ fn decode_classic_exact(bytes: &[u8], limits: &DecodeLimits) -> Result<Universal
         );
     }
     let mut output = UniversalSchematic::new("Legacy schematic".into());
+    if let Some(NbtValue::List(entities)) = root.get("Entities") {
+        for entity in entities {
+            let NbtValue::Compound(nbt) = entity else {
+                bail!("invalid legacy entity");
+            };
+            let entity =
+                nucleation::Entity::from_nbt(&nbt.to_quartz_nbt()).map_err(|e| anyhow!(e))?;
+            output.add_entity(entity);
+        }
+    }
     for index in 0..volume {
         let high = add
             .map(|xs| {
@@ -138,7 +148,6 @@ fn decode_classic_exact(bytes: &[u8], limits: &DecodeLimits) -> Result<Universal
 pub fn extract(schematic: &UniversalSchematic) -> Result<Vec<Block>> {
     let mut cells = BTreeMap::<Pos, Block>::new();
     for region in schematic.get_all_regions().values() {
-        ensure!(region.entities.is_empty(), "entities are not supported");
         ensure!(
             region.block_entities.is_empty(),
             "block entity data is not supported by the simulator"
@@ -217,7 +226,6 @@ pub fn normalize(mut block: Block) -> Result<Block> {
     if [
         "water",
         "lava",
-        "sand",
         "red_sand",
         "gravel",
         "suspicious_sand",
@@ -227,7 +235,6 @@ pub fn normalize(mut block: Block) -> Result<Block> {
     ]
     .contains(&short.as_str())
         || short.ends_with("_concrete_powder")
-        || short.ends_with("anvil")
     {
         bail!("unsupported fluid or falling block {}", block.name);
     }
@@ -240,8 +247,12 @@ pub fn normalize(mut block: Block) -> Result<Block> {
         block.name = "minecraft:oak_fence_gate".into();
     } else if is_glazed_terracotta(&block.name) {
         block.name = "minecraft:cyan_glazed_terracotta".into();
-    } else if ["hardened_clay", "stained_hardened_clay", "stained_harden_clay"]
-        .contains(&short.as_str())
+    } else if [
+        "hardened_clay",
+        "stained_hardened_clay",
+        "stained_harden_clay",
+    ]
+    .contains(&short.as_str())
     {
         // Legacy names for ordinary terracotta have the same inert-solid behavior.
         block.name = "minecraft:stone".into();
@@ -252,6 +263,12 @@ pub fn normalize(mut block: Block) -> Result<Block> {
         "piston_head",
         "observer",
         "slime_block",
+        "honey_block",
+        "tnt",
+        "sand",
+        "anvil",
+        "chipped_anvil",
+        "damaged_anvil",
         "redstone_block",
         "rail",
         "powered_rail",

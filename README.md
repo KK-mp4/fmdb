@@ -96,6 +96,13 @@ cargo run -p fmdb-native -- import catalog
 cargo run -p fmdb-native -- verify catalog
 ```
 
+Preparation, independent activations and transformation checks share a CPU worker
+pool, using all available logical CPUs by default. Set `--jobs` to limit it, for example
+`cargo run -p fmdb-native -- import catalog --jobs 4` (`--jobs 1` runs serially).
+Database writes, thumbnail rendering and source-file moves remain ordered, so IDs,
+duplicate detection and rollback do not depend on worker scheduling. Simulation
+workers can each use about 100 MiB or more; lower `--jobs` to reduce memory use.
+
 Imports check the SHA-256 hashes of each schematic and its JSON sidecar. An
 unchanged schematic reuses its stored simulation and generated files. Sidecar
 edits and removals update only SQLite metadata and preserve the machine ID.
@@ -127,16 +134,21 @@ records or unavailable export pairs, while preserving unrelated output files.
 The normalized machine preserves supported functional blocks. Eligible passive
 materials become stone or glass. Plain and stained terracotta become stone,
 glazed terracotta becomes cyan glazed terracotta, and trapdoors become iron
-trapdoors. Original file bytes are retained separately. Entities, block-entity data, fluids/waterlogging,
-falling blocks, and unsupported mechanics fail explicitly. Conflicting occupied
+trapdoors. Original file bytes are retained separately. TNT, sand, anvils, primed TNT,
+falling sand/anvil entities and empty/chest/hopper/furnace minecarts are passed to
+Dryhb's engines, including piston interactions with entities. Other entities,
+block-entity data, fluids/waterlogging and unsupported mechanics fail explicitly. Conflicting occupied
 regions are rejected; negative Litematica dimensions and offsets are honored.
 
 Assumed MCJE version support is estimated from the source blocks before material
 normalization. The last matching rule in version order supplies the label,
 starting at `Beta 1.7+`. Each catalog preset includes the selected version
 label and all earlier labels. Glazed terracotta sets a minimum of `1.12+`;
-ordinary terracotta does not raise the version label. The simulator uses Java
-1.12.2 mechanics, so a source containing honey still fails movement verification.
+ordinary terracotta does not raise the version label. Sources assumed to support
+1.12 or earlier use Xcom's 1.12.2 engine for admission, statistics and transformation
+masks. If they contain TNT, sand, anvils or supported entities, Dryhb's 1.12.2 engine
+supplies those results instead and Xcom is skipped. Sources labeled 1.13+ or newer
+use Dryhb's 26.3 engine and skip both 1.12 engines. Honey is preserved for simulation.
 
 Limits are 16 MiB compressed input, 64 MiB decompressed NBT, 16,384 occupied
 blocks, and 256 blocks per occupied axis. Simulation additionally limits the
@@ -162,7 +174,7 @@ Stationary launch structures prevent full-world translation and cannot qualify.
 Hashes never substitute for exact state equality.
 
 Pinhole size counts the distinct cells in the imported machine's footprint when
-viewed along the movement vector. A slime block contributes its own cell and its
+viewed along the movement vector. A slime or honey block contributes its own cell and its
 four neighbors in the projected grid. A piston contributes its own cell and the
 cell in front of it. Projected cells shared by multiple blocks count once.
 Diagonal modes project along their full movement vector onto the plane of the
@@ -194,8 +206,9 @@ engines come from https://github.com/Dryhb/Lean-MineCraft-Model. See
 
 The application calls the shared `Engine` API in `crates/fmdb-native/src/engine/`.
 Each private wrapper maps fmdb blocks and converts engine output into the same
-`Trial`. Xcom determines admission, the stored movement modes and the 48-transformation
-mask. The two Dryhb engines check the imported orientation, independently trying
+`Trial`. The engine selected from the source's assumed version and mechanics
+determines admission, the stored movement modes and the 48-transformation mask.
+Other applicable engines check the imported orientation, independently trying
 each observer trigger, piston update and piston power pulse. Pulse mapping follows
 each engine's implementation; the trials are not strictly identical across engines.
 
@@ -205,19 +218,27 @@ a cross-engine statistic when it finds every stored mode with matching displacem
 period and statistic value. Additional modes are retained but do not invalidate
 verification. Pinhole geometry is computed by shared fmdb code, not independently by
 three implementations. A failed activation is recorded as a diagnostic; disagreement
-does not reject an otherwise valid Xcom machine. An unavailable engine is an import error.
+does not reject an otherwise valid machine. Skipped engines are recorded explicitly
+and never credited with verification. An unavailable engine is an import error.
 
 The database stores `verified` (statistic ID to confirming engine labels) and
 `engine_results` (engine label to code revision, measured modes and activation errors).
 Imports reuse results whose engine revision, pipeline and tick budget still match;
-`verify` always measures again. Engines run concurrently, with up to four activations
-per engine; the 26.3 wrapper serializes access to its global native state.
+`verify` always measures again. Files, engines, activations and transformations share
+the same worker limit. Parallel Dryhb 26.3 trials use reusable helper processes,
+each with an independent copy of the engine's global state. A single-worker run
+uses the linked engine directly.
 
 All engines build on Windows/MSVC, Linux and macOS. Windows uses clang-cl for Dryhb's
-GNU C extensions with Visual Studio's C++ tools and Windows SDK. The 1.12 helper is
-embedded in the CLI and extracted into a private temporary directory at runtime;
+GNU C extensions with Visual Studio's C++ tools and Windows SDK. Native helpers are
+embedded in the CLI and extracted into private temporary directories at runtime;
 it does not depend on the build directory. `FMDB_ENGINE_CC` can override the Dryhb
 compiler. Builds never download engine sources.
+
+Both Dryhb integrations temporarily ignore landing damage and anvil wear while
+measuring movement. Adapter patches apply this policy to build-directory copies;
+the pinned upstream files remain unchanged. Collisions and falling motion are
+preserved. Explosions and other out-of-scope mechanics remain explicit failures.
 
 The **Simulator engines** page (`/?page=engines`; old `/?page=models` links still work)
 compares capabilities and catalog results. Machine pages show per-statistic engine
@@ -314,7 +335,7 @@ Initial target versions span 1.12.2–1.21.4 (the explicit list is in
 and normalized block/state round trip. `.litematic` uses the correct versioned
 header; `.schem` uses Sponge v2 and is offered from 1.13.2 onward. Legacy
 `.schematic` is import-only. Export conversion availability does not certify
-gameplay compatibility; movement is verified only for Java 1.12.2.
+gameplay compatibility; see each machine's verification results for simulated versions.
 
 ### Open problems
 

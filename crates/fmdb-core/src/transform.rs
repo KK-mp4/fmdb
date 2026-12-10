@@ -98,6 +98,7 @@ pub fn transform_block(block: &Block, t: Transform) -> Result<Block> {
     let upright_only = block.name.contains("rail")
         || block.name.ends_with("fence_gate")
         || block.name.ends_with("_glazed_terracotta")
+        || block.name.ends_with("anvil")
         || block.name == "minecraft:note_block";
     if upright_only && t.apply(Pos::new(0, 1, 0)) != Pos::new(0, 1, 0) {
         bail!("{} has no equivalent state in this orientation", block.name);

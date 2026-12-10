@@ -193,6 +193,26 @@ test('the What? preset finds different counts and the details show known values'
   }
 });
 
+test('verification distinguishes skipped engines from failed checks', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const machine = catalog.machines[0];
+  const legacy = catalog.models.filter(model => model.game_version === '1.12.2').map(model => model.label);
+  expect(legacy).toHaveLength(2);
+  for (const engine of legacy) {
+    machine.engine_results[engine] = { modes: [], errors: ['Skipped: assumed MCJE version is newer than 1.12'] };
+    for (const stat of catalog.stats) machine.verified[stat.id] = machine.verified[stat.id].filter(label => label !== engine);
+  }
+  await page.route('**/catalog.json', route => route.fulfill({ json: catalog }));
+  await page.goto(`/?id=${machine.id}`);
+  const verification = page.locator('.statistics details.verification');
+  await verification.locator('summary').click();
+  await expect(verification.locator('.engine-state', { hasText: /^Skipped$/ })).toHaveCount(6);
+  await expect(verification.locator('.engine-check.muted')).toHaveCount(6);
+  await page.goto('/?page=engines');
+  const row = page.locator('.model-results tbody tr').filter({ has: page.getByRole('link', { name: String(machine.id), exact: true }) });
+  await expect(row.getByText('Skipped', { exact: true })).toHaveCount(6);
+});
+
 test('assumed MCJE version presets include labels up to the selected version', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
   const versions: AssumedMcjeVersionSupport[] = ['Beta 1.7+', '1.5+', '1.8+', '1.11+', '1.12+', '1.13+', '1.15+'];

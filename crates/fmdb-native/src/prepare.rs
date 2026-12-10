@@ -1,5 +1,5 @@
 use crate::{export::verified_export, import::Metadata, schematic, simulation, stats};
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result};
 use fmdb_core::{AssumedMcjeVersionSupport, Block, MovementMode, PaletteEntry};
 use nucleation::{formats::snapshot::to_snapshot, UniversalSchematic};
 use std::path::Path;
@@ -58,6 +58,22 @@ pub(crate) fn prepare_machine(
     input.convert_to_canonical();
     let source_blocks = schematic::extract(&input)?;
     let assumed_mcje_version_support = schematic::assumed_mcje_version_support(&source_blocks);
+    let mut entities = crate::entities::extract(&input)?;
+    let engine = crate::engine::Engine::for_machine(
+        assumed_mcje_version_support,
+        &source_blocks,
+        !entities.is_empty(),
+    );
+    let origin = fmdb_core::Pos::new(
+        source_blocks.iter().map(|b| b.pos.x).min().unwrap(),
+        source_blocks.iter().map(|b| b.pos.y).min().unwrap(),
+        source_blocks.iter().map(|b| b.pos.z).min().unwrap(),
+    );
+    for entity in &mut entities {
+        entity.position.0 -= f64::from(origin.x);
+        entity.position.1 -= f64::from(origin.y);
+        entity.position.2 -= f64::from(origin.z);
+    }
     let mut blocks = schematic::normalize_blocks(source_blocks).with_context(|| {
         format!(
             "normalize source with assumed MCJE version support {}",
@@ -65,19 +81,23 @@ pub(crate) fn prepare_machine(
         )
     })?;
     let dimensions = schematic::rebase(&mut blocks)?;
-    let schematic = schematic::to_schematic(&blocks, &path.file_stem().unwrap().to_string_lossy());
-    let mut legacy = schematic.clone();
-    let losses = legacy.convert_to_data_version(1343);
-    ensure!(
-        losses.loss_count() == 0,
-        "1.12.2 normalization conversion lost data: {}",
-        losses.summary()
-    );
-    for block in &blocks {
-        simulation::legacy_state(block)?;
+    let mut schematic =
+        schematic::to_schematic(&blocks, &path.file_stem().unwrap().to_string_lossy());
+    for entity in &entities {
+        schematic.add_entity(entity.clone());
     }
-    let modes = simulation::classify(&blocks, max_ticks)?;
-    let stats::Verification { verified, results: engine_results } = stats::verify(&blocks, &modes, max_ticks, cached_engines)?;
+    let modes = simulation::classify_world(engine, &blocks, &entities, max_ticks)?;
+    let stats::Verification {
+        verified,
+        results: engine_results,
+    } = stats::verify(
+        engine,
+        &blocks,
+        &entities,
+        &modes,
+        max_ticks,
+        cached_engines,
+    )?;
     let name = fmdb_core::machine_name(&modes);
     let ir = to_snapshot(&schematic)?;
     let viewer = verified_export(&schematic, fmdb_core::VIEWER_MC_VERSION, "litematic")

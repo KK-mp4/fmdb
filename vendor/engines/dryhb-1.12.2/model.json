@@ -21,6 +21,11 @@
     "slime_block",
     "redstone_block",
     "obsidian",
+    "tnt",
+    "sand",
+    "anvil",
+    "chipped_anvil",
+    "damaged_anvil",
     "note_block",
     "redstone_lamp",
     "*_glazed_terracotta",
@@ -87,7 +92,7 @@
       "id": "falling_blocks",
       "name": "Falling sand and anvils",
       "support": "partial",
-      "note": "an anvil landing with damage stops the run"
+      "note": "fmdb temporarily ignores landing damage and anvil wear; falling motion and collisions are preserved"
     },
     {
       "id": "minecarts",
@@ -104,7 +109,8 @@
   ],
   "limits": [
     "Randomness is not emulated: every random draw is 0.",
-    "An explosion, an anvil landing with damage, or a hopper minecart with two or more sources is out of scope: the run stops.",
+    "Landing damage and anvil wear are temporarily ignored by fmdb while measuring movement.",
+    "An explosion or a hopper minecart with two or more sources is out of scope: the run stops.",
     "The world is a fixed box with fixed capacities; a machine that travels or grows past them overflows.",
     "No players, mobs, fluids or redstone dust; all chunks are loaded and entities always tick."
   ]

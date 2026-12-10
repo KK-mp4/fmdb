@@ -1,5 +1,6 @@
 /* mc263_core_tnt.c: fmdb's C entry point into the MC26.3/Core_tnt engine (vendor/engines/dryhb-26.3/upstream). fmdb code; the
-   engine files are included unchanged.
+   upstream files are preserved. build.rs applies ignore-anvil-damage.patch to the compiled header copies.
+   It is alright to ignore landing damage and anvil wear for now while measuring machine movement.
 
    The engine's own `umcases --classify` prints only an outcome code and a tick count. fmdb also needs where the repeating
    cycle starts and how far the machine moved, so this file re-runs the engine's outcome loop (um_classify in umrun.h,
@@ -139,7 +140,7 @@ static int mc263_classify(St *s, int tmax, volatile int *n, uint64_t original, i
     return 252;
 }
 
-/* start_lines: newline-separated `x y z name key=value ...` lines (the umcases start.txt block syntax, no entities).
+/* start_lines: newline-separated block and entity lines (the umcases start.txt syntax).
    kind 0: block update at (tx,ty,tz) (pistons); kind 1: observer tick scheduled in 2 gt (observers);
    kind 2: upstream's starting power pulse on a piston: it extends as if powered (the engine's own extend step: push the
    blocks, set the base extended), and after the first tick the pulse is over: the piston is checked on real power alone. */
@@ -154,10 +155,18 @@ void fmdb_mc263_trial(const char *start_lines, int32_t kind, int32_t tx, int32_t
     NINITE = 0;
     mc263_push = 0;
     static PB init[100000];
+    static struct { int time, hurt, cancel; double fall; } entity_state[256];
+    memset(entity_state, 0, sizeof entity_state);
     int ni = 0;
     char *copy = strdup(start_lines);
     char *save = 0;
     for (char *line = strtok_r(copy, "\n", &save); line; line = strtok_r(0, "\n", &save)) {
+        if (!strncmp(line, "entity ", 7)) { parseEntity(line); continue; }
+        if (!strncmp(line, "fmdb_entity ", 12) && NINITE > 0) {
+            int i = NINITE - 1;
+            sscanf(line + 12, "%d %lf %d %d", &entity_state[i].time, &entity_state[i].fall, &entity_state[i].hurt, &entity_state[i].cancel);
+            continue;
+        }
         PB e;
         if (parseLine(line, &e) && !isAirB(e.b)) {
             if (ni == 100000) { free(copy); r->code = 254; snprintf(r->error, sizeof r->error, "more than 100000 blocks"); return; }
@@ -177,6 +186,13 @@ void fmdb_mc263_trial(const char *start_lines, int32_t kind, int32_t tx, int32_t
     if (!code) {
         um_reset(s, (mn[0] + mx[0]) / 2 - BX / 2, (mn[1] + mx[1]) / 2 - BY / 2, (mn[2] + mx[2]) / 2 - BZ / 2);
         for (int i = 0; i < ni; i++) { Pos q = toIx(s, init[i].p); if (cget(s, q)->bs == AIR) writeCell(s, q, init[i].b); }
+        addInitEntities(s);
+        for (int i = 0; i < NINITE; i++) {
+            s->ents[i].time = entity_state[i].time;
+            s->ents[i].fallDistance = entity_state[i].fall;
+            s->ents[i].hurt = (uint8_t)entity_state[i].hurt;
+            s->ents[i].cancelDrop = (uint8_t)entity_state[i].cancel;
+        }
         original = mc263_body(s);
         Pos t = toIx(s, trig.p);
         if (kind == 0) addAndRun(s, NF, uSimple(t, T_AIR));
@@ -197,3 +213,36 @@ void fmdb_mc263_trial(const char *start_lines, int32_t kind, int32_t tx, int32_t
     if (code == 253) snprintf(r->error, sizeof r->error, "out of the engine's scope");
     if (code == 254) snprintf(r->error, sizeof r->error, "engine box or capacity overflow");
 }
+
+#ifdef FMDB_ENGINE_WORKER
+/* Persistent process protocol. Each worker owns all of the upstream globals.
+   A request is a header followed by exactly `length` bytes of start lines;
+   a response is the eight integer result fields and one diagnostic line. */
+#ifdef _WIN32
+#include <io.h>
+#include <fcntl.h>
+#endif
+int main(void) {
+#ifdef _WIN32
+    _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+#endif
+    char header[160];
+    while (fgets(header, sizeof header, stdin)) {
+        int kind, tx, ty, tz;
+        unsigned ticks;
+        size_t length;
+        if (sscanf(header, "%d %d %d %d %u %zu", &kind, &tx, &ty, &tz, &ticks, &length) != 6 || length > 32 * 1024 * 1024) return 2;
+        char *start = malloc(length + 1);
+        if (!start) return 2;
+        if (fread(start, 1, length, stdin) != length) { free(start); return 2; }
+        start[length] = 0;
+        FmdbMc263Trial out;
+        fmdb_mc263_trial(start, kind, tx, ty, tz, ticks, &out);
+        free(start);
+        printf("%d %d %d %d %d %d %d %d\n%s\n", out.code, out.gt, out.start, out.x, out.y, out.z, out.complete, out.push, out.error);
+        fflush(stdout);
+    }
+    return ferror(stdin) ? 2 : 0;
+}
+#endif

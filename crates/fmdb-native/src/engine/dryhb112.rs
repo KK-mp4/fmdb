@@ -14,7 +14,7 @@
 //! B x y z <block> [props] [| TE] a non-air block (and its tile entity) inside the trace window
 //! L x y z <tile entity>          tickable tile entity
 //! K x y z <block> <time> <prio>  pending scheduled tick; <time> is ABSOLUTE world time
-//! E ...                          entity (not supported here)
+//! E ...                          entity (positions and motion as exact double bits)
 //! P <n>                          (fmdb's driver only) before a `T` line: the most blocks one piston move carried in that tick
 //! ABORT 253|254 at tick N ...    253 = out of scope for the engine, 254 = box or capacity overflow
 //! ```
@@ -47,12 +47,13 @@
 //!   bounds +-16. Two inert sentinel blocks are placed at the far corners, up to [`MAX_PAD`] blocks out, to widen both, and
 //!   are ignored when parsing. A machine can then travel about that far; past it the engine aborts with 254, as does a
 //!   machine more than about 176 blocks wide.
-//! - **Tick budget.** The trace is printed for every tick of the budget, so the budget grows (64, 256, 1024, ... up to
+//! - **Tick budget.** The trace is printed for every tick of the budget, so the budget grows (16, 64, 256, ... up to
 //!   `max_ticks`) until a repeated state shows up.
 //! - **Pulse activation** (the upstream starting power pulse, pistons only) uses the engine's `pulse` trigger: a redstone
 //!   block that stays one tick. It needs a free cell beside the piston (not in front of it) that touches no other machine
 //!   block, see [`pulse_cell`]; without one the activation is an error.
-//! - **Entities** in the trace (`E` lines) are an error.
+//! - **Entities** in the trace keep their order, velocity and type-specific state;
+//!   their positions are normalized relative to the machine's block origin.
 //! - **Random values** are fixed by the engine (TNT ignition angle 0); explosions abort with 253.
 //! - Results are not guaranteed to equal the upstream simulator: on the catalog the engine agreed with it on most trials
 //!   and differed on some observer triggers.
@@ -102,6 +103,51 @@ fn umcases_program() -> Result<std::sync::Arc<tempfile::TempDir>> {
 #[cfg(test)]
 mod helper_tests {
     #[test]
+    fn entity_snapshots_compare_translation_motion_fuses_and_order() {
+        let snapshot = |tick: i32, velocity: f64, fuse: i32, reverse: bool| {
+            let cart = format!(
+                "E EntityMinecartEmpty {:x} {:x} {:x} {:x} 0 0 1 0 | yaw=0 rev=0\n",
+                (f64::from(tick) + 0.5).to_bits(),
+                101_f64.to_bits(),
+                0.5_f64.to_bits(),
+                velocity.to_bits()
+            );
+            let tnt = format!(
+                "E EntityTNTPrimed {:x} {:x} {:x} 0 0 0 0 0 | fuse={fuse}\n",
+                (f64::from(tick) + 0.5).to_bits(),
+                102_f64.to_bits(),
+                0.5_f64.to_bits()
+            );
+            format!(
+                "T {tick}\nB {tick} 100 0 sandstone\n{}{}",
+                if reverse { &tnt } else { &cart },
+                if reverse { &cart } else { &tnt }
+            )
+        };
+        let initial = snapshot(0, 0., 80, false);
+        let sentinels = [(999, 999, 999); 2];
+        let repeated = super::analyse(
+            &(initial.clone() + &snapshot(1, 0., 80, false)),
+            &sentinels,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(repeated.shift, fmdb_core::Pos::new(1, 0, 0));
+        for changed in [
+            snapshot(1, 0.1, 80, false),
+            snapshot(1, 0., 79, false),
+            snapshot(1, 0., 80, true),
+        ] {
+            assert!(
+                super::analyse(&(initial.clone() + &changed), &sentinels, None)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
     fn bundled_helper_is_shared_and_cleaned_up() {
         let first = super::umcases_program().unwrap();
         let second = super::umcases_program().unwrap();
@@ -137,6 +183,12 @@ pub fn block_line(b: &Block) -> Result<String> {
         "slime_block" => "slime".into(),
         "redstone_block" => "redstone_block".into(),
         "obsidian" => "obsidian".into(),
+        "tnt" => {
+            ensure!(flag("unstable") != "true", "unstable TNT is not supported");
+            "tnt".into()
+        }
+        "sand" => "sand".into(),
+        "anvil" | "chipped_anvil" | "damaged_anvil" => format!("anvil facing={facing}"),
         "note_block" => "noteblock note=0 powered=0".into(),
         "redstone_lamp" => if flag("lit") == "true" {
             "lit_redstone_lamp"
@@ -238,7 +290,12 @@ struct Input {
     pulse: Option<(i32, i32, i32)>,
 }
 
-fn build_input(blocks: &[Block], trigger: Pos, pulse: bool) -> Result<Input> {
+fn build_input(
+    blocks: &[Block],
+    entities: &[nucleation::Entity],
+    trigger: Pos,
+    pulse: bool,
+) -> Result<Input> {
     ensure!(!blocks.is_empty(), "empty world");
     let lo = |f: fn(&Pos) -> i32| blocks.iter().map(|b| f(&b.pos)).min().unwrap();
     let hi = |f: fn(&Pos) -> i32| blocks.iter().map(|b| f(&b.pos)).max().unwrap();
@@ -261,6 +318,13 @@ fn build_input(blocks: &[Block], trigger: Pos, pulse: bool) -> Result<Input> {
             b.pos.y + dy,
             b.pos.z,
             block_line(b)?
+        )?;
+    }
+    for entity in entities {
+        writeln!(
+            start,
+            "{}",
+            crate::entities::line(entity, crate::engine::Engine::Mc112CoreTnt, dy)?
         )?;
     }
     let sentinels = [
@@ -304,18 +368,24 @@ fn build_input(blocks: &[Block], trigger: Pos, pulse: bool) -> Result<Input> {
 }
 
 /// Run the engine and turn its trace into a fmdb `Trial`. The tick budget grows until a repeated state shows up.
-pub fn trial(blocks: &[Block], trigger: Pos, max_ticks: u32, pulse: bool) -> Result<Trial> {
+pub fn trial(
+    blocks: &[Block],
+    entities: &[nucleation::Entity],
+    trigger: Pos,
+    max_ticks: u32,
+    pulse: bool,
+) -> Result<Trial> {
     let program = umcases_program()?;
     let bin = program.path().join(if cfg!(windows) {
         "umcases.exe"
     } else {
         "umcases"
     });
-    let input = build_input(blocks, trigger, pulse)?;
+    let input = build_input(blocks, entities, trigger, pulse)?;
     let dir = tempfile::tempdir()?;
     std::fs::write(dir.path().join("start.txt"), &input.start)?;
     std::fs::write(dir.path().join("trigger.txt"), &input.trigger)?;
-    let mut budget = 64.min(max_ticks);
+    let mut budget = 16.min(max_ticks);
     loop {
         let out = Command::new(&bin)
             .arg(dir.path().join("start.txt"))
@@ -403,7 +473,11 @@ fn analyse(
     let mut ticks: Vec<(Pos, Vec<String>)> = Vec::new(); // (origin, normalized lines)
     let mut bodies: Vec<Vec<String>> = Vec::new(); // sorted body items per tick, see `body_item`
     let mut cur: Vec<(char, [i32; 3], &str)> = Vec::new();
-    let mut flush = |cur: &mut Vec<(char, [i32; 3], &str)>, ticks: &mut Vec<(Pos, Vec<String>)>| {
+    let mut entity_lines: Vec<&str> = Vec::new();
+    let mut flush = |cur: &mut Vec<(char, [i32; 3], &str)>,
+                     entity_lines: &mut Vec<&str>,
+                     ticks: &mut Vec<(Pos, Vec<String>)>|
+     -> Result<()> {
         let now = ticks.len() as i64;
         let o = cur
             .iter()
@@ -424,6 +498,22 @@ fn analyse(
             })
             .collect();
         lines.sort();
+        // Entity order affects collision and inventory updates. Retain it, and compare
+        // positions relative to the block origin using their exact IEEE-754 bits.
+        for line in entity_lines.drain(..) {
+            if line.starts_with("R ") {
+                lines.push(line.into());
+                continue;
+            }
+            let mut fields: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
+            ensure!(fields.len() >= 7, "short entity trace line");
+            for axis in 0..3 {
+                let bits = u64::from_str_radix(&fields[axis + 1], 16)?;
+                let relative = f64::from_bits(bits) - f64::from(o[axis]);
+                fields[axis + 1] = format!("{:x}", relative.to_bits());
+            }
+            lines.push(format!("E {}", fields.join(" ")));
+        }
         // the pulse's redstone block is in tick 0 only and is not part of the machine
         let pulse_block = |c: &(char, [i32; 3], &str)| {
             bodies.is_empty() && pulse == Some((c.1[0], c.1[1], c.1[2]))
@@ -437,6 +527,7 @@ fn analyse(
         bodies.push(body);
         ticks.push((Pos::new(o[0], o[1], o[2]), lines));
         cur.clear();
+        Ok(())
     };
     let mut started = false;
     let mut aborted = None;
@@ -447,7 +538,7 @@ fn analyse(
         match head {
             "T" => {
                 if started {
-                    flush(&mut cur, &mut ticks);
+                    flush(&mut cur, &mut entity_lines, &mut ticks)?;
                 }
                 started = true;
                 pushes.push(std::mem::take(&mut pending_push));
@@ -465,7 +556,8 @@ fn analyse(
                 }
                 cur.push((head.chars().next().unwrap(), c, tail));
             }
-            "E" => bail!("entities in the trace are not mapped (E line)"),
+            "E" => entity_lines.push(rest),
+            "R" => entity_lines.push(line),
             "ABORT" => {
                 aborted = Some(line);
                 // the abort replaces the next tick's dump, so the lines read so far are a complete tick
@@ -475,7 +567,7 @@ fn analyse(
         }
     }
     if started {
-        flush(&mut cur, &mut ticks);
+        flush(&mut cur, &mut entity_lines, &mut ticks)?;
     }
     let mut seen: HashMap<&[String], usize> = HashMap::new();
     for (t, (_, lines)) in ticks.iter().enumerate() {

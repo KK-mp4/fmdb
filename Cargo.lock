@@ -571,6 +571,7 @@ dependencies = [
  "hex",
  "image",
  "nucleation",
+ "rayon",
  "reqwest",
  "rusqlite",
  "serde",

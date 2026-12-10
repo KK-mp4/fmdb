@@ -1,16 +1,17 @@
-//! Engine-independent geometry and classification policy. Xcom remains the catalog admission engine.
+//! Engine-independent geometry and classification policy.
 pub use crate::engine::xcom::legacy_state;
 use crate::engine::Engine;
 pub use crate::engine::Trial;
 use anyhow::{ensure, Context, Result};
 use fmdb_core::{
-    transform::{direction, transform_block, transformations},
+    transform::{direction, transform_block, transformations, Transform},
     Block, MovementMode, Pos,
 };
+use rayon::prelude::*;
 use std::collections::{BTreeMap, HashSet};
 
 pub fn trial(blocks: &[Block], trigger: Pos, max_ticks: u32) -> Result<Trial> {
-    Engine::Upstream.trial(blocks, trigger, max_ticks, false)
+    trial_activation(blocks, trigger, max_ticks, false)
 }
 pub fn trial_activation(
     blocks: &[Block],
@@ -18,7 +19,12 @@ pub fn trial_activation(
     max_ticks: u32,
     pulse: bool,
 ) -> Result<Trial> {
-    Engine::Upstream.trial(blocks, trigger, max_ticks, pulse)
+    Engine::for_machine(
+        crate::schematic::assumed_mcje_version_support(blocks),
+        blocks,
+        false,
+    )
+    .trial(blocks, trigger, max_ticks, pulse)
 }
 
 pub fn pinhole_size(blocks: &[Block], shift: Pos) -> Result<u32> {
@@ -42,7 +48,7 @@ pub fn pinhole_size(blocks: &[Block], shift: Pos) -> Result<u32> {
         let (a, b) = project(block.pos);
         opening.insert((a, b));
         match block.name.as_str() {
-            "minecraft:slime_block" => {
+            "minecraft:slime_block" | "minecraft:honey_block" => {
                 opening.extend([(a - step, b), (a + step, b), (a, b - step), (a, b + step)]);
             }
             "minecraft:piston" | "minecraft:sticky_piston" => {
@@ -62,6 +68,20 @@ pub fn pinhole_size(blocks: &[Block], shift: Pos) -> Result<u32> {
 }
 
 pub fn classify(blocks: &[Block], max_ticks: u32) -> Result<Vec<MovementMode>> {
+    let engine = Engine::for_machine(
+        crate::schematic::assumed_mcje_version_support(blocks),
+        blocks,
+        false,
+    );
+    classify_world(engine, blocks, &[], max_ticks)
+}
+
+pub(crate) fn classify_world(
+    engine: Engine,
+    blocks: &[Block],
+    entities: &[nucleation::Entity],
+    max_ticks: u32,
+) -> Result<Vec<MovementMode>> {
     let activations: Vec<_> = blocks
         .iter()
         .filter(|b| {
@@ -84,57 +104,89 @@ pub fn classify(blocks: &[Block], max_ticks: u32) -> Result<Vec<MovementMode>> {
         !activations.is_empty(),
         "no piston or observer activation points"
     );
-    let mut modes = BTreeMap::<_, MovementMode>::new();
-    for (index, transform) in transformations().into_iter().enumerate() {
-        let transformed = blocks
-            .iter()
-            .map(|b| transform_block(b, transform))
-            .collect::<Result<Vec<_>>>();
-        let transformed = match transformed {
-            Ok(b) => b,
-            Err(error) if index != 0 => {
-                let _ = error;
-                continue;
-            }
-            Err(error) => return Err(error),
-        };
-        for &(activation, pulse) in &activations {
-            let result = Engine::Upstream
-                .trial_with_measurement(
-                    &transformed,
-                    transform.apply(activation),
-                    max_ticks,
-                    pulse,
-                    index == 0,
-                )
-                .with_context(|| format!("transformation {index}, piston pulse {pulse}"))?;
-            if result.status != 1 {
-                continue;
-            }
-            let shift = transform.inverse().apply(result.shift);
-            let key = (shift.x, shift.y, shift.z, result.period);
-            if index == 0 {
-                let mode = modes.entry(key).or_insert(MovementMode {
-                    x: shift.x,
-                    y: shift.y,
-                    z: shift.z,
-                    cycle_gt: result.period,
-                    transformation_mask: 0,
-                    pinhole_size: None,
-                    minimal_push_limit: Some(result.minimal_push_limit),
-                });
-                mode.minimal_push_limit =
-                    mode.minimal_push_limit.max(Some(result.minimal_push_limit));
-            }
-            if let Some(mode) = modes.get_mut(&key) {
-                mode.transformation_mask |= 1_u64 << index;
+    let _session = engine.session()?;
+    let run = |transformed: &[Block],
+               transformed_entities: &[nucleation::Entity],
+               transform: Transform,
+               index: usize|
+     -> Result<(Vec<Trial>, Vec<String>)> {
+        let results: Vec<_> = activations.par_iter().map(|&(activation, pulse)| {
+            engine.trial_world(transformed, transformed_entities, transform.apply(activation), max_ticks, pulse, index == 0)
+                .with_context(|| format!("{engine}, transformation {index}, activation {activation:?}, piston pulse {pulse}"))
+        }).collect();
+        let mut moving = Vec::new();
+        let mut errors = Vec::new();
+        for result in results {
+            match result {
+                Ok(result) if result.status == 1 => moving.push(result),
+                Ok(_) => {}
+                Err(error)
+                    if engine == Engine::Upstream
+                        || error.is::<crate::engine::Unavailable>()
+                        || format!("{error:#}").contains("tick budget exhausted") =>
+                {
+                    return Err(error)
+                }
+                Err(error) => {
+                    let message = format!("{error:#}");
+                    if errors.len() < 8 && !errors.contains(&message) {
+                        errors.push(message);
+                    }
+                }
             }
         }
-        if index == 0 {
-            ensure!(
-                !modes.is_empty(),
-                "no exact moving cycle preserves every original machine block"
-            );
+        Ok((moving, errors))
+    };
+    // Decide admission first; other orientations cannot invent an imported mode.
+    let (identity, errors) = run(blocks, entities, Transform::IDENTITY, 0)?;
+    ensure!(
+        !identity.is_empty(),
+        "no exact moving cycle preserves every original machine block ({engine}): {}",
+        errors.join("; ")
+    );
+    let mut modes = BTreeMap::<_, MovementMode>::new();
+    for result in identity {
+        let shift = result.shift;
+        let mode = modes
+            .entry((shift.x, shift.y, shift.z, result.period))
+            .or_insert(MovementMode {
+                x: shift.x,
+                y: shift.y,
+                z: shift.z,
+                cycle_gt: result.period,
+                transformation_mask: 1,
+                pinhole_size: None,
+                minimal_push_limit: Some(result.minimal_push_limit),
+            });
+        mode.minimal_push_limit = mode.minimal_push_limit.max(Some(result.minimal_push_limit));
+    }
+    let transformed: Vec<Result<_>> = transformations()
+        .into_par_iter()
+        .enumerate()
+        .skip(1)
+        .map(|(index, transform)| {
+            let transformed = blocks
+                .iter()
+                .map(|block| transform_block(block, transform))
+                .collect::<Result<Vec<_>>>();
+            let transformed_entities = crate::entities::transform(entities, transform);
+            let (Ok(transformed), Ok(transformed_entities)) = (transformed, transformed_entities)
+            else {
+                return Ok(None);
+            };
+            let (trials, _) = run(&transformed, &transformed_entities, transform, index)?;
+            Ok(Some((index, transform, trials)))
+        })
+        .collect();
+    for result in transformed {
+        let Some((index, transform, trials)) = result? else {
+            continue;
+        };
+        for result in trials {
+            let shift = transform.inverse().apply(result.shift);
+            if let Some(mode) = modes.get_mut(&(shift.x, shift.y, shift.z, result.period)) {
+                mode.transformation_mask |= 1_u64 << index;
+            }
         }
     }
     for mode in modes.values_mut() {

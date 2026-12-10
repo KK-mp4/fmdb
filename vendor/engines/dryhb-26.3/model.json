@@ -6,7 +6,7 @@
   "properties": {
     "Rules": "Vanilla 26.3 server code, transcribed to C",
     "Language": "C",
-    "How fmdb runs it": "Compiled into fmdb and called directly (Windows, Linux and macOS)",
+    "How fmdb runs it": "Reusable native helper processes for parallel trials; linked engine for single-worker runs (Windows, Linux and macOS)",
     "Starting power pulse": "The piston extends as if powered, then settles on real power",
     "Minimal push limit": "Counted by fmdb's adapter",
     "Push limit": "12",
@@ -22,6 +22,11 @@
     "honey_block",
     "redstone_block",
     "obsidian",
+    "tnt",
+    "sand",
+    "anvil",
+    "chipped_anvil",
+    "damaged_anvil",
     "note_block",
     "redstone_lamp",
     "*_glazed_terracotta",
@@ -88,7 +93,7 @@
       "id": "falling_blocks",
       "name": "Falling sand and anvils",
       "support": "partial",
-      "note": "an anvil landing with a fall distance above 1 stops the run"
+      "note": "fmdb temporarily ignores landing damage and anvil wear; falling motion and collisions are preserved"
     },
     {
       "id": "minecarts",
@@ -105,7 +110,8 @@
   ],
   "limits": [
     "Randomness is not emulated: every random draw is 0.",
-    "An explosion, an anvil landing with a large fall, or a hopper minecart with two or more sources is out of scope: the run stops.",
+    "Landing damage and anvil wear are temporarily ignored by fmdb while measuring movement.",
+    "An explosion or a hopper minecart with two or more sources is out of scope: the run stops.",
     "The world is a fixed box with fixed capacities; a machine that travels or grows past them overflows.",
     "No players, mobs, fluids, redstone dust, repeaters or comparators; all chunks are loaded and entities always tick.",
     "Not proved equal to a formal model: a rare isolated bug would not be caught by sampling."

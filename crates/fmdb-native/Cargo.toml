@@ -25,6 +25,7 @@ walkdir = "2"
 tempfile = "3"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 flate2 = "1"
+rayon = "1.12"
 
 [build-dependencies]
 cc = "1"

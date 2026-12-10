@@ -15,6 +15,9 @@ use std::{
 struct Cli {
     #[arg(long, global = true, default_value = "data/fmdb.sqlite3")]
     db: PathBuf,
+    /// Maximum CPU workers for preparation and simulation (defaults to all available logical CPUs).
+    #[arg(long, global = true, default_value_t = std::thread::available_parallelism().unwrap_or(std::num::NonZeroUsize::MIN))]
+    jobs: std::num::NonZeroUsize,
     #[command(subcommand)]
     command: Commands,
 }
@@ -193,6 +196,23 @@ fn update_simulator(reference: &str) -> Result<()> {
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(cli.jobs.get())
+        .build()
+        .context("create import worker pool")?;
+    pool.install(|| run_command(cli))
+}
+
+fn run_command(cli: Cli) -> Result<()> {
+    if matches!(
+        &cli.command,
+        Commands::Import { .. }
+            | Commands::Sync { .. }
+            | Commands::Analyze { .. }
+            | Commands::Verify { .. }
+    ) {
+        eprintln!("using {} CPU workers", cli.jobs);
+    }
     match cli.command {
         Commands::Import {
             directory,

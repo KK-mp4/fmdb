@@ -18,8 +18,22 @@ The application uses `crates/fmdb-native/src/engine/mod.rs`: `Engine::ALL`,
 Every trial returns the same `Trial`. Engine-specific block mapping, native calls
 and output decoding are private wrappers in `engine/xcom.rs`, `dryhb112.rs` and
 `dryhb263.rs`. Classification, geometry, statistics, caching and the website do
-not need to understand upstream data structures. Xcom still determines catalog
-admission and the 48-transformation mask; Dryhb checks the imported orientation.
+not need to understand upstream data structures. Assumed versions through 1.12
+use Xcom for admission and the 48-transformation mask; TNT, sand, anvils or entities
+select Dryhb 1.12.2 instead. Newer versions use only Dryhb 26.3. Other applicable
+engines check the imported orientation. `trial_with_entities` also accepts supported
+schematic entities without discarding their motion or inventory.
+
+Import preparation and trial jobs share a Rayon pool (all logical CPUs by default;
+the CLI's `--jobs` overrides it). Database writes and file moves remain sequential.
+Dryhb 26.3 uses a bounded number of reusable helper processes for parallel trials,
+so its global state is never shared between simultaneous simulations. Single-worker
+runs use the linked engine. Helpers and their private program directories are
+cleaned up after the final simulation session releases them.
+
+Both Dryhb adapters include `ignore-anvil-damage.patch`: fmdb temporarily ignores
+landing damage and anvil wear to measure movement. `build.rs` applies these patches
+to private build-directory copies, preserving the pinned upstream sources.
 
 ## Upgrading
 

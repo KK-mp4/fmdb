@@ -5,6 +5,7 @@ use crate::{
 };
 use anyhow::{anyhow, ensure, Context, Result};
 use fmdb_core::Machine;
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -242,6 +243,19 @@ enum ImportOutcome {
     Unchanged,
 }
 
+/// Inputs are read with the database on the calling thread. Only preparation
+/// crosses worker boundaries; database writes and source moves retain source order.
+struct SourceWork {
+    path: PathBuf,
+    original: Vec<u8>,
+    hash: String,
+    metadata: Metadata,
+    sidecar: Sidecar,
+    cached: Option<crate::archive::ImportState>,
+    current: bool,
+    prepared: Option<Prepared>,
+}
+
 pub fn import_directory(
     archive: &mut Archive,
     directory: &Path,
@@ -282,7 +296,9 @@ fn run_directory(
     let mut moves = crate::organize::Moves::default();
     let mut seen = BTreeSet::new();
     let revision = pipeline_revision();
-    let root = directory.canonicalize().context("resolve import directory")?;
+    let root = directory
+        .canonicalize()
+        .context("resolve import directory")?;
     let directory = root.as_path();
     let paths = sources(directory)?;
     let mut sidecar_users = BTreeMap::<PathBuf, usize>::new();
@@ -291,118 +307,183 @@ fn run_directory(
             *sidecar_users.entry(sidecar).or_default() += 1;
         }
     }
-    for path in paths {
-        archive.connection.execute_batch("SAVEPOINT import_machine")?;
-        let mut file_moves = crate::organize::Moves::default();
-        let result = (|| -> Result<(String, ImportOutcome, i64)> {
-            let original = read_schematic(&path)?;
-            let hash = sha256(&original);
-            ensure!(
-                !seen.contains(&hash),
-                "duplicate source bytes in import directory"
-            );
-            let source_path = source_path(&path, directory);
-            let sidecar = Sidecar::read(&path)?;
-            ensure!(sidecar.bytes.is_none() || sidecar_users.get(&sidecar.path.canonicalize()?) == Some(&1),
-                "metadata sidecar is shared by multiple source files: {}", sidecar.path.display());
-            let metadata_sha256 = sidecar.sha256();
-            let cached = archive.import_state(&hash)?;
-            if let Some(existing) = cached.as_ref().filter(|record| {
-                record.pipeline_revision == revision
-                    && !crate::stats::stale(&record.engine_results)
-                    && record.max_ticks == max_ticks
-            }) {
+    // Bound the number of fully prepared machines retained in memory.
+    for batch in paths.chunks(rayon::current_num_threads().max(1)) {
+        let inputs: Vec<Result<SourceWork>> = batch
+            .iter()
+            .map(|path| {
+                let original = read_schematic(path)?;
+                let hash = sha256(&original);
+                let sidecar = Sidecar::read(path)?;
+                ensure!(
+                    sidecar.bytes.is_none()
+                        || sidecar_users.get(&sidecar.path.canonicalize()?) == Some(&1),
+                    "metadata sidecar is shared by multiple source files: {}",
+                    sidecar.path.display()
+                );
                 let metadata = sidecar.parse()?;
-                let changed = archive.update_metadata(
-                    existing.id,
-                    &existing.source_path,
-                    &metadata,
-                    &metadata_sha256,
-                )?;
-                let outcome = if changed {
-                    eprintln!("updated metadata #{}: {}", existing.id, path.display());
-                    ImportOutcome::MetadataUpdated
-                } else {
-                    ImportOutcome::Unchanged
-                };
-                return Ok((hash, outcome, existing.id));
-            }
-
-            // Engine results are reused only for the same blocks (same pipeline) and tick budget; an engine whose code
-            // changed is measured again.
-            let reusable = cached
-                .as_ref()
-                .filter(|record| record.pipeline_revision == revision && record.max_ticks == max_ticks)
-                .map(|record| record.engine_results.clone())
-                .unwrap_or_default();
-            let prepared = prepare_machine(
-                cached.as_ref().map(|record| Path::new(&record.original_filename)).unwrap_or(&path),
-                source_path,
-                original,
-                hash.clone(),
-                sidecar.parse()?,
-                max_ticks,
-                &reusable,
-            )?;
-            let thumbnail = match cached {
-                Some(record) => archive.cached_thumbnail(record.id, &revision, &prepared.viewer)?,
-                None => None,
-            };
-            let thumbnail = match thumbnail {
-                Some(bytes) => bytes,
-                None => crate::site::render_thumbnail(&prepared.viewer)?,
-            };
-            let id = archive.put_imported(
-                &prepared,
-                &thumbnail,
-                max_ticks,
-                &revision,
-                Some(&metadata_sha256),
-            )?;
-            Ok((hash, ImportOutcome::Imported, id))
-        })().and_then(|(hash, outcome, id)| {
-            let machine = archive.catalog()?.machines.into_iter().find(|m| m.id == id)
-                .context("imported machine is missing")?;
-            let destination = crate::organize::destination(directory, &machine)?;
-            let relocated = file_moves.relocate(directory, &path, &destination,
-                Sidecar::read(&path)?.bytes.is_some())?;
-            let relative = source_path(&destination, directory);
-            archive.connection.execute(
-                "UPDATE flying_machines SET source_path=?1 WHERE id=?2 AND source_path<>?1",
-                rusqlite::params![relative, id],
-            )?;
-            archive.connection.execute_batch("RELEASE import_machine")?;
-            if relocated {
-                eprintln!("organized #{id}: {} -> {}", path.display(), destination.display());
-            }
-            if matches!(outcome, ImportOutcome::Imported) {
-                eprintln!("imported #{id}: {} ({} blocks, {} movement modes, verified: {})",
-                    destination.display(), machine.block_count, machine.movement_modes.len(),
-                    crate::stats::summary(&machine.verified));
-            }
-            Ok((hash, outcome, relocated))
-        });
-        match result {
-            Ok((hash, outcome, relocated)) => {
-                if staged { moves.append(&mut file_moves); } else { file_moves.commit(); }
-                seen.insert(hash.clone());
-                report.relocated += usize::from(relocated);
-                match outcome {
-                    ImportOutcome::Imported => report.imported += 1,
-                    ImportOutcome::MetadataUpdated => report.metadata_updated += 1,
-                    ImportOutcome::Unchanged => report.unchanged += 1,
-                }
-                report.hashes.push(hash);
-            }
-            Err(error) => {
-                archive.connection.execute_batch("ROLLBACK TO import_machine; RELEASE import_machine")
-                    .context("roll back rejected machine")?;
-                file_moves.rollback()?;
-                eprintln!("rejected {}: {error:#}", path.display());
-                report.failed.push(ImportFailure {
-                    path: path.display().to_string(),
-                    error: format!("{error:#}"),
+                let cached = archive.import_state(&hash)?;
+                let current = cached.as_ref().is_some_and(|record| {
+                    record.pipeline_revision == revision
+                        && !crate::stats::stale(&record.engine_results)
+                        && record.max_ticks == max_ticks
                 });
+                Ok(SourceWork {
+                    path: path.clone(),
+                    original,
+                    hash,
+                    metadata,
+                    sidecar,
+                    cached,
+                    current,
+                    prepared: None,
+                })
+            })
+            .collect();
+        let prepared: Vec<Result<SourceWork>> = inputs
+            .into_par_iter()
+            .map(|input| {
+                let mut work = input?;
+                if !work.current {
+                    let reusable = work
+                        .cached
+                        .as_ref()
+                        .filter(|record| {
+                            record.pipeline_revision == revision && record.max_ticks == max_ticks
+                        })
+                        .map(|record| record.engine_results.clone())
+                        .unwrap_or_default();
+                    work.prepared = Some(prepare_machine(
+                        work.cached
+                            .as_ref()
+                            .map(|record| Path::new(&record.original_filename))
+                            .unwrap_or(&work.path),
+                        source_path(&work.path, directory),
+                        std::mem::take(&mut work.original),
+                        work.hash.clone(),
+                        work.metadata.clone(),
+                        max_ticks,
+                        &reusable,
+                    )?);
+                }
+                Ok(work)
+            })
+            .collect();
+        for (path, work) in batch.iter().zip(prepared) {
+            archive
+                .connection
+                .execute_batch("SAVEPOINT import_machine")?;
+            let mut file_moves = crate::organize::Moves::default();
+            let result = (|| -> Result<(String, ImportOutcome, i64)> {
+                let work = work?;
+                let hash = work.hash;
+                ensure!(
+                    !seen.contains(&hash),
+                    "duplicate source bytes in import directory"
+                );
+                let metadata_sha256 = work.sidecar.sha256();
+                if let Some(existing) = work.cached.as_ref().filter(|_| work.current) {
+                    let changed = archive.update_metadata(
+                        existing.id,
+                        &existing.source_path,
+                        &work.metadata,
+                        &metadata_sha256,
+                    )?;
+                    let outcome = if changed {
+                        eprintln!("updated metadata #{}: {}", existing.id, path.display());
+                        ImportOutcome::MetadataUpdated
+                    } else {
+                        ImportOutcome::Unchanged
+                    };
+                    return Ok((hash, outcome, existing.id));
+                }
+
+                let prepared = work.prepared.context("missing prepared machine")?;
+                let thumbnail = match work.cached {
+                    Some(record) => {
+                        archive.cached_thumbnail(record.id, &revision, &prepared.viewer)?
+                    }
+                    None => None,
+                };
+                let thumbnail = match thumbnail {
+                    Some(bytes) => bytes,
+                    None => crate::site::render_thumbnail(&prepared.viewer)?,
+                };
+                let id = archive.put_imported(
+                    &prepared,
+                    &thumbnail,
+                    max_ticks,
+                    &revision,
+                    Some(&metadata_sha256),
+                )?;
+                Ok((hash, ImportOutcome::Imported, id))
+            })()
+            .and_then(|(hash, outcome, id)| {
+                let machine = archive
+                    .catalog()?
+                    .machines
+                    .into_iter()
+                    .find(|m| m.id == id)
+                    .context("imported machine is missing")?;
+                let destination = crate::organize::destination(directory, &machine)?;
+                let relocated = file_moves.relocate(
+                    directory,
+                    &path,
+                    &destination,
+                    Sidecar::read(&path)?.bytes.is_some(),
+                )?;
+                let relative = source_path(&destination, directory);
+                archive.connection.execute(
+                    "UPDATE flying_machines SET source_path=?1 WHERE id=?2 AND source_path<>?1",
+                    rusqlite::params![relative, id],
+                )?;
+                archive.connection.execute_batch("RELEASE import_machine")?;
+                if relocated {
+                    eprintln!(
+                        "organized #{id}: {} -> {}",
+                        path.display(),
+                        destination.display()
+                    );
+                }
+                if matches!(outcome, ImportOutcome::Imported) {
+                    eprintln!(
+                        "imported #{id}: {} ({} blocks, {} movement modes, verified: {})",
+                        destination.display(),
+                        machine.block_count,
+                        machine.movement_modes.len(),
+                        crate::stats::summary(&machine.verified)
+                    );
+                }
+                Ok((hash, outcome, relocated))
+            });
+            match result {
+                Ok((hash, outcome, relocated)) => {
+                    if staged {
+                        moves.append(&mut file_moves);
+                    } else {
+                        file_moves.commit();
+                    }
+                    seen.insert(hash.clone());
+                    report.relocated += usize::from(relocated);
+                    match outcome {
+                        ImportOutcome::Imported => report.imported += 1,
+                        ImportOutcome::MetadataUpdated => report.metadata_updated += 1,
+                        ImportOutcome::Unchanged => report.unchanged += 1,
+                    }
+                    report.hashes.push(hash);
+                }
+                Err(error) => {
+                    archive
+                        .connection
+                        .execute_batch("ROLLBACK TO import_machine; RELEASE import_machine")
+                        .context("roll back rejected machine")?;
+                    file_moves.rollback()?;
+                    eprintln!("rejected {}: {error:#}", path.display());
+                    report.failed.push(ImportFailure {
+                        path: path.display().to_string(),
+                        error: format!("{error:#}"),
+                    });
+                }
             }
         }
     }
@@ -486,7 +567,8 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
             "computed statistics mismatch"
         );
         ensure!(
-            machine.verified == prepared.verified && machine.engine_results == prepared.engine_results,
+            machine.verified == prepared.verified
+                && machine.engine_results == prepared.engine_results,
             "engine verification mismatch: stored {:?} {:?}, computed {:?} {:?}",
             machine.verified,
             machine.engine_results,

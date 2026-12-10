@@ -59,5 +59,9 @@ pub fn verified_export(
         normalized_blocks(&readback)? == normalized_blocks(source)?,
         "{version}/{format} round trip changed normalized blocks or states"
     );
+    ensure!(
+        crate::entities::extract(&readback)? == crate::entities::extract(source)?,
+        "{version}/{format} round trip changed entities"
+    );
     Ok(bytes)
 }

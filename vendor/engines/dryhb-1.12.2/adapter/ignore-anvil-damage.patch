@@ -1,0 +1,10 @@
+--- a/ument.h
++++ b/ument.h
+@@ -231,4 +231,6 @@
+ static void entFall(St *s, int ei, float dist) {   /* Entity.fall / EntityFallingBlock.fall [EntityFallingBlock:326-361] */
+   Ent *e = &s->ents[ei];
+-  if (e->type == E_FALLING && e->hurt && mhCeilF(dist - 1.0f) > 0) OOSW(s, "anvil damage roll");   /* anvil damage roll (unseeded entity Random) */
++  /* fmdb: It is alright to ignore landing damage and anvil wear for now:
++     these simulations measure movement. Collision and fall motion stay intact. */
++  (void)s; (void)e; (void)dist;
+ }

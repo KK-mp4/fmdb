@@ -131,6 +131,12 @@ const describeMode = (mode: Pick<MovementMode, 'x' | 'y' | 'z' | 'cycle_gt'>) =>
 /** What one engine got for one machine and stat, and whether it agrees with the stored value. */
 function resultCell(machine: Machine, stat: StatInfo, model: EngineModel) {
   const result: EngineResult | undefined = machine.engine_results[model.label];
+  const skipped = result?.errors.find(error => error.startsWith('Skipped:'));
+  if (skipped) {
+    const cell = el('td', 'result-cell muted', 'Skipped');
+    cell.title = skipped;
+    return cell;
+  }
   const ok = machine.verified[stat.id]?.includes(model.label) ?? false;
   const cell = el('td', `result-cell ${ok ? 'verified' : 'failed'}`);
   const found = new Map((result?.modes ?? []).map(mode => [modeKey(mode), mode]));

@@ -69,12 +69,40 @@ fn main() {
     engine
         .define("MAXBE", "(1<<20)")
         .compile("fmdb_mc263_core_tnt");
+    build_program(&root, "dryhb-26.3", "umcases_mc263", "FMDB_UMCASES_MC263");
 }
 
-/// Both Dryhb adapters compile unchanged GNU C with Clang on MSVC, GCC/Clang elsewhere.
+/// Both Dryhb adapters compile GNU C with Clang on MSVC, GCC/Clang elsewhere.
 /// Clang-cl uses cc's Visual Studio/SDK discovery, producing native MSVC-compatible objects.
 fn dryhb_build(root: &std::path::Path, name: &str) -> cc::Build {
     let engine = root.join("vendor/engines").join(name);
+    // Compile patched copies; the pinned upstream files remain unchanged.
+    let source = PathBuf::from(env::var("OUT_DIR").unwrap()).join(name);
+    fs::create_dir_all(source.join("engine")).unwrap();
+    fs::copy(
+        engine.join("upstream/drv_cases.c"),
+        source.join("drv_cases.c"),
+    )
+    .unwrap();
+    let patch = fs::read_to_string(engine.join("adapter/ignore-anvil-damage.patch")).unwrap();
+    let patch = diffy::Patch::from_str(&patch).expect("valid anvil-damage adapter patch");
+    for entry in fs::read_dir(engine.join("upstream/engine")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|extension| extension == "h") {
+            let target = source.join("engine").join(path.file_name().unwrap());
+            if path.file_name().is_some_and(|name| name == "ument.h") {
+                let original = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
+                fs::write(
+                    target,
+                    diffy::apply(&original, &patch)
+                        .expect("anvil-damage patch no longer applies; review upstream changes"),
+                )
+                .unwrap();
+            } else {
+                fs::copy(&path, target).unwrap();
+            }
+        }
+    }
     println!("cargo:rerun-if-changed={}", engine.display());
     println!(
         "cargo:rerun-if-changed={}",
@@ -89,7 +117,7 @@ fn dryhb_build(root: &std::path::Path, name: &str) -> cc::Build {
     }
     build
         .file(engine.join("adapter/adapter.c"))
-        .include(engine.join("upstream"))
+        .include(&source)
         .define("BX", "192")
         .define("BY", "192")
         .define("BZ", "192")
@@ -105,30 +133,39 @@ fn dryhb_build(root: &std::path::Path, name: &str) -> cc::Build {
 
 /// The trace driver is embedded into the Rust binary and extracted at runtime, so installed/copied CLIs work too.
 fn build_mc112_program(root: &std::path::Path) {
-    let build = dryhb_build(root, "dryhb-1.12.2");
+    build_program(root, "dryhb-1.12.2", "umcases_mc112", "FMDB_UMCASES_MC112");
+}
+
+fn build_program(root: &std::path::Path, name: &str, stem: &str, variable: &str) {
+    let mut build = dryhb_build(root, name);
+    if name == "dryhb-26.3" {
+        build
+            .define("MAXBE", "(1<<20)")
+            .define("FMDB_ENGINE_WORKER", "1");
+    }
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let msvc = env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
     let windows = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
     let program = out.join(if windows {
-        "umcases_mc112.exe"
+        format!("{stem}.exe")
     } else {
-        "umcases_mc112"
+        stem.into()
     });
     let compiler = build.get_compiler();
     let mut command = compiler.to_command();
-    let engine = root.join("vendor/engines/dryhb-1.12.2");
+    let engine = root.join("vendor/engines").join(name);
     command.arg(engine.join("adapter/adapter.c"));
     if msvc {
         command
             .arg(format!("/Fe{}", program.display()))
-            .arg(format!("/Fo{}", out.join("umcases_mc112.obj").display()))
+            .arg(format!("/Fo{}", out.join(format!("{stem}.obj")).display()))
             .args(["/link", "/STACK:16777216"]);
     } else {
         command.arg("-o").arg(&program).arg("-lm");
     }
     let status = command
         .status()
-        .expect("run the C compiler for MC1.12/Core_tnt");
-    assert!(status.success(), "compiling MC1.12/Core_tnt failed");
-    println!("cargo:rustc-env=FMDB_UMCASES_MC112={}", program.display());
+        .expect("run the C compiler for the engine helper");
+    assert!(status.success(), "compiling {name} helper failed");
+    println!("cargo:rustc-env={variable}={}", program.display());
 }

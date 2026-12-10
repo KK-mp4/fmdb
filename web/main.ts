@@ -325,8 +325,9 @@ function statistics(machine: Machine) {
     const checks = el('ul', 'engine-checks');
     for (const engine of stat.engines) {
       const verified = machine.verified[stat.id]?.includes(engine) ?? false;
-      const item = el('li', `engine-check ${verified ? 'verified' : 'failed'}`);
-      item.append(el('span', 'engine-mark', verified ? '✓' : '✗'), el('span', 'engine-name', engine), el('span', 'engine-state', verified ? 'Verified' : 'Failed to verify'));
+      const skipped = machine.engine_results[engine]?.errors.some(error => error.startsWith('Skipped:')) ?? false;
+      const item = el('li', `engine-check ${skipped ? 'muted' : verified ? 'verified' : 'failed'}`);
+      item.append(el('span', 'engine-mark', skipped ? '—' : verified ? '✓' : '✗'), el('span', 'engine-name', engine), el('span', 'engine-state', skipped ? 'Skipped' : verified ? 'Verified' : 'Failed to verify'));
       checks.append(item);
     }
     verification.append(checks);
@@ -390,7 +391,7 @@ function exportsPanel(machine: Machine) {
       body.append(row);
     }
     table.append(body); choices.append(table);
-    choices.append(el('p', 'muted small', 'File conversion targets. Movement verified in Java 1.12.2.'));
+    choices.append(el('p', 'muted small', 'File conversion targets. See Verification for simulated game versions.'));
   } else choices.append(el('p', 'muted', 'No lossless exports are available for this record.'));
   section.append(choices, download('Download original file', machine.original_url, machine.original_filename, 'button')); return section;
 }

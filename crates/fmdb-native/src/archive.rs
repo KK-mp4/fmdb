@@ -50,6 +50,8 @@ pub fn pipeline_revision() -> String {
         include_bytes!("../../fmdb-core/src/transform.rs").as_slice(),
         include_bytes!("../../fmdb-core/src/model.rs").as_slice(),
         include_bytes!("prepare.rs").as_slice(),
+        include_bytes!("entities.rs").as_slice(),
+        include_bytes!("engine/mod.rs").as_slice(),
         include_bytes!("../../../Cargo.lock").as_slice(),
         include_bytes!("../../../pnpm-lock.yaml").as_slice(),
         include_bytes!("../../../package.json").as_slice(),
@@ -65,6 +67,13 @@ pub fn pipeline_revision() -> String {
         include_bytes!("../../../vendor/engines/xcom-1.12.2/upstream.lock.json").as_slice(),
     ] {
         content.extend_from_slice(bytes);
+    }
+    // The selected Dryhb engine can supply admission, modes and transformation masks.
+    for engine in [
+        crate::engine::Engine::Mc112CoreTnt,
+        crate::engine::Engine::Mc263CoreTnt,
+    ] {
+        content.extend_from_slice(engine.revision().as_bytes());
     }
     content.extend_from_slice(
         b"fmdb-schema2/nucleation0.14.1/renderer1.6.1/chromium-playwright1.57/isometric640x480-v1",

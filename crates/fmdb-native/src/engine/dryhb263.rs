@@ -38,10 +38,10 @@
 //!
 //! # Limits
 //! - The engine world is a fixed 192x192x192 grid that does not scroll; a machine that reaches the edge stops with 254.
-//! - The engine state is global, so calls are serialised with a mutex.
+//! - Parallel trials use isolated, reusable helper processes. Single-worker calls use the linked engine under a mutex.
 //! - Pulse activation (the upstream starting power pulse) is for pistons only: the adapter makes the piston extend as if
 //!   powered with the engine's own extend step, then checks it on real power alone after one tick.
-//! - Entities are not supported by this adapter.
+//! - Supported schematic entities are placed through the upstream driver; native snapshots include their runtime state.
 //! - Random values are fixed by the engine (all 0), and explosions stop the run with 253.
 //!
 //! Compare with the upstream simulator and the 1.12 engine: `cargo run --example engines_probe -- <schematic> [maxTicks]`.
@@ -65,6 +65,15 @@ pub fn block_line(b: &Block) -> Result<String> {
         "stone" | "sandstone" => "sandstone".into(),
         "glass" => "glass".into(),
         "slime_block" | "honey_block" | "redstone_block" | "obsidian" => name.into(),
+        "tnt" => {
+            ensure!(
+                prop(b, "unstable", "false") != "true",
+                "unstable TNT is not supported"
+            );
+            "tnt".into()
+        }
+        "sand" => "sand".into(),
+        "anvil" | "chipped_anvil" | "damaged_anvil" => format!("anvil facing={facing}"),
         "cyan_glazed_terracotta" => format!("cyan_glazed_terracotta facing={facing}"),
         "observer" => format!("observer facing={facing} powered={}", flag(b, "powered")),
         "piston" | "sticky_piston" => format!(
@@ -115,7 +124,13 @@ pub fn block_line(b: &Block) -> Result<String> {
 }
 
 /// Run the engine and turn its outcome into a fmdb `Trial`. Observers are fired, everything else gets a block update.
-pub fn trial(blocks: &[Block], trigger: Pos, max_ticks: u32, pulse: bool) -> Result<Trial> {
+pub fn trial(
+    blocks: &[Block],
+    entities: &[nucleation::Entity],
+    trigger: Pos,
+    max_ticks: u32,
+    pulse: bool,
+) -> Result<Trial> {
     ensure!(
         (1..=1_000_000).contains(&max_ticks),
         "tick budget must be between 1 and 1000000"
@@ -141,14 +156,39 @@ pub fn trial(blocks: &[Block], trigger: Pos, max_ticks: u32, pulse: bool) -> Res
             block_line(b)?
         )?;
     }
+    for entity in entities {
+        writeln!(
+            start,
+            "{}",
+            crate::entities::line(entity, crate::engine::Engine::Mc263CoreTnt, 0)?
+        )?;
+    }
     native::run(start, kind, trigger, max_ticks)
 }
 
 /// The compiled engine (see `build.rs`).
+pub(crate) struct Session {
+    _workers: Option<std::sync::Arc<native::WorkerPool>>,
+}
+
+pub(crate) fn session() -> Result<Session> {
+    Ok(Session {
+        _workers: if rayon::current_num_threads() > 1 {
+            Some(native::workers()?)
+        } else {
+            None
+        },
+    })
+}
+
 mod native {
     use super::*;
     use std::ffi::{c_char, CStr, CString};
-    use std::sync::Mutex;
+    use std::{
+        io::{BufRead, BufReader, BufWriter, Write},
+        process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+        sync::{Arc, Mutex, Weak},
+    };
 
     #[repr(C)]
     struct NativeTrial {
@@ -177,8 +217,152 @@ mod native {
     /// The engine keeps its world in global state.
     static ENGINE: Mutex<()> = Mutex::new(());
 
+    struct Worker {
+        child: Child,
+        input: BufWriter<ChildStdin>,
+        output: BufReader<ChildStdout>,
+    }
+
+    impl Drop for Worker {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    impl Worker {
+        fn spawn(program: &std::path::Path) -> Result<Self> {
+            let mut command = Command::new(program);
+            command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null());
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+            }
+            let mut child = command.spawn().context("start Dryhb 26.3 worker")?;
+            let input = BufWriter::new(child.stdin.take().context("worker stdin")?);
+            let output = BufReader::new(child.stdout.take().context("worker stdout")?);
+            Ok(Self {
+                child,
+                input,
+                output,
+            })
+        }
+
+        fn run(
+            &mut self,
+            start: &str,
+            kind: i32,
+            trigger: Pos,
+            max_ticks: u32,
+        ) -> Result<NativeTrial> {
+            writeln!(
+                self.input,
+                "{kind} {} {} {} {max_ticks} {}",
+                trigger.x,
+                trigger.y,
+                trigger.z,
+                start.len()
+            )?;
+            self.input.write_all(start.as_bytes())?;
+            self.input.flush()?;
+            let mut header = String::new();
+            ensure!(
+                self.output.read_line(&mut header)? > 0,
+                "Dryhb 26.3 worker exited without a result"
+            );
+            let values = header
+                .split_whitespace()
+                .map(str::parse::<i32>)
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            ensure!(values.len() == 8, "invalid Dryhb 26.3 worker response");
+            let mut message = String::new();
+            ensure!(
+                self.output.read_line(&mut message)? > 0,
+                "missing worker diagnostic"
+            );
+            let mut error = [0; 256];
+            for (target, byte) in error.iter_mut().take(255).zip(message.trim_end().bytes()) {
+                *target = byte as c_char;
+            }
+            Ok(NativeTrial {
+                code: values[0],
+                gt: values[1],
+                start: values[2],
+                x: values[3],
+                y: values[4],
+                z: values[5],
+                complete: values[6],
+                push: values[7],
+                error,
+            })
+        }
+    }
+
+    /// Workers are dropped before the embedded program's private directory.
+    pub(super) struct WorkerPool {
+        idle: Mutex<Vec<Worker>>,
+        directory: tempfile::TempDir,
+    }
+
+    impl WorkerPool {
+        fn new() -> Result<Self> {
+            let directory = tempfile::tempdir()?;
+            let program = directory
+                .path()
+                .join(if cfg!(windows) { "mc263.exe" } else { "mc263" });
+            std::fs::write(&program, include_bytes!(env!("FMDB_UMCASES_MC263")))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700))?;
+            }
+            Ok(Self {
+                idle: Mutex::new(Vec::new()),
+                directory,
+            })
+        }
+
+        fn run(&self, start: &str, kind: i32, trigger: Pos, max_ticks: u32) -> Result<NativeTrial> {
+            let worker = self
+                .idle
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .pop();
+            let mut worker = match worker {
+                Some(worker) => worker,
+                None => Worker::spawn(&self.directory.path().join(if cfg!(windows) {
+                    "mc263.exe"
+                } else {
+                    "mc263"
+                }))?,
+            };
+            let result = worker.run(start, kind, trigger, max_ticks)?;
+            self.idle
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .push(worker);
+            Ok(result)
+        }
+    }
+
+    pub(super) fn workers() -> Result<Arc<WorkerPool>> {
+        static WORKERS: Mutex<Weak<WorkerPool>> = Mutex::new(Weak::new());
+        let mut slot = WORKERS.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(pool) = slot.upgrade() {
+            return Ok(pool);
+        }
+        let pool = Arc::new(WorkerPool::new().map_err(|error| {
+            crate::engine::Unavailable(format!("unpack bundled Dryhb 26.3 worker: {error:#}"))
+        })?);
+        *slot = Arc::downgrade(&pool);
+        Ok(pool)
+    }
+
     pub fn run(start: String, kind: i32, trigger: Pos, max_ticks: u32) -> Result<Trial> {
-        let start = CString::new(start)?;
         let mut out = NativeTrial {
             code: 0,
             gt: 0,
@@ -190,7 +374,14 @@ mod native {
             push: 0,
             error: [0; 256],
         };
-        {
+        if rayon::current_thread_index().is_some() && rayon::current_num_threads() > 1 {
+            out = workers()?
+                .run(&start, kind, trigger, max_ticks)
+                .map_err(|error| {
+                    crate::engine::Unavailable(format!("Dryhb 26.3 worker failed: {error:#}"))
+                })?;
+        } else {
+            let start = CString::new(start)?;
             let _guard = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
             unsafe {
                 fmdb_mc263_trial(
@@ -204,6 +395,10 @@ mod native {
                 )
             };
         }
+        decode(out, max_ticks)
+    }
+
+    fn decode(out: NativeTrial, max_ticks: u32) -> Result<Trial> {
         let shift = Pos::new(out.x, out.y, out.z);
         match out.code {
             250 if out.complete == 0 => {
@@ -232,6 +427,41 @@ mod native {
                 let message = unsafe { CStr::from_ptr(out.error.as_ptr()) }.to_string_lossy();
                 bail!("engine outcome {code}: {message}")
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn worker_reuses_its_process_resets_state_and_cleans_up() -> Result<()> {
+            let pool = WorkerPool::new()?;
+            let directory = pool.directory.path().to_owned();
+            let trigger = Pos::new(0, 100, 0);
+            let mut process_id = None;
+            for (i, (start, kind)) in [
+                ("0 100 0 piston sticky=0 facing=east extended=0\n", 0),
+                ("0 100 0 observer facing=east powered=0\n", 1),
+                ("0 100 0 piston sticky=0 facing=east extended=0\n", 0),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let expected = run(start.into(), kind, trigger, 64)?;
+                let actual = decode(pool.run(start, kind, trigger, 64)?, 64)?;
+                assert_eq!(actual, expected);
+                let workers = pool.idle.lock().unwrap();
+                assert_eq!(workers.len(), 1);
+                let current_id = workers[0].child.id();
+                if let Some(expected) = process_id {
+                    assert_eq!(current_id, expected, "request {i}");
+                }
+                process_id = Some(current_id);
+            }
+            drop(pool);
+            assert!(!directory.exists());
+            Ok(())
         }
     }
 }

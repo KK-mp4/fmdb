@@ -315,7 +315,11 @@ Numbers support `eq/ne/in/lt/lte/gt/gte`; strings also support
 with `and/or/not`; collections support `some/none/every`; transformation masks
 support `has_all/has_any`. Invalid filters retain the previous results.
 
-The viewer, thumbnails, and generated exports use normalized blocks. Thumbnails
+The viewer, thumbnails, and generated exports use normalized blocks. The viewer
+and thumbnails also draw saved minecarts (empty, chest, hopper, and furnace),
+primed TNT, and falling blocks at their schematic positions. Minecarts retain
+their saved rotation, and falling blocks use their saved block state.
+Thumbnails
 use the same renderer as the website, pinned Chromium, and fixed isometric
 settings. Rendering waits for completed meshes and rejects blank output.
 Minecraft texture atlases use sRGB color handling, preserving the original PNG

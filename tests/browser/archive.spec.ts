@@ -1,6 +1,11 @@
 import { test, expect, type Page } from '@playwright/test';
 import type { AssumedMcjeVersionSupport, Designer, Catalog } from '../../web/types';
 import { expectProgrammerArtTextures, expectVanillaTweaksModels } from './resource-pack';
+import { expectMinecart } from './entities';
+
+test('machine 863 renders its saved minecart in the production viewer', async ({ page }) => {
+  await expectMinecart(page);
+});
 
 async function visibleGeometry(page: Page) {
   await expect(page.locator('#schematic-viewer')).toHaveAttribute('data-state', 'ready');
@@ -71,22 +76,24 @@ test('designer names follow profile priority and detail avatars use custom and d
     .toEqual(names.map(() => 16));
 });
 
-test('designer directory ranks contributions and opens profiles with account links', async ({ page, request }) => {
+test('designer bubbles rank contributions and open profiles with account links', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
   const designer = catalog.designers.find(entry => entry.id === 9)!;
   designer.dc_user_id = '123456789012345678';
   const contributions = catalog.machines.filter(machine => machine.designers.some(entry => entry.id === designer.id));
   const counts = catalog.designers.map(entry => catalog.machines.filter(machine =>
-    machine.designers.some(credit => credit.id === entry.id)).length).sort((a, b) => b - a);
+    machine.designers.some(credit => credit.id === entry.id)).length).filter(Boolean).sort((a, b) => b - a);
   await page.route('**/catalog.json', route => route.fulfill({ json: catalog }));
   await page.goto('/');
   const nav = page.getByRole('navigation', { name: 'Primary navigation' });
   await nav.getByRole('link', { name: 'Designers' }).click();
   await expect(page).toHaveURL('/designers');
   await expect(nav.getByRole('link', { name: 'Designers' })).toHaveAttribute('aria-current', 'page');
-  await expect(page.locator('.designer-list .small')).toHaveText(counts.map(count => `${count} machine${count === 1 ? '' : 's'}`));
+  await expect(page.locator('.designer-bubble')).toHaveCount(counts.length);
+  const labels = await page.locator('.designer-bubble').evaluateAll(anchors => anchors.map(anchor => anchor.getAttribute('aria-label')));
+  expect(labels.map(label => Number(label!.match(/· (\d+) machines?$/)![1]))).toEqual(counts);
 
-  await page.locator(`.designer-list a[href="/designers?id=${designer.id}"]`).click();
+  await page.locator(`.designer-bubble[href="/designers?id=${designer.id}"]`).click();
   await expect(page).toHaveURL(`/designers?id=${designer.id}`);
   await page.reload();
   await expect(page.getByRole('heading', { name: designer.youtube_name!, level: 1 })).toBeVisible();

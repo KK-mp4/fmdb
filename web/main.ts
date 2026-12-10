@@ -5,6 +5,7 @@ import { fastestSpeed, speed } from './metrics';
 import { openProblems } from './open-problems';
 import { mountModels } from './models';
 import { mountPareto } from './pareto';
+import { mountDesigners } from './designers';
 import { mountViewer } from './viewer';
 import './style.css';
 
@@ -232,29 +233,6 @@ function machineCard(machine: Machine) {
   content.append(stats, el('p', 'accent small', `${cycle}${modes}`), archiveLink('View machine →', id, 'button card-open'));
   card.append(imageLink, content);
   return card;
-}
-
-function renderDesignerDirectory() {
-  const section = el('section', 'designer-directory');
-  section.append(el('h1', '', 'Designers'));
-  const entries = [...designerProfiles.values()].sort((a, b) =>
-    b.contributions.length - a.contributions.length ||
-    designerName(a.designer).localeCompare(designerName(b.designer)) || a.designer.id - b.designer.id);
-  if (!entries.length) {
-    section.append(el('p', 'empty panel', 'No designers in the archive yet.'));
-    return section;
-  }
-  const list = el('ol', 'designer-list');
-  for (const { designer, contributions } of entries) {
-    const item = el('li');
-    const row = designerLink('', designer, 'designer-list-link panel');
-    row.append(designerAvatar(designer, 40), el('span', 'designer-name', designerName(designer)),
-      el('span', 'muted small', machineCount(contributions.length)));
-    item.append(row);
-    list.append(item);
-  }
-  section.append(list);
-  return section;
 }
 
 function renderDesignerProfile(route: string) {
@@ -520,7 +498,8 @@ function render() {
     else item.removeAttribute('aria-current');
   });
   if (page === 'designers') {
-    root.append(route ? renderDesignerProfile(route) : renderDesignerDirectory());
+    if (route) root.append(renderDesignerProfile(route));
+    else disposePage = mountDesigners(root, [...designerProfiles.values()], designerName, designerLink, designerAvatar);
   } else if (page === 'timeline') {
     root.append(renderTimeline());
   } else if (page === 'pareto') {

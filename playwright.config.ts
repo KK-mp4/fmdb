@@ -8,7 +8,7 @@ export default defineConfig({
     launchOptions: { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-gpu-sandbox'] },
     screenshot: 'only-on-failure', trace: 'retain-on-failure' },
   projects: [
-    { name: 'production', testMatch: 'archive.spec.ts' },
+    { name: 'production', testMatch: ['archive.spec.ts', 'designers.spec.ts'] },
     { name: 'development', testMatch: 'development.spec.ts', use: { baseURL: 'http://127.0.0.1:5175' } },
   ],
   webServer: [

@@ -6,6 +6,9 @@
   https://github.com/Schem-at/schematic-renderer
 - **markdown-it**, Vitaly Puzrin and Alex Kocharin: MIT. License preserved in `licenses/markdown-it-MIT.txt`.
   https://github.com/markdown-it/markdown-it
+- **D3 hierarchy 3.1.2, selection 3.0.0, and zoom 3.0.0**, Mike Bostock: ISC.
+  Used for designer bubble packing and navigation. License preserved in `licenses/d3-ISC.txt`.
+  https://d3js.org/
 - **slimestone-AI C++ simulator**, X-com: MIT. Original source, copyright, and license
   are preserved in `vendor/engines/xcom-1.12.2/upstream/`; provenance is in `upstream.lock.json`.
   The separately maintained adapter is fmdb code under AGPL-3.0-only.

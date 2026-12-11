@@ -18,7 +18,7 @@ REPO = "Dryhb/Lean-MineCraft-Model"
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("engine", choices=["dryhb-1.12.2", "dryhb-26.3"])
+    parser.add_argument("engine", choices=["dryhb-1.8.9", "dryhb-1.12.2", "dryhb-1.15.2", "dryhb-26.3"])
     parser.add_argument("--ref", required=True)
     args = parser.parse_args()
     current = ROOT / "vendor" / "engines" / args.engine

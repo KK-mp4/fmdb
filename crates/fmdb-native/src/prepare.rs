@@ -97,6 +97,7 @@ pub(crate) fn prepare_machine(
         verified,
         results: engine_results,
     } = stats::verify(
+        assumed_mcje_version_support,
         engine,
         &blocks,
         &entities,

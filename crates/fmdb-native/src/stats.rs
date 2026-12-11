@@ -194,6 +194,7 @@ pub fn stale(results: &BTreeMap<String, EngineResult>) -> bool {
 /// the same machine, blocks and tick budget) is reused for an engine whose code has not changed; pass an empty map to measure
 /// everything again.
 pub fn verify(
+    version: fmdb_core::AssumedMcjeVersionSupport,
     primary: Engine,
     blocks: &[Block],
     entities: &[nucleation::Entity],
@@ -205,10 +206,10 @@ pub fn verify(
     let measured: Vec<Result<EngineResult>> = Engine::ALL
         .par_iter()
         .map(|&engine| match cache.get(engine.label()) {
-            _ if engine.skip_reason(primary).is_some() => Ok(EngineResult {
+            _ if engine.skip_reason(version, primary).is_some() => Ok(EngineResult {
                 revision: engine.revision(),
                 modes: Vec::new(),
-                errors: vec![engine.skip_reason(primary).unwrap().into()],
+                errors: vec![engine.skip_reason(version, primary).unwrap().into()],
             }),
             _ if engine == primary => Ok(source_result(engine, modes)),
             Some(result) if result.revision == engine.revision() => Ok(result.clone()),
@@ -226,7 +227,7 @@ pub fn verify(
         let result = result?;
         for stat in &STATS {
             let Stat::CrossEngine(s) = stat else { continue };
-            let ok = engine.skip_reason(primary).is_none()
+            let ok = engine.skip_reason(version, primary).is_none()
                 && modes.iter().all(|mode| {
                     result
                         .modes

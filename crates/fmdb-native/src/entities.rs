@@ -240,7 +240,7 @@ pub(crate) fn line(entity: &Entity, engine: Engine, dy: i32) -> Result<String> {
     }
     let [vx, vy, vz] = motion(entity)?;
     let mut y = y + f64::from(dy);
-    let modern = engine == Engine::Mc263CoreTnt;
+    let modern = matches!(engine, Engine::Mc115CoreTnt | Engine::Mc263CoreTnt);
     let kind = entity.id.strip_prefix("minecraft:").unwrap_or(&entity.id);
     let kind = if kind == "tnt" && modern {
         "primed_tnt"
@@ -275,8 +275,10 @@ pub(crate) fn line(entity: &Entity, engine: Engine, dy: i32) -> Result<String> {
                     }
                 )
             } else {
-                // The 1.12 driver's falling-block constructor adds this offset.
-                y -= f64::from((1.0_f32 - 0.98_f32) / 2.0);
+                // The 1.12 driver's falling-block constructor adds this offset; 1.8 does not.
+                if engine == Engine::Mc112CoreTnt {
+                    y -= f64::from((1.0_f32 - 0.98_f32) / 2.0);
+                }
                 let prefix = format!("entity {kind} {x} {y} {z}");
                 format!(
                     "{prefix} {vx} {vy} {vz} block={block} time={} facing={}",
@@ -308,7 +310,12 @@ pub(crate) fn line(entity: &Entity, engine: Engine, dy: i32) -> Result<String> {
         }
         _ => bail!("unsupported entity {}", entity.id),
     };
-    let time = field(entity, "Time", if modern { 0. } else { 1. })?;
+    // 1.8, 1.12 and 1.15 discard falling blocks on tick 0 if Time == 0 and the block at their position differs.
+    let time = field(
+        entity,
+        "Time",
+        if engine == Engine::Mc263CoreTnt { 0. } else { 1. },
+    )?;
     let fall = field(entity, "FallDistance", 0.)?;
     let hurt = field(
         entity,

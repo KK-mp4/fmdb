@@ -10,6 +10,24 @@ fn sample() -> Result<Vec<Block>> {
     schematic::normalized_blocks(&schematic)
 }
 
+fn observer_engines() -> [Engine; 4] {
+    [
+        Engine::Upstream,
+        Engine::Mc112CoreTnt,
+        Engine::Mc115CoreTnt,
+        Engine::Mc263CoreTnt,
+    ]
+}
+
+fn dryhb_engines() -> [Engine; 4] {
+    [
+        Engine::Mc18CoreTnt,
+        Engine::Mc112CoreTnt,
+        Engine::Mc115CoreTnt,
+        Engine::Mc263CoreTnt,
+    ]
+}
+
 #[test]
 fn every_engine_reproduces_the_two_way_fixture_through_the_shared_api() -> Result<()> {
     let blocks = sample()?;
@@ -20,6 +38,8 @@ fn every_engine_reproduces_the_two_way_fixture_through_the_shared_api() -> Resul
     assert_eq!(observers.len(), 2);
     for engine in Engine::ALL {
         assert_eq!(engine.model()?["id"], engine.id());
+    }
+    for engine in observer_engines() {
         for (i, observer) in observers.iter().enumerate() {
             let result = engine.trial(&blocks, observer.pos, 600, false)?;
             assert_eq!(result.status, 1, "{engine}: {result:?}");
@@ -43,9 +63,25 @@ fn every_engine_reproduces_the_two_way_fixture_through_the_shared_api() -> Resul
 }
 
 #[test]
+fn every_engine_reproduces_a_1_8_slime_flying_machine() -> Result<()> {
+    let (_, mut schematic) = schematic::decode(include_bytes!(
+        "../../../catalog/1.8/unidirectional/Unidirectional Horizontal 1.667 blocks per s by ZipKrowd [FM-360].schematic"
+    ))?;
+    schematic.convert_to_canonical();
+    let blocks = schematic::normalized_blocks(&schematic)?;
+    let baseline = stats::measure(Engine::Upstream, &blocks, 600)?;
+    assert!(!baseline.modes.is_empty(), "baseline: {baseline:?}");
+    for engine in Engine::ALL {
+        let measured = stats::measure(engine, &blocks, 600)?;
+        assert_eq!(measured.modes, baseline.modes, "{engine}");
+    }
+    Ok(())
+}
+
+#[test]
 fn activation_measurements_are_repeatable_and_failures_are_diagnostics() -> Result<()> {
     let blocks = sample()?;
-    for engine in Engine::ALL {
+    for engine in observer_engines() {
         let first = stats::measure(engine, &blocks, 600)?;
         assert_eq!(first.modes.len(), 2, "{engine}: {first:?}");
         assert_eq!(first, stats::measure(engine, &blocks, 600)?, "{engine}");
@@ -61,7 +97,11 @@ fn activation_measurements_are_repeatable_and_failures_are_diagnostics() -> Resu
 fn engine_ids_accept_legacy_cli_aliases() -> Result<()> {
     for (id, old) in [
         ("xcom-1.12.2", "upstream"),
+        ("dryhb-1.8.9", "MC1.8/Core_tnt"),
+        ("dryhb-1.8.9", "dryhb-1.8"),
         ("dryhb-1.12.2", "MC1.12/Core_tnt"),
+        ("dryhb-1.15.2", "MC1.15/Core_tnt"),
+        ("dryhb-1.15.2", "dryhb-1.15"),
         ("dryhb-26.3", "MC26.3/Core_tnt"),
     ] {
         assert_eq!(id.parse::<Engine>()?, old.parse::<Engine>()?);
@@ -112,7 +152,7 @@ fn landing_damage_is_ignored_without_suppressing_explosions() -> Result<()> {
         NbtValue::Compound([("id".into(), NbtValue::String("minecraft:anvil".into()))].into()),
     );
     entity.nbt.insert("Time".into(), NbtValue::Int(1));
-    for engine in [Engine::Mc112CoreTnt, Engine::Mc263CoreTnt] {
+    for engine in dryhb_engines() {
         let result =
             engine.trial_with_entities(&blocks, &[entity.clone()], blocks[1].pos, 64, false)?;
         assert_eq!(
@@ -178,7 +218,7 @@ fn dryhb_adapters_run_supported_blocks_and_entity_types() -> Result<()> {
         name: "minecraft:piston".into(),
         properties: [("facing".into(), "east".into())].into(),
     })?;
-    for engine in [Engine::Mc112CoreTnt, Engine::Mc263CoreTnt] {
+    for engine in dryhb_engines() {
         for name in ["tnt", "sand", "anvil", "chipped_anvil", "damaged_anvil"] {
             let payload = schematic::normalize(Block {
                 pos: Pos::new(5, 0, 0),

@@ -296,8 +296,9 @@ fn import_checks_version_before_replacing_wall_and_terracotta_materials() -> Res
         AssumedMcjeVersionSupport::V1_13
     );
     assert!(imported.blocks.iter().any(|b| b.name == "minecraft:glass"));
+    let mc115 = fmdb_native::engine::Engine::Mc115CoreTnt.label();
     let modern = fmdb_native::engine::Engine::Mc263CoreTnt.label();
-    assert_eq!(imported.verified["movement_modes"], [modern]);
+    assert_eq!(imported.verified["movement_modes"], [mc115, modern]);
 
     // Replace all slime with honey in a working machine: mixed slime/honey do not adhere.
     let fixture = prepared("test_engine_2.schematic");
@@ -319,7 +320,7 @@ fn import_checks_version_before_replacing_wall_and_terracotta_materials() -> Res
         imported.assumed_mcje_version_support,
         AssumedMcjeVersionSupport::V1_15
     );
-    assert_eq!(imported.verified["movement_modes"], [modern]);
+    assert_eq!(imported.verified["movement_modes"], [mc115, modern]);
     assert!(verified_export(&imported.schematic, "1.12.2", "litematic").is_err());
     Ok(())
 }

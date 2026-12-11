@@ -1,0 +1,16 @@
+--- drv_cases.c
++++ drv_cases.c
+@@ -77,5 +77,5 @@
+ int main(int argc, char **argv) {
+   if (argc != 4) { fprintf(stderr, "usage: umcases start.txt trigger.txt maxTicks\n"); return 2; }
+   int m = atoi(argv[3]);
+-  static PB init[1 << 14]; int ni = 0;
++  static PB init[(1 << 14) + 2]; int ni = 0;  /* catalog block limit plus fmdb's two sentinels */
+   static char trigL[512][8192]; int nt = 0;
+@@ -86,5 +86,6 @@
+     int n = split(l, tok); if (!n || tok[0][0] == '#') continue;
+     if (!strcmp(tok[0], "entity")) { entParse(tok, n); continue; }
+     if (n < 4) return 2;
++    if (ni >= (int)(sizeof init / sizeof init[0])) { fprintf(stderr, "too many input blocks\n"); fclose(fp); return 2; }
+     PB *o = &init[ni++]; o->p.x = atoi(tok[0]); o->p.y = atoi(tok[1]); o->p.z = atoi(tok[2]);
+     parseState(tok + 3, n - 3, o);

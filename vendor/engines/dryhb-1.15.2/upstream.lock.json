@@ -1,0 +1,27 @@
+{
+  "repository": "https://github.com/Dryhb/Lean-MineCraft-Model",
+  "commit": "6c9b27ce1eb7b4f4e6a400a2a9beb28ac4358844",
+  "source_directory": "ai/engines/MC1.15/Core_tnt/c",
+  "files": {
+    "LICENSE": "7ae2d32c6b75d6c0b71c0ef07dce55126ef2bc1cabc29f141427505b93a3cedf",
+    "NOTICE.md": "cb9c713d2780e54a4f996bf1574fac73f2130b481f7d037e8a5b3184bbdfda68",
+    "README.md": "86207be5182b37b2215a8edbc8a9bbf1552f77b1a275f9dac00969e61ec57078",
+    "SPEC_diff_entities.md": "b83a5c197f5d0dfef1813dd4361f578d2e5989840f6011b2de13b26406fd8e02",
+    "SPEC_diff_world.md": "2a9b5adef077f276f15152a597bc698faf88072465f98321673bf6310f679008",
+    "build.sh": "bc71396decc74afc5ae515ff72253e723b68331790e09f7ce198b4fd43d2c277",
+    "drv_cases.c": "c5f5268ad1ce8aef8e4aebd1fe09ef0fc98e3007642b12b3e08e51723b867f43",
+    "drv_pinhole.c": "28906a00d1429f7963948f1837fe2d21e1ecebc3c9e151ccbafdb0c5f9e6e445",
+    "drv_shapes.c": "7d68bde9f0fe8618b53bc0b0a0c13ac751f2b07f8aa210521810b69c7d7fbae6",
+    "engine/blockshapes115.h": "e96bbc86358cd6efbdadcf39a07261200ad8774fd62c73d94d903efcee3c720d",
+    "engine/mthtables115.h": "dadd7c902e85589dc7ac6c03618a6bdc6dad462a3d1f70d18d40684d163eb0a5",
+    "engine/umengine.h": "ba8fd9e17eac6952ff51acd81f15d45545c3ef09aac72a3cc7e256074d063875",
+    "engine/ument.h": "52146a59185849826d8679b9411526deadf2aca8c3ebc148f19c6a85a630e6a1",
+    "engine/umrun.h": "16c23921d0176cf0cde3d204158e86e685fc0549a81e734b08f051eed62a3cec",
+    "engine/umvox.h": "6ae8cc3113b1eb8f06543c03b564db353445015b9e355f56fa0b2673eaeccbf2"
+  },
+  "source_paths": {
+    "README.md": "ai/engines/MC1.15/Core_tnt/README.md",
+    "SPEC_diff_entities.md": "ai/engines/MC1.15/Core_tnt/SPEC_diff_entities.md",
+    "SPEC_diff_world.md": "ai/engines/MC1.15/Core_tnt/SPEC_diff_world.md"
+  }
+}

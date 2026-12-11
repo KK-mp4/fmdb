@@ -9,29 +9,30 @@ All simulator integrations live here. Each engine has the same layout:
 | `adapter/` | fmdb native bridge and any build-time patches |
 | `model.json` | fmdb capability description shown on the Simulator engines page |
 
-The engine directories are `xcom-1.12.2`, `dryhb-1.12.2` and `dryhb-26.3`.
+The engine directories are `xcom-1.12.2`, `dryhb-1.8.9`, `dryhb-1.12.2`, `dryhb-1.15.2` and `dryhb-26.3`.
 `compat.h` supplies Windows library shims for the Dryhb adapters. GNU C extensions
 are compiled with clang-cl on Windows/MSVC; GCC or Clang is used on Unix.
 
 The application uses `crates/fmdb-native/src/engine/mod.rs`: `Engine::ALL`,
 `id`, `model`, `revision` and `trial(blocks, trigger, max_ticks, pulse)`.
 Every trial returns the same `Trial`. Engine-specific block mapping, native calls
-and output decoding are private wrappers in `engine/xcom.rs`, `dryhb112.rs` and
-`dryhb263.rs`. Classification, geometry, statistics, caching and the website do
+and output decoding are private wrappers in `engine/xcom.rs`, `dryhb18.rs`, `dryhb112.rs`,
+`dryhb115.rs` and `dryhb263.rs`. Classification, geometry, statistics, caching and the website do
 not need to understand upstream data structures. Assumed versions through 1.12
 use Xcom for admission and the 48-transformation mask; TNT, sand, anvils or entities
-select Dryhb 1.12.2 instead. Newer versions use only Dryhb 26.3. Other applicable
-engines check the imported orientation. `trial_with_entities` also accepts supported
+select Dryhb 1.12.2 instead. Newer versions use Dryhb 26.3 for admission. Other applicable
+engines check the imported orientation (Dryhb 1.8.9 runs on assumed versions through 1.8,
+and Dryhb 1.15.2 runs on all supported versions). `trial_with_entities` also accepts supported
 schematic entities without discarding their motion or inventory.
 
 Import preparation and trial jobs share a Rayon pool (all logical CPUs by default;
 the CLI's `--jobs` overrides it). Database writes and file moves remain sequential.
-Dryhb 26.3 uses a bounded number of reusable helper processes for parallel trials,
-so its global state is never shared between simultaneous simulations. Single-worker
+Dryhb 1.15.2 and Dryhb 26.3 use a bounded number of reusable helper processes for parallel trials,
+so their global state is never shared between simultaneous simulations. Single-worker
 runs use the linked engine. Helpers and their private program directories are
 cleaned up after the final simulation session releases them.
 
-Both Dryhb adapters include `ignore-anvil-damage.patch`: fmdb temporarily ignores
+All Dryhb adapters include `ignore-anvil-damage.patch`: fmdb temporarily ignores
 landing damage and anvil wear to measure movement. `build.rs` applies these patches
 to private build-directory copies, preserving the pinned upstream sources.
 

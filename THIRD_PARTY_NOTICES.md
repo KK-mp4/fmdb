@@ -14,7 +14,7 @@
   The separately maintained adapter is fmdb code under AGPL-3.0-only.
   https://github.com/X-com/slimestone-AI
 - **Lean-MineCraft-Model C engines**, Dryhb / LMCM contributors: MIT.
-  Unmodified 1.12.2 and 26.3 sources, licenses and notices are preserved under
+  Unmodified 1.8.9, 1.12.2, 1.15.2 and 26.3 sources, licenses and notices are preserved under
   `vendor/engines/dryhb-*/upstream/`; each engine's `upstream.lock.json` pins provenance.
   fmdb's adapters and wrappers are AGPL-3.0-only.
   https://github.com/Dryhb/Lean-MineCraft-Model

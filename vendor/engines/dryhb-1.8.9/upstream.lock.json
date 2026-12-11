@@ -1,0 +1,21 @@
+{
+  "repository": "https://github.com/Dryhb/Lean-MineCraft-Model",
+  "commit": "6c9b27ce1eb7b4f4e6a400a2a9beb28ac4358844",
+  "source_directory": "ai/engines/MC1.8/Core_tnt/c",
+  "files": {
+    "LICENSE": "7ae2d32c6b75d6c0b71c0ef07dce55126ef2bc1cabc29f141427505b93a3cedf",
+    "NOTICE.md": "cb9c713d2780e54a4f996bf1574fac73f2130b481f7d037e8a5b3184bbdfda68",
+    "README.md": "16dea159a5f89766b0342dc0157501f1ab136dc0f3b425007ffcbc3ec8fdbadd",
+    "SPEC.md": "698538bd90f38884d9a5b032eecf2efff24dcf9a36d095be9d4160eafdbe5e69",
+    "build.sh": "70a80efdc737dd706fb77b2b6345d5c8e2c40a0f948c7d7b030df2428dd29ed0",
+    "drv_cases.c": "a5e8ebb246392450ade1fad24e3204754919ad6c2733b2938228a26f1e8c8e71",
+    "engine/boxes18.h": "fbf0175ace46ab653a38c4f42cc36863dc491dbbd66e034247079e3d59f8a12a",
+    "engine/umengine.h": "d5ee0f854f4940833bef254e084ee8a59a5e5130193e6500eed2145be40515f1",
+    "engine/ument.h": "418ed9a7dd6a6d284fea04bb1ec95f8a60dfbb6ad09fd3e84808cffd78ea3aae",
+    "engine/ument_types.h": "5c3d26216015aaa9200fbac46493c1737f01842b3179a20c2cc21330657ae9fd"
+  },
+  "source_paths": {
+    "README.md": "ai/engines/MC1.8/Core_tnt/README.md",
+    "SPEC.md": "ai/engines/MC1.8/Core_tnt/SPEC.md"
+  }
+}

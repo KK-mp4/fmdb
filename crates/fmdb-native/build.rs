@@ -64,12 +64,26 @@ fn main() {
     build.flag_if_supported("-Wno-unused-parameter");
     build.compile("fmdb_simulator");
 
-    build_mc112_program(&root);
-    let mut engine = dryhb_build(&root, "dryhb-26.3");
-    engine
-        .define("MAXBE", "(1<<20)")
-        .compile("fmdb_mc263_core_tnt");
-    build_program(&root, "dryhb-26.3", "umcases_mc263", "FMDB_UMCASES_MC263");
+    build_program(&root, "dryhb-1.8.9", "umcases_mc18", "FMDB_UMCASES_MC18");
+    build_program(&root, "dryhb-1.12.2", "umcases_mc112", "FMDB_UMCASES_MC112");
+    for (name, lib, stem, variable) in [
+        (
+            "dryhb-1.15.2",
+            "fmdb_mc115_core_tnt",
+            "umcases_mc115",
+            "FMDB_UMCASES_MC115",
+        ),
+        (
+            "dryhb-26.3",
+            "fmdb_mc263_core_tnt",
+            "umcases_mc263",
+            "FMDB_UMCASES_MC263",
+        ),
+    ] {
+        let mut engine = dryhb_build(&root, name);
+        engine.define("MAXBE", "(1<<20)").compile(lib);
+        build_program(&root, name, stem, variable);
+    }
 }
 
 /// Both Dryhb adapters compile GNU C with Clang on MSVC, GCC/Clang elsewhere.
@@ -79,11 +93,22 @@ fn dryhb_build(root: &std::path::Path, name: &str) -> cc::Build {
     // Compile patched copies; the pinned upstream files remain unchanged.
     let source = PathBuf::from(env::var("OUT_DIR").unwrap()).join(name);
     fs::create_dir_all(source.join("engine")).unwrap();
-    fs::copy(
-        engine.join("upstream/drv_cases.c"),
-        source.join("drv_cases.c"),
-    )
-    .unwrap();
+    let driver = engine.join("upstream/drv_cases.c");
+    let driver_copy = source.join("drv_cases.c");
+    if name == "dryhb-1.8.9" {
+        let original = fs::read_to_string(&driver).unwrap().replace("\r\n", "\n");
+        let capacity_patch =
+            fs::read_to_string(engine.join("adapter/driver-capacity.patch")).unwrap();
+        let capacity_patch = diffy::Patch::from_str(&capacity_patch).expect("valid driver patch");
+        fs::write(
+            driver_copy,
+            diffy::apply(&original, &capacity_patch)
+                .expect("driver capacity patch no longer applies; review upstream changes"),
+        )
+        .unwrap();
+    } else {
+        fs::copy(driver, driver_copy).unwrap();
+    }
     let patch = fs::read_to_string(engine.join("adapter/ignore-anvil-damage.patch")).unwrap();
     let patch = diffy::Patch::from_str(&patch).expect("valid anvil-damage adapter patch");
     for entry in fs::read_dir(engine.join("upstream/engine")).unwrap() {
@@ -147,14 +172,10 @@ fn dryhb_build(root: &std::path::Path, name: &str) -> cc::Build {
     build
 }
 
-/// The trace driver is embedded into the Rust binary and extracted at runtime, so installed/copied CLIs work too.
-fn build_mc112_program(root: &std::path::Path) {
-    build_program(root, "dryhb-1.12.2", "umcases_mc112", "FMDB_UMCASES_MC112");
-}
-
+/// The trace/worker helpers are embedded into the Rust binary and extracted at runtime, so installed/copied CLIs work too.
 fn build_program(root: &std::path::Path, name: &str, stem: &str, variable: &str) {
     let mut build = dryhb_build(root, name);
-    if name == "dryhb-26.3" {
+    if matches!(name, "dryhb-1.15.2" | "dryhb-26.3") {
         build
             .define("MAXBE", "(1<<20)")
             .define("FMDB_ENGINE_WORKER", "1");

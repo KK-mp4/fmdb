@@ -10,6 +10,8 @@
 //! 2. add a variant to [`Engine`], put it in [`Engine::ALL`], and give it an id in [`Engine::id`], a label in
 //!    [`Engine::label`] and a line in [`Engine::trial`]. The compiler points at each match that still needs the new variant.
 mod dryhb112;
+mod dryhb115;
+mod dryhb18;
 mod dryhb263;
 pub(crate) mod xcom;
 use crate::simulation;
@@ -47,14 +49,30 @@ impl std::error::Error for Unavailable {}
 pub enum Engine {
     /// The pinned upstream C++ simulator (`vendor/engines/xcom-1.12.2`).
     Upstream,
+    /// `vendor/engines/dryhb-1.8.9`, run as a subprocess; `build.rs` compiles its program.
+    Mc18CoreTnt,
     /// `vendor/engines/dryhb-1.12.2`, run as a subprocess; `build.rs` compiles its program.
     Mc112CoreTnt,
+    /// `vendor/engines/dryhb-1.15.2`, compiled into fmdb (with reusable worker processes for parallel trials).
+    Mc115CoreTnt,
     /// `vendor/engines/dryhb-26.3`, compiled into fmdb.
     Mc263CoreTnt,
 }
 
+#[allow(dead_code)]
+pub(crate) enum Session {
+    Mc115(dryhb115::Session),
+    Mc263(dryhb263::Session),
+}
+
 impl Engine {
-    pub const ALL: [Engine; 3] = [Engine::Upstream, Engine::Mc112CoreTnt, Engine::Mc263CoreTnt];
+    pub const ALL: [Engine; 5] = [
+        Engine::Upstream,
+        Engine::Mc18CoreTnt,
+        Engine::Mc112CoreTnt,
+        Engine::Mc115CoreTnt,
+        Engine::Mc263CoreTnt,
+    ];
 
     /// Select before normalization: replacing passive materials must not lower the source's version.
     pub fn for_machine(
@@ -82,8 +100,16 @@ impl Engine {
         }
     }
 
-    pub fn skip_reason(self, primary: Engine) -> Option<&'static str> {
-        if primary == Self::Mc263CoreTnt && self != primary {
+    pub fn skip_reason(
+        self,
+        version: AssumedMcjeVersionSupport,
+        primary: Engine,
+    ) -> Option<&'static str> {
+        if self == Self::Mc18CoreTnt && version > AssumedMcjeVersionSupport::V1_8 {
+            Some("Skipped: assumed MCJE version is newer than 1.8")
+        } else if primary == Self::Mc263CoreTnt
+            && !matches!(self, Self::Mc115CoreTnt | Self::Mc263CoreTnt)
+        {
             Some("Skipped: assumed MCJE version is newer than 1.12")
         } else if primary == Self::Mc112CoreTnt && self == Self::Upstream {
             Some("Skipped: this build requires Dryhb's TNT, falling-block or entity mechanics")
@@ -93,11 +119,11 @@ impl Engine {
     }
 
     /// Keep reusable native workers alive for the duration of a batch of trials.
-    pub(crate) fn session(self) -> Result<Option<dryhb263::Session>> {
-        if self == Self::Mc263CoreTnt {
-            dryhb263::session().map(Some)
-        } else {
-            Ok(None)
+    pub(crate) fn session(self) -> Result<Option<Session>> {
+        match self {
+            Self::Mc115CoreTnt => dryhb115::session().map(Session::Mc115).map(Some),
+            Self::Mc263CoreTnt => dryhb263::session().map(Session::Mc263).map(Some),
+            _ => Ok(None),
         }
     }
 
@@ -105,7 +131,9 @@ impl Engine {
     pub const fn id(self) -> &'static str {
         match self {
             Engine::Upstream => "xcom-1.12.2",
+            Engine::Mc18CoreTnt => "dryhb-1.8.9",
             Engine::Mc112CoreTnt => "dryhb-1.12.2",
+            Engine::Mc115CoreTnt => "dryhb-1.15.2",
             Engine::Mc263CoreTnt => "dryhb-26.3",
         }
     }
@@ -114,7 +142,9 @@ impl Engine {
     pub const fn label(self) -> &'static str {
         match self {
             Engine::Upstream => "Java 1.12.2 (Xcom C++)",
+            Engine::Mc18CoreTnt => "Java 1.8.9 (dryhb C)",
             Engine::Mc112CoreTnt => "Java 1.12.2 (dryhb C)",
+            Engine::Mc115CoreTnt => "Java 1.15.2 (dryhb C)",
             Engine::Mc263CoreTnt => "Java 26.3 (dryhb C)",
         }
     }
@@ -126,6 +156,25 @@ impl Engine {
     pub fn revision(self) -> String {
         let files: &[&[u8]] = match self {
             Engine::Upstream => return String::new(),
+            Engine::Mc18CoreTnt => &[
+                include_bytes!("dryhb18.rs"),
+                include_bytes!("../../../../vendor/engines/dryhb-1.8.9/adapter/adapter.c"),
+                include_bytes!(
+                    "../../../../vendor/engines/dryhb-1.8.9/adapter/driver-capacity.patch"
+                ),
+                include_bytes!(
+                    "../../../../vendor/engines/dryhb-1.8.9/adapter/ignore-anvil-damage.patch"
+                ),
+                include_bytes!("../../../../vendor/engines/dryhb-1.8.9/upstream/drv_cases.c"),
+                include_bytes!(
+                    "../../../../vendor/engines/dryhb-1.8.9/upstream/engine/umengine.h"
+                ),
+                include_bytes!("../../../../vendor/engines/dryhb-1.8.9/upstream/engine/ument.h"),
+                include_bytes!(
+                    "../../../../vendor/engines/dryhb-1.8.9/upstream/engine/ument_types.h"
+                ),
+                include_bytes!("../../../../vendor/engines/dryhb-1.8.9/upstream/engine/boxes18.h"),
+            ],
             Engine::Mc112CoreTnt => &[
                 include_bytes!("dryhb112.rs"),
                 include_bytes!("../../../../vendor/engines/dryhb-1.12.2/adapter/adapter.c"),
@@ -141,6 +190,26 @@ impl Engine {
                     "../../../../vendor/engines/dryhb-1.12.2/upstream/engine/ument_types.h"
                 ),
                 include_bytes!("../../../../vendor/engines/dryhb-1.12.2/upstream/engine/boxes12.h"),
+            ],
+            Engine::Mc115CoreTnt => &[
+                include_bytes!("dryhb115.rs"),
+                include_bytes!("../../../../vendor/engines/dryhb-1.15.2/adapter/adapter.c"),
+                include_bytes!(
+                    "../../../../vendor/engines/dryhb-1.15.2/adapter/ignore-anvil-damage.patch"
+                ),
+                include_bytes!("../../../../vendor/engines/dryhb-1.15.2/upstream/drv_cases.c"),
+                include_bytes!(
+                    "../../../../vendor/engines/dryhb-1.15.2/upstream/engine/umengine.h"
+                ),
+                include_bytes!("../../../../vendor/engines/dryhb-1.15.2/upstream/engine/ument.h"),
+                include_bytes!("../../../../vendor/engines/dryhb-1.15.2/upstream/engine/umrun.h"),
+                include_bytes!("../../../../vendor/engines/dryhb-1.15.2/upstream/engine/umvox.h"),
+                include_bytes!(
+                    "../../../../vendor/engines/dryhb-1.15.2/upstream/engine/blockshapes115.h"
+                ),
+                include_bytes!(
+                    "../../../../vendor/engines/dryhb-1.15.2/upstream/engine/mthtables115.h"
+                ),
             ],
             Engine::Mc263CoreTnt => &[
                 include_bytes!("dryhb263.rs"),
@@ -172,8 +241,16 @@ impl Engine {
             "../../../../vendor/engines/starting-sequence.h"
         ));
         content.extend_from_slice(match self {
+            Engine::Mc18CoreTnt => include_bytes!(
+                "../../../../vendor/engines/dryhb-1.8.9/adapter/starting-sequence.patch"
+            )
+            .as_slice(),
             Engine::Mc112CoreTnt => include_bytes!(
                 "../../../../vendor/engines/dryhb-1.12.2/adapter/starting-sequence.patch"
+            )
+            .as_slice(),
+            Engine::Mc115CoreTnt => include_bytes!(
+                "../../../../vendor/engines/dryhb-1.15.2/adapter/starting-sequence.patch"
             )
             .as_slice(),
             Engine::Mc263CoreTnt => include_bytes!(
@@ -194,8 +271,14 @@ impl Engine {
     pub fn model(self) -> Result<serde_json::Value> {
         let text = match self {
             Engine::Upstream => include_str!("../../../../vendor/engines/xcom-1.12.2/model.json"),
+            Engine::Mc18CoreTnt => {
+                include_str!("../../../../vendor/engines/dryhb-1.8.9/model.json")
+            }
             Engine::Mc112CoreTnt => {
                 include_str!("../../../../vendor/engines/dryhb-1.12.2/model.json")
+            }
+            Engine::Mc115CoreTnt => {
+                include_str!("../../../../vendor/engines/dryhb-1.15.2/model.json")
             }
             Engine::Mc263CoreTnt => {
                 include_str!("../../../../vendor/engines/dryhb-26.3/model.json")
@@ -265,7 +348,9 @@ impl Engine {
                 anyhow::ensure!(entities.is_empty(), "Xcom does not support entities");
                 xcom::trial(blocks, trigger, max_ticks, pulse, measure)?
             }
+            Engine::Mc18CoreTnt => dryhb18::trial(blocks, entities, trigger, max_ticks, pulse)?,
             Engine::Mc112CoreTnt => dryhb112::trial(blocks, entities, trigger, max_ticks, pulse)?,
+            Engine::Mc115CoreTnt => dryhb115::trial(blocks, entities, trigger, max_ticks, pulse)?,
             Engine::Mc263CoreTnt => dryhb263::trial(blocks, entities, trigger, max_ticks, pulse)?,
         };
         // The opening depends only on the blocks and the shift, so it is the same code for every engine.
@@ -314,7 +399,9 @@ impl Engine {
                 anyhow::ensure!(entities.is_empty(), "Xcom does not support entities");
                 xcom::trial_events(blocks, events, max_ticks, measure)?
             }
+            Engine::Mc18CoreTnt => dryhb18::trial_events(blocks, entities, events, max_ticks)?,
             Engine::Mc112CoreTnt => dryhb112::trial_events(blocks, entities, events, max_ticks)?,
+            Engine::Mc115CoreTnt => dryhb115::trial_events(blocks, entities, events, max_ticks)?,
             Engine::Mc263CoreTnt => dryhb263::trial_events(blocks, entities, events, max_ticks)?,
         };
         if measure && trial.status == 1 {
@@ -336,7 +423,9 @@ impl FromStr for Engine {
     fn from_str(s: &str) -> Result<Self> {
         let id = match s.to_ascii_lowercase().as_str() {
             "upstream" => "xcom-1.12.2",
-            "mc1.12/core_tnt" => "dryhb-1.12.2",
+            "mc1.8/core_tnt" | "dryhb-1.8" => "dryhb-1.8.9",
+            "mc1.12/core_tnt" | "dryhb-1.12" => "dryhb-1.12.2",
+            "mc1.15/core_tnt" | "dryhb-1.15" => "dryhb-1.15.2",
             "mc26.3/core_tnt" => "dryhb-26.3",
             _ => s,
         };

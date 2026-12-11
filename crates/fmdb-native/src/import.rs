@@ -5,6 +5,7 @@ use crate::{
 };
 use anyhow::{anyhow, ensure, Context, Result};
 use fmdb_core::Machine;
+use nucleation::formats::snapshot::{from_snapshot, to_snapshot};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -497,6 +498,23 @@ fn run_directory(
     Ok(PendingImport { report, moves })
 }
 
+fn snapshots_match(stored: &[u8], prepared: &[u8]) -> Result<bool> {
+    if stored == prepared {
+        return Ok(true);
+    }
+    // Import puts all entities in the default region. Their NBT compounds
+    // serialize in hash map order, so compare entities as data and check
+    // the rest of the snapshot separately.
+    let mut stored = from_snapshot(stored).context("decode stored intermediate snapshot")?;
+    let mut prepared = from_snapshot(prepared).context("decode prepared intermediate snapshot")?;
+    if stored.default_region.entities != prepared.default_region.entities {
+        return Ok(false);
+    }
+    stored.default_region.entities.clear();
+    prepared.default_region.entities.clear();
+    Ok(to_snapshot(&stored)? == to_snapshot(&prepared)?)
+}
+
 pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
     let catalog = archive.catalog()?;
     let mut matched = BTreeSet::new();
@@ -587,8 +605,14 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
             "assumed MCJE version support mismatch"
         );
         ensure!(
-            blobs.ir == prepared.ir && blobs.viewer == prepared.viewer,
-            "intermediate/viewer data mismatch"
+            snapshots_match(&blobs.ir, &prepared.ir)?,
+            "intermediate snapshot mismatch for {}",
+            path.display()
+        );
+        ensure!(
+            blobs.viewer == prepared.viewer,
+            "viewer data mismatch for {}",
+            path.display()
         );
         crate::archive::validate_thumbnail(&blobs.isometric)?;
         if render {
@@ -623,6 +647,32 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_verification_compares_entity_data_independent_of_nbt_order() -> Result<()> {
+        use nucleation::{Entity, NbtValue, UniversalSchematic};
+
+        let mut schematic = UniversalSchematic::new("entity snapshot".into());
+        let mut entity = Entity::new("minecraft:tnt".into(), (0.5, 1., 0.5));
+        entity.nbt.insert("fuse".into(), NbtValue::Int(17));
+        entity.nbt.insert("OnGround".into(), NbtValue::Byte(0));
+        schematic.add_entity(entity);
+        let original = to_snapshot(&schematic)?;
+        let entity = &mut schematic.default_region.entities[0];
+        entity.nbt = [
+            ("OnGround".into(), NbtValue::Byte(0)),
+            ("fuse".into(), NbtValue::Int(17)),
+        ]
+        .into();
+        assert!(snapshots_match(&original, &to_snapshot(&schematic)?)?);
+
+        schematic.default_region.entities[0]
+            .nbt
+            .insert("fuse".into(), NbtValue::Int(18));
+        assert!(!snapshots_match(&original, &to_snapshot(&schematic)?)?);
+        Ok(())
+    }
+
     #[test]
     fn sidecar_formats_and_dates() {
         let a:Metadata=serde_json::from_str(r#"{"designers":[{"dc_username":"skyepk"},"skyepk"],"creation_date":"2022-04-24 04:17:00+03:00"}"#).unwrap();

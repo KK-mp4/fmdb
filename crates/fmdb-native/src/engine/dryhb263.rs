@@ -281,7 +281,21 @@ mod native {
                 use std::os::windows::process::CommandExt;
                 command.creation_flags(0x08000000); // CREATE_NO_WINDOW
             }
-            let mut child = command.spawn().context("start Dryhb 26.3 worker")?;
+            let mut child = {
+                let mut attempts = 0;
+                loop {
+                    match command.spawn() {
+                        Ok(child) => break child,
+                        Err(error)
+                            if error.raw_os_error() == Some(26) && attempts < 10 =>
+                        {
+                            attempts += 1;
+                            std::thread::sleep(std::time::Duration::from_millis(10));
+                        }
+                        Err(error) => return Err(error).context("start Dryhb 26.3 worker"),
+                    }
+                }
+            };
             let input = BufWriter::new(child.stdin.take().context("worker stdin")?);
             let output = BufReader::new(child.stdout.take().context("worker stdout")?);
             Ok(Self {

@@ -443,12 +443,24 @@ fn run_input(input: Input, max_ticks: u32, min_start: u32) -> Result<Trial> {
     std::fs::write(dir.path().join("trigger.txt"), &input.trigger)?;
     let mut budget = 16.min(max_ticks);
     loop {
-        let out = Command::new(&bin)
-            .arg(dir.path().join("start.txt"))
-            .arg(dir.path().join("trigger.txt"))
-            .arg(budget.to_string())
-            .output()
-            .with_context(|| format!("run {}", bin.display()))?;
+        let out = {
+            let mut attempts = 0;
+            loop {
+                match Command::new(&bin)
+                    .arg(dir.path().join("start.txt"))
+                    .arg(dir.path().join("trigger.txt"))
+                    .arg(budget.to_string())
+                    .output()
+                {
+                    Ok(out) => break out,
+                    Err(error) if error.raw_os_error() == Some(26) && attempts < 10 => {
+                        attempts += 1;
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Err(error) => return Err(error).with_context(|| format!("run {}", bin.display())),
+                }
+            }
+        };
         ensure!(
             out.status.success(),
             "engine failed: {}",

@@ -33,6 +33,8 @@ extern "C" {
         max_ticks: u32,
         pulse: bool,
         measure: bool,
+        events: *const crate::starting_sequence::Event,
+        event_count: usize,
         result: *mut NativeTrial,
     );
 }
@@ -147,6 +149,26 @@ pub(super) fn trial(
     pulse: bool,
     measure: bool,
 ) -> Result<Trial> {
+    run(blocks, trigger, max_ticks, pulse, measure, &[])
+}
+
+pub(super) fn trial_events(
+    blocks: &[Block],
+    events: &[crate::starting_sequence::Event],
+    max_ticks: u32,
+    measure: bool,
+) -> Result<Trial> {
+    run(blocks, Pos::default(), max_ticks, false, measure, events)
+}
+
+fn run(
+    blocks: &[Block],
+    trigger: Pos,
+    max_ticks: u32,
+    pulse: bool,
+    measure: bool,
+    events: &[crate::starting_sequence::Event],
+) -> Result<Trial> {
     ensure!(
         (1..=1_000_000).contains(&max_ticks),
         "tick budget must be between 1 and 1000000"
@@ -184,6 +206,13 @@ pub(super) fn trial(
         minimal_push_limit: 0,
         error: [0; 256],
     };
+    let events: Vec<_> = events
+        .iter()
+        .map(|event| crate::starting_sequence::Event {
+            y: event.y + y_offset,
+            ..*event
+        })
+        .collect();
     unsafe {
         fmdb_trial(
             native.as_ptr(),
@@ -194,6 +223,8 @@ pub(super) fn trial(
             max_ticks,
             pulse,
             measure,
+            events.as_ptr(),
+            events.len(),
             &mut output,
         );
     }

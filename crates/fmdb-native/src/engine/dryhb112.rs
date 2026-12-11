@@ -375,13 +375,69 @@ pub fn trial(
     max_ticks: u32,
     pulse: bool,
 ) -> Result<Trial> {
+    run_input(build_input(blocks, entities, trigger, pulse)?, max_ticks, 0)
+}
+
+pub(super) fn trial_events(
+    blocks: &[Block],
+    entities: &[nucleation::Entity],
+    events: &[crate::starting_sequence::Event],
+    max_ticks: u32,
+) -> Result<Trial> {
+    let mut input = build_input(
+        blocks,
+        entities,
+        blocks.first().context("empty world")?.pos,
+        false,
+    )?;
+    input.trigger = "noauto\n".into();
+    let y0 = blocks.iter().map(|b| b.pos.y).min().unwrap();
+    let y1 = blocks.iter().map(|b| b.pos.y).max().unwrap();
+    let dy = 128 - (y0 + y1) / 2;
+    // The upstream driver has 512 trigger slots. Only two noauto lines are
+    // needed for bounds; event comments do not consume those slots.
+    for minimum in [true, false] {
+        let axis = |f: fn(&crate::starting_sequence::Event) -> i32| {
+            let values = events.iter().map(f);
+            if minimum {
+                values.min().unwrap()
+            } else {
+                values.max().unwrap()
+            }
+        };
+        writeln!(
+            input.trigger,
+            "noauto {} {} {}",
+            axis(|e| e.x),
+            axis(|e| e.y) + dy,
+            axis(|e| e.z)
+        )?;
+    }
+    for event in events {
+        writeln!(
+            input.trigger,
+            "#fmdb_start {} {} {} {} {}",
+            event.tick,
+            event.kind,
+            event.x,
+            event.y + dy,
+            event.z
+        )?;
+    }
+    run_input(
+        input,
+        max_ticks,
+        events.last().context("empty starting_sequence")?.tick + 1,
+    )
+}
+
+fn run_input(input: Input, max_ticks: u32, min_start: u32) -> Result<Trial> {
     let program = umcases_program()?;
     let bin = program.path().join(if cfg!(windows) {
         "umcases.exe"
     } else {
         "umcases"
     });
-    let input = build_input(blocks, entities, trigger, pulse)?;
     let dir = tempfile::tempdir()?;
     std::fs::write(dir.path().join("start.txt"), &input.start)?;
     std::fs::write(dir.path().join("trigger.txt"), &input.trigger)?;
@@ -398,10 +454,11 @@ pub fn trial(
             "engine failed: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        if let Some(trial) = analyse(
+        if let Some(trial) = analyse_after_startup(
             &String::from_utf8(out.stdout)?,
             &input.sentinels,
             input.pulse,
+            min_start,
         )? {
             return Ok(trial);
         }
@@ -465,10 +522,20 @@ fn body_item(rest: &str) -> Option<String> {
 
 /// One tick of the trace, translation-normalized: lines keyed by coordinates relative to the lowest `B` cell.
 /// `None`: no repeat in this trace. A repeat among the complete ticks before an engine abort still counts.
+#[cfg(test)]
 fn analyse(
     trace: &str,
     sentinels: &[(i32, i32, i32); 2],
     pulse: Option<(i32, i32, i32)>,
+) -> Result<Option<Trial>> {
+    analyse_after_startup(trace, sentinels, pulse, 0)
+}
+
+fn analyse_after_startup(
+    trace: &str,
+    sentinels: &[(i32, i32, i32); 2],
+    pulse: Option<(i32, i32, i32)>,
+    min_start: u32,
 ) -> Result<Option<Trial>> {
     let mut ticks: Vec<(Pos, Vec<String>)> = Vec::new(); // (origin, normalized lines)
     let mut bodies: Vec<Vec<String>> = Vec::new(); // sorted body items per tick, see `body_item`
@@ -571,6 +638,9 @@ fn analyse(
     }
     let mut seen: HashMap<&[String], usize> = HashMap::new();
     for (t, (_, lines)) in ticks.iter().enumerate() {
+        if t < min_start as usize {
+            continue;
+        }
         if let Some(&s) = seen.get(lines.as_slice()) {
             let (a, b) = (ticks[s].0, ticks[t].0);
             let shift = Pos::new(b.x - a.x, b.y - a.y, b.z - a.z);

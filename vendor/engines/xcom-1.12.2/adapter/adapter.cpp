@@ -130,7 +130,8 @@ struct FmdbAdapter {
         return result;
     }
 
-    static void run(const Candidate& candidate,unsigned maxTicks,bool pulse,bool measure,FmdbTrial& result) {
+    static void run(const Candidate& candidate,unsigned maxTicks,bool pulse,bool measure,FmdbTrial& result,
+                    const FmdbStartEvent* events,std::size_t eventCount) {
         Simulator sim(nullptr);
         sim.loadCandidate(candidate);
         sim.structuralVerifyEnabled_ = false;
@@ -140,7 +141,9 @@ struct FmdbAdapter {
         sim.triggerPos_ = trigger;
         const auto triggerState = sim.world_.getBlock(trigger);
         const auto triggerId = blockId(triggerState);
-        if (triggerId == BLOCK_OBSERVER) {
+        if (eventCount) {
+            // The explicit program supplies every activation.
+        } else if (triggerId == BLOCK_OBSERVER) {
             if (!metaBit(triggerState,3) && !sim.isUpdateScheduled(trigger,BLOCK_OBSERVER))
                 sim.scheduleUpdate(trigger,BLOCK_OBSERVER,2);
         } else if (isPistonBlock(triggerId)) {
@@ -150,11 +153,39 @@ struct FmdbAdapter {
             else sim.neighborChanged(trigger,20,trigger);
         } else throw std::runtime_error("activation must target a piston or observer");
 
-        struct Seen { unsigned tick; BlockPos anchor; };
+        struct Seen { unsigned tick; BlockPos anchor; std::size_t phase; };
         std::unordered_map<std::string,Seen> seen;
         std::vector<bool> completeAtPhase;
         std::size_t snapshotBytes=0;
+        std::size_t nextEvent=0;
         for (unsigned tick=0; tick<=maxTicks; ++tick) {
+            while(nextEvent<eventCount && events[nextEvent].tick==tick) {
+                const auto& e=events[nextEvent++];
+                BlockPos p{e.x,e.y,e.z};
+                if(e.kind==0) {
+                    const auto state=sim.world_.getBlock(p);
+                    if(blockId(state)==BLOCK_OBSERVER) {
+                        if(!metaBit(state,3) && !sim.isUpdateScheduled(p,BLOCK_OBSERVER)) sim.scheduleUpdate(p,BLOCK_OBSERVER,2);
+                    } else sim.neighborChanged(p,BLOCK_AIR,p);
+                } else {
+                    auto& count=sim.fmdbStartingPower_[packPos(p)];
+                    if(e.kind==1 || e.kind==3) ++count; else if(count) --count;
+                    sim.neighborChanged(p,BLOCK_REDSTONE_BLOCK,p);
+                    sim.notifyNeighbors(p,BLOCK_REDSTONE_BLOCK,false);
+                    if(e.kind==3) {
+                        // Execute extension events before the falling edge, within the same game tick.
+                        sim.sendQueuedBlockEvents();
+                        --sim.fmdbStartingPower_[packPos(p)];
+                        sim.neighborChanged(p,BLOCK_REDSTONE_BLOCK,p);
+                        sim.notifyNeighbors(p,BLOCK_REDSTONE_BLOCK,false);
+                        sim.sendQueuedBlockEvents();
+                    }
+                }
+            }
+            if(eventCount && tick<events[eventCount-1].tick) {
+                if(tick!=maxTicks) sim.tickWorld();
+                continue;
+            }
             auto state=snapshot(sim);
             auto it=seen.find(state.key);
             if (it != seen.end()) {
@@ -164,14 +195,14 @@ struct FmdbAdapter {
                 result.y=state.anchor.y-previous.anchor.y;
                 result.z=state.anchor.z-previous.anchor.z;
                 if (result.x==0 && result.y==0 && result.z==0) result.status=0;
-                else if (std::any_of(completeAtPhase.begin()+previous.tick,completeAtPhase.end(),[](bool v){return v;})) result.status=1;
+                else if (std::any_of(completeAtPhase.begin()+previous.phase,completeAtPhase.end(),[](bool v){return v;})) result.status=1;
                 else result.status=3;
                 return;
             }
             completeAtPhase.push_back(bodySignature(sim)==originalBody);
             snapshotBytes+=state.key.size()+128;
             if (snapshotBytes>256u*1024u*1024u) throw std::runtime_error("exact-state memory budget exceeded (256 MiB)");
-            seen.emplace(std::move(state.key),Seen{tick,state.anchor});
+            seen.emplace(std::move(state.key),Seen{tick,state.anchor,completeAtPhase.size()-1});
             if (tick!=maxTicks) sim.tickWorld();
         }
         result.status=2; result.ticks=maxTicks;
@@ -181,7 +212,7 @@ struct FmdbAdapter {
 
 extern "C" void fmdb_trial(const FmdbBlock* blocks,std::size_t count,std::int32_t tx,
                            std::int32_t ty,std::int32_t tz,std::uint32_t maxTicks,bool pulse,
-                           bool measure,FmdbTrial* result) noexcept {
+                           bool measure,const FmdbStartEvent* events,std::size_t eventCount,FmdbTrial* result) noexcept {
     *result=FmdbTrial{};
     try {
         if (count==0 || count>16384 || maxTicks==0 || maxTicks>1000000)
@@ -190,7 +221,7 @@ extern "C" void fmdb_trial(const FmdbBlock* blocks,std::size_t count,std::int32_
         candidate.trigger={tx,ty,tz}; candidate.blocks.reserve(count);
         for (std::size_t i=0;i<count;++i) candidate.blocks.push_back({blocks[i].x,blocks[i].y,blocks[i].z,blocks[i].state});
         std::sort(candidate.blocks.begin(),candidate.blocks.end(),[](const auto& a,const auto& b){return std::tie(a.y,a.z,a.x)<std::tie(b.y,b.z,b.x);});
-        mcp1122::FmdbAdapter::run(candidate,maxTicks,pulse,measure,*result);
+        mcp1122::FmdbAdapter::run(candidate,maxTicks,pulse,measure,*result,events,eventCount);
     } catch (const std::exception& error) {
         result->status=4;
         std::strncpy(result->error,error.what(),sizeof(result->error)-1);

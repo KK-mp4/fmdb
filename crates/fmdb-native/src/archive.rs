@@ -29,6 +29,7 @@ pub(crate) struct ImportState {
     /// What each engine measured when the machine was last imported (empty before schema 9).
     pub engine_results: BTreeMap<String, fmdb_core::EngineResult>,
     pub max_ticks: u32,
+    pub metadata: crate::import::Metadata,
 }
 
 #[derive(serde::Serialize)]
@@ -52,6 +53,7 @@ pub fn pipeline_revision() -> String {
     for bytes in [
         include_bytes!("schematic.rs").as_slice(),
         include_bytes!("simulation.rs").as_slice(),
+        include_bytes!("starting_sequence.rs").as_slice(),
         include_bytes!("engine/xcom.rs").as_slice(),
         include_bytes!("export.rs").as_slice(),
         include_bytes!("../../fmdb-core/src/transform.rs").as_slice(),
@@ -202,7 +204,7 @@ impl Archive {
         Ok(self
             .connection
             .query_row(
-                "SELECT id, source_path, pipeline_revision, COALESCE(engine_results, '{}'), max_ticks, original_filename
+                "SELECT id, source_path, pipeline_revision, COALESCE(engine_results, '{}'), max_ticks, original_filename, metadata_json
                  FROM flying_machines WHERE original_sha256=?1",
                 [hash],
                 |row| {
@@ -213,6 +215,7 @@ impl Archive {
                         pipeline_revision: row.get(2)?,
                         engine_results: serde_json::from_str(&row.get::<_, String>(3)?).unwrap_or_default(),
                         max_ticks: row.get(4)?,
+                        metadata: serde_json::from_str(&row.get::<_, String>(6)?).map_err(|error| rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(error)))?,
                     })
                 },
             )

@@ -94,6 +94,8 @@ pub struct Metadata {
     pub designers: Vec<DesignerInput>,
     pub creation_date: Option<String>,
     pub source_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub starting_sequence: Vec<crate::starting_sequence::StartingStep>,
 }
 impl Metadata {
     pub fn timestamp(&self) -> Result<Option<i64>> {
@@ -105,6 +107,7 @@ impl Metadata {
         }).transpose()
     }
     pub fn validate(&self) -> Result<()> {
+        crate::starting_sequence::validate(&self.starting_sequence)?;
         for designer in &self.designers {
             designer.profile().validate()?;
         }
@@ -325,6 +328,7 @@ fn run_directory(
                 let cached = archive.import_state(&hash)?;
                 let current = cached.as_ref().is_some_and(|record| {
                     record.pipeline_revision == revision
+                        && record.metadata.starting_sequence == metadata.starting_sequence
                         && !crate::stats::stale(&record.engine_results)
                         && record.max_ticks == max_ticks
                 });
@@ -349,7 +353,10 @@ fn run_directory(
                         .cached
                         .as_ref()
                         .filter(|record| {
-                            record.pipeline_revision == revision && record.max_ticks == max_ticks
+                            record.pipeline_revision == revision
+                                && record.max_ticks == max_ticks
+                                && record.metadata.starting_sequence
+                                    == work.metadata.starting_sequence
                         })
                         .map(|record| record.engine_results.clone())
                         .unwrap_or_default();

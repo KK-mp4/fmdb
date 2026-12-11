@@ -166,6 +166,45 @@ pub fn trial(
     native::run(start, kind, trigger, max_ticks)
 }
 
+pub(super) fn trial_events(
+    blocks: &[Block],
+    entities: &[nucleation::Entity],
+    events: &[crate::starting_sequence::Event],
+    max_ticks: u32,
+) -> Result<Trial> {
+    let mut start = String::new();
+    for b in blocks {
+        writeln!(
+            start,
+            "{} {} {} {}",
+            b.pos.x,
+            b.pos.y,
+            b.pos.z,
+            block_line(b)?
+        )?;
+    }
+    for entity in entities {
+        writeln!(
+            start,
+            "{}",
+            crate::entities::line(entity, crate::engine::Engine::Mc263CoreTnt, 0)?
+        )?;
+    }
+    for event in events {
+        writeln!(
+            start,
+            "fmdb_start {} {} {} {} {}",
+            event.tick, event.kind, event.x, event.y, event.z
+        )?;
+    }
+    native::run(
+        start,
+        3,
+        blocks.first().context("empty world")?.pos,
+        max_ticks,
+    )
+}
+
 /// The compiled engine (see `build.rs`).
 pub(crate) struct Session {
     _workers: Option<std::sync::Arc<native::WorkerPool>>,

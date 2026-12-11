@@ -1,0 +1,28 @@
+--- umengine.h
++++ umengine.h
+@@ -354,7 +354,10 @@
+   return 0;
+ }
+ /* @ref Lean: State.lean:93 directSignalTo | Java: [SignalGetter:17-46] */
++/* fmdb adapter: finite external startup power, absent during cycle detection. */
++static int fmdb_sequence_power(Pos p);
+ static int directSignalTo(St *s, Pos p) {
++  if (fmdb_sequence_power(p)) return 15;
+   int m = 0;
+   /* @java [Direction:35-40] Direction.values ) (Lean Basic.lean:36) */
+   for (int d = 0; d < 6; d++) { int v = directSignalB(get(s, rel(p, d, 1)), d); if (v > m) m = v; }
+@@ -371,12 +374,14 @@
+ static inline int hasSignal(St *s, Pos p, int d) { return signalAt(s, p, d) > 0; }
+ /* @ref Lean: State.lean:104 hasNeighborSignal | Java: [SignalGetter:76-88] */
+ static int hasNeighborSignal(St *s, Pos p) {
++  if (fmdb_sequence_power(p)) return 1;
+   /* @java [Direction:35-40] Direction.values ) (Lean Basic.lean:36) */
+   for (int d = 0; d < 6; d++) if (hasSignal(s, rel(p, d, 1), d)) return 1;
+   return 0;
+ }
+ /* @ref Lean: State.lean:108 pistonSignal | Java: [PistonBaseBlock:116-136] */
+ static int pistonSignal(St *s, Pos p, int f) {
++  if (fmdb_sequence_power(p)) return 1;
+   for (int d = 0; d < 6; d++) if (d != f && hasSignal(s, rel(p, d, 1), d)) return 1;
+   if (hasSignal(s, p, D_DOWN)) return 1;
+   Pos u = rel(p, D_UP, 1);

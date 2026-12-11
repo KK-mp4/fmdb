@@ -73,7 +73,7 @@ pub fn classify(blocks: &[Block], max_ticks: u32) -> Result<Vec<MovementMode>> {
         blocks,
         false,
     );
-    classify_world(engine, blocks, &[], max_ticks)
+    classify_world(engine, blocks, &[], max_ticks, &[])
 }
 
 pub(crate) fn classify_world(
@@ -81,25 +81,9 @@ pub(crate) fn classify_world(
     blocks: &[Block],
     entities: &[nucleation::Entity],
     max_ticks: u32,
+    starting_sequence: &[crate::starting_sequence::StartingStep],
 ) -> Result<Vec<MovementMode>> {
-    let activations: Vec<_> = blocks
-        .iter()
-        .filter(|b| {
-            [
-                "minecraft:piston",
-                "minecraft:sticky_piston",
-                "minecraft:observer",
-            ]
-            .contains(&b.name.as_str())
-        })
-        .flat_map(|b| {
-            let mut trials = vec![(b.pos, false)];
-            if b.name != "minecraft:observer" {
-                trials.push((b.pos, true));
-            }
-            trials
-        })
-        .collect();
+    let activations = crate::starting_sequence::activations(blocks, starting_sequence, max_ticks)?;
     ensure!(
         !activations.is_empty(),
         "no piston or observer activation points"
@@ -110,10 +94,21 @@ pub(crate) fn classify_world(
                transform: Transform,
                index: usize|
      -> Result<(Vec<Trial>, Vec<String>)> {
-        let results: Vec<_> = activations.par_iter().map(|&(activation, pulse)| {
-            engine.trial_world(transformed, transformed_entities, transform.apply(activation), max_ticks, pulse, index == 0)
-                .with_context(|| format!("{engine}, transformation {index}, activation {activation:?}, piston pulse {pulse}"))
-        }).collect();
+        let results: Vec<_> = activations
+            .par_iter()
+            .map(|activation| {
+                activation
+                    .transformed(transform)
+                    .run(
+                        engine,
+                        transformed,
+                        transformed_entities,
+                        max_ticks,
+                        index == 0,
+                    )
+                    .with_context(|| format!("{engine}, transformation {index}"))
+            })
+            .collect();
         let mut moving = Vec::new();
         let mut errors = Vec::new();
         for result in results {

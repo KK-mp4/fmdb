@@ -86,7 +86,13 @@ pub(crate) fn prepare_machine(
     for entity in &entities {
         schematic.add_entity(entity.clone());
     }
-    let modes = simulation::classify_world(engine, &blocks, &entities, max_ticks)?;
+    let modes = simulation::classify_world(
+        engine,
+        &blocks,
+        &entities,
+        max_ticks,
+        &metadata.starting_sequence,
+    )?;
     let stats::Verification {
         verified,
         results: engine_results,
@@ -97,6 +103,7 @@ pub(crate) fn prepare_machine(
         &modes,
         max_ticks,
         cached_engines,
+        &metadata.starting_sequence,
     )?;
     let name = fmdb_core::machine_name(&modes);
     let ir = to_snapshot(&schematic)?;

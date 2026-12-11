@@ -167,6 +167,21 @@ impl Engine {
             include_bytes!("../../../../vendor/engines/compat.h"),
         ];
         let mut content = Vec::new();
+        content.extend_from_slice(include_bytes!("../starting_sequence.rs"));
+        content.extend_from_slice(include_bytes!(
+            "../../../../vendor/engines/starting-sequence.h"
+        ));
+        content.extend_from_slice(match self {
+            Engine::Mc112CoreTnt => include_bytes!(
+                "../../../../vendor/engines/dryhb-1.12.2/adapter/starting-sequence.patch"
+            )
+            .as_slice(),
+            Engine::Mc263CoreTnt => include_bytes!(
+                "../../../../vendor/engines/dryhb-26.3/adapter/starting-sequence.patch"
+            )
+            .as_slice(),
+            Engine::Upstream => unreachable!(),
+        });
         for bytes in shared.iter().chain(files) {
             content.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
             content.extend_from_slice(bytes);
@@ -254,6 +269,54 @@ impl Engine {
             Engine::Mc263CoreTnt => dryhb263::trial(blocks, entities, trigger, max_ticks, pulse)?,
         };
         // The opening depends only on the blocks and the shift, so it is the same code for every engine.
+        if measure && trial.status == 1 {
+            trial.pinhole_size = simulation::pinhole_size(blocks, trial.shift)?;
+        }
+        Ok(trial)
+    }
+
+    /// Replay a finite startup program, then prove an unassisted moving cycle.
+    pub fn trial_starting_sequence(
+        self,
+        blocks: &[Block],
+        entities: &[Entity],
+        sequence: &[crate::starting_sequence::StartingStep],
+        max_ticks: u32,
+    ) -> Result<Trial> {
+        anyhow::ensure!(
+            !sequence.is_empty(),
+            "starting_sequence must contain at least one step"
+        );
+        self.trial_events(
+            blocks,
+            entities,
+            &crate::starting_sequence::compile(sequence, max_ticks)?,
+            max_ticks,
+            true,
+        )
+    }
+
+    pub(crate) fn trial_events(
+        self,
+        blocks: &[Block],
+        entities: &[Entity],
+        events: &[crate::starting_sequence::Event],
+        max_ticks: u32,
+        measure: bool,
+    ) -> Result<Trial> {
+        anyhow::ensure!(
+            (1..=1_000_000).contains(&max_ticks),
+            "tick budget must be between 1 and 1000000"
+        );
+        anyhow::ensure!(entities.len() <= 256, "Dryhb entity limit exceeded (256)");
+        let mut trial = match self {
+            Engine::Upstream => {
+                anyhow::ensure!(entities.is_empty(), "Xcom does not support entities");
+                xcom::trial_events(blocks, events, max_ticks, measure)?
+            }
+            Engine::Mc112CoreTnt => dryhb112::trial_events(blocks, entities, events, max_ticks)?,
+            Engine::Mc263CoreTnt => dryhb263::trial_events(blocks, entities, events, max_ticks)?,
+        };
         if measure && trial.status == 1 {
             trial.pinhole_size = simulation::pinhole_size(blocks, trial.shift)?;
         }

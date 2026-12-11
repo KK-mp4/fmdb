@@ -31,7 +31,7 @@ use crate::{
     simulation::Trial,
 };
 use anyhow::Result;
-use fmdb_core::{Block, EngineMode, EngineResult, MovementMode, Pos, StatInfo};
+use fmdb_core::{Block, EngineMode, EngineResult, MovementMode, StatInfo};
 use rayon::prelude::*;
 use std::collections::BTreeMap;
 
@@ -125,7 +125,7 @@ const MAX_ERRORS: usize = 8;
 /// an error: its message is kept in [`EngineResult::errors`] (in activation order, so the result does not depend on
 /// scheduling). Only an engine that cannot run at all ([`Unavailable`]) is an `Err`.
 pub fn measure(engine: Engine, blocks: &[Block], max_ticks: u32) -> Result<EngineResult> {
-    measure_world(engine, blocks, &[], max_ticks)
+    measure_world(engine, blocks, &[], max_ticks, &[])
 }
 
 fn measure_world(
@@ -133,27 +133,13 @@ fn measure_world(
     blocks: &[Block],
     entities: &[nucleation::Entity],
     max_ticks: u32,
+    starting_sequence: &[crate::starting_sequence::StartingStep],
 ) -> Result<EngineResult> {
-    let jobs: Vec<(Pos, bool)> = blocks
-        .iter()
-        .filter(|b| {
-            [
-                "minecraft:piston",
-                "minecraft:sticky_piston",
-                "minecraft:observer",
-            ]
-            .contains(&b.name.as_str())
-        })
-        .flat_map(|b| {
-            [(b.pos, false), (b.pos, true)]
-                .into_iter()
-                .take(if b.name.ends_with("observer") { 1 } else { 2 })
-        })
-        .collect();
+    let jobs = crate::starting_sequence::activations(blocks, starting_sequence, max_ticks)?;
     let _session = engine.session()?;
     let trials: Vec<Result<Trial>> = jobs
         .par_iter()
-        .map(|&(pos, pulse)| engine.trial_with_entities(blocks, entities, pos, max_ticks, pulse))
+        .map(|activation| activation.run(engine, blocks, entities, max_ticks, true))
         .collect();
     let mut found = BTreeMap::<(i32, i32, i32, u32), EngineMode>::new();
     let mut errors: Vec<String> = Vec::new();
@@ -214,6 +200,7 @@ pub fn verify(
     modes: &[MovementMode],
     max_ticks: u32,
     cache: &BTreeMap<String, EngineResult>,
+    starting_sequence: &[crate::starting_sequence::StartingStep],
 ) -> Result<Verification> {
     let measured: Vec<Result<EngineResult>> = Engine::ALL
         .par_iter()
@@ -225,7 +212,7 @@ pub fn verify(
             }),
             _ if engine == primary => Ok(source_result(engine, modes)),
             Some(result) if result.revision == engine.revision() => Ok(result.clone()),
-            _ => measure_world(engine, blocks, entities, max_ticks),
+            _ => measure_world(engine, blocks, entities, max_ticks, starting_sequence),
         })
         .collect();
     let mut verified: BTreeMap<String, Vec<String>> = BTreeMap::new();

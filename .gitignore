@@ -15,4 +15,5 @@ __pycache__/
 /schema_queue
 data/*
 !data/fmdb.sqlite3
-
+catalog/!queue/*
+!catalog/!queue/.gitkeep

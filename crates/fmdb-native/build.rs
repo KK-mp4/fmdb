@@ -98,6 +98,18 @@ fn dryhb_build(root: &std::path::Path, name: &str) -> cc::Build {
                         .expect("anvil-damage patch no longer applies; review upstream changes"),
                 )
                 .unwrap();
+            } else if path.file_name().is_some_and(|name| name == "umengine.h") {
+                let original = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
+                let sequence_patch =
+                    fs::read_to_string(engine.join("adapter/starting-sequence.patch")).unwrap();
+                let sequence_patch =
+                    diffy::Patch::from_str(&sequence_patch).expect("valid startup power patch");
+                fs::write(
+                    target,
+                    diffy::apply(&original, &sequence_patch)
+                        .expect("startup power patch no longer applies; review upstream changes"),
+                )
+                .unwrap();
             } else {
                 fs::copy(&path, target).unwrap();
             }
@@ -109,6 +121,10 @@ fn dryhb_build(root: &std::path::Path, name: &str) -> cc::Build {
         root.join("vendor/engines/compat.h").display()
     );
     println!("cargo:rerun-if-env-changed=FMDB_ENGINE_CC");
+    println!(
+        "cargo:rerun-if-changed={}",
+        root.join("vendor/engines/starting-sequence.h").display()
+    );
     let mut build = cc::Build::new();
     if let Some(compiler) = env::var_os("FMDB_ENGINE_CC") {
         build.compiler(compiler);

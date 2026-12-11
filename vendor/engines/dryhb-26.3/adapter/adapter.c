@@ -15,6 +15,7 @@
 #define main mc263_driver_main
 #include "drv_cases.c"
 #undef main
+#include "../../starting-sequence.h"
 
 typedef struct {
     int32_t code;   /* outcome code, see the engine README: 0..240 dead, 250 flying, 251 in place, 252 undecided, 253, 254 */
@@ -36,9 +37,9 @@ static void mc263_count_moved(St *s, int before) {
     for (int i = before; i < s->nbes; i++) moved += !s->bes[i].source;
     if (moved > mc263_push) mc263_push = moved;
 }
-static void mc263_tick(St *s, int n) {
-    s->handling = 1; s->gameTime++;
-    blockTicksPhase(s, n);
+static void mc263_events(St *s, int n) {
+    int previous_handling = s->handling;
+    s->handling = 1;
     for (int budget = n; s->nev > 0;) {   /* runBlockEvents */
         if (budget-- == 0) OOS(s);
         BEvent e = s->ev[0];
@@ -48,6 +49,12 @@ static void mc263_tick(St *s, int n) {
         if (btype(st) == e.type) triggerEvent(s, budget, st, e.pos, e.b0, e.b1);
         mc263_count_moved(s, before);
     }
+    s->handling = previous_handling;
+}
+static void mc263_tick(St *s, int n) {
+    s->handling = 1; s->gameTime++;
+    blockTicksPhase(s, n);
+    mc263_events(s, n);
     s->handling = 0;
     if (s->nent) entityPhase(s, n);
     tickBlockEntities(s, n);
@@ -106,6 +113,29 @@ static uint64_t mc263_body(St *s) {
     return sum;
 }
 
+static void mc263_apply_sequence(St *s, unsigned tick) {
+    while (fmdb_sequence_next < fmdb_sequence_count && fmdb_sequence[fmdb_sequence_next].tick == tick) {
+        FmdbSequenceEvent *e = &fmdb_sequence[fmdb_sequence_next++];
+        Pos p = toIx(s, e->p);
+        if (e->kind == 0) {
+            BS st = get(s, p);
+            if (TY(st) == T_OBS) { if (!B1(st) && !hasTick(s, p, T_OBS)) scheduleTick(s, p, T_OBS, 2); }
+            else addAndRun(s, NF, uSimple(p, T_AIR));
+        } else {
+            fmdb_sequence_set_power(p, e->kind == 3 ? 1 : e->kind);
+            addAndRun(s, NF, uSimple(p, T_RSB));
+            updateNeighborsAt(s, NF, p, T_RSB);
+            if (e->kind == 3) {
+                mc263_events(s, NF);
+                fmdb_sequence_set_power(p, 2);
+                addAndRun(s, NF, uSimple(p, T_RSB));
+                updateNeighborsAt(s, NF, p, T_RSB);
+                mc263_events(s, NF);
+            }
+        }
+    }
+}
+
 /* um_classify (umrun.h) with the extra outputs. Any change here must stay in step with that function. */
 static int mc263_classify(St *s, int tmax, volatile int *n, uint64_t original, int *start, P3 *shift, int *complete) {
     static Snap hist[1024];
@@ -147,6 +177,7 @@ static int mc263_classify(St *s, int tmax, volatile int *n, uint64_t original, i
 void fmdb_mc263_trial(const char *start_lines, int32_t kind, int32_t tx, int32_t ty, int32_t tz, uint32_t max_ticks,
                       FmdbMc263Trial *r) {
     memset(r, 0, sizeof *r);
+    fmdb_sequence_count = fmdb_sequence_next = fmdb_power_count = 0;
     if (!ST) {
         ST = calloc(1, sizeof(St));
         for (long i = 0; i < NCELL; i++) ST->cell[i] = AIRCELL;
@@ -161,6 +192,10 @@ void fmdb_mc263_trial(const char *start_lines, int32_t kind, int32_t tx, int32_t
     char *copy = strdup(start_lines);
     char *save = 0;
     for (char *line = strtok_r(copy, "\n", &save); line; line = strtok_r(0, "\n", &save)) {
+        if (!strncmp(line, "fmdb_start ", 11)) {
+            if (!fmdb_sequence_parse(line)) { free(copy); r->code = 254; return; }
+            continue;
+        }
         if (!strncmp(line, "entity ", 7)) { parseEntity(line); continue; }
         if (!strncmp(line, "fmdb_entity ", 12) && NINITE > 0) {
             int i = NINITE - 1;
@@ -175,8 +210,14 @@ void fmdb_mc263_trial(const char *start_lines, int32_t kind, int32_t tx, int32_t
     }
     free(copy);
     long mn[3], mx[3];
-    PB trig = {{tx, ty, tz}, AIR};
-    startBounds(init, ni, &trig, 1, mn, mx);
+    PB triggers[512];
+    triggers[0] = (PB){{tx, ty, tz}, AIR};
+    int trigger_count = 1;
+    if (kind == 3) {
+        trigger_count = fmdb_sequence_count;
+        for (int i = 0; i < trigger_count; i++) triggers[i] = (PB){fmdb_sequence[i].p, AIR};
+    }
+    startBounds(init, ni, triggers, trigger_count, mn, mx);
     St *s = ST;
     volatile int n = 1;
     int start = 0, complete = 0;
@@ -194,8 +235,15 @@ void fmdb_mc263_trial(const char *start_lines, int32_t kind, int32_t tx, int32_t
             s->ents[i].cancelDrop = (uint8_t)entity_state[i].cancel;
         }
         original = mc263_body(s);
-        Pos t = toIx(s, trig.p);
-        if (kind == 0) addAndRun(s, NF, uSimple(t, T_AIR));
+        Pos t = toIx(s, triggers[0].p);
+        if (kind == 3) {
+            n = 0;
+            unsigned end = fmdb_sequence[fmdb_sequence_count - 1].tick;
+            for (unsigned tick = 0; tick <= end; tick++) {
+                mc263_apply_sequence(s, tick);
+                if (tick < end) { mc263_tick(s, NF); n++; }
+            }
+        } else if (kind == 0) addAndRun(s, NF, uSimple(t, T_AIR));
         else if (kind == 1) scheduleTick(s, t, T_OBS, 2);
         else {
             BS st = get(s, t);
@@ -205,9 +253,9 @@ void fmdb_mc263_trial(const char *start_lines, int32_t kind, int32_t tx, int32_t
             if (moveBlocks(s, NF, t, dir, sticky, 1)) setBlock(s, NF, t, PISTON(sticky, dir, 1), 67, 512);
             mc263_count_moved(s, before);
         }
-        mc263_tick(s, NF);
+        if (kind != 3) mc263_tick(s, NF);
         if (kind == 2) { BS st = get(s, t); if (TY(st) == T_PISTON) checkIfExtend(s, NF, t, st); }
-        code = mc263_classify(s, (int)max_ticks, &n, original, &start, &shift, &complete);
+        code = mc263_classify(s, (int)max_ticks - (kind == 3 ? n : 0), &n, original, &start, &shift, &complete);
     }
     r->code = code; r->gt = n; r->start = start; r->complete = complete; r->push = mc263_push; r->x = shift.x; r->y = shift.y; r->z = shift.z;
     if (code == 253) snprintf(r->error, sizeof r->error, "out of the engine's scope");

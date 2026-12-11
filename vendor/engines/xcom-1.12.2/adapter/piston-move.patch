@@ -1,12 +1,21 @@
 --- simulator.cpp
 +++ simulator.cpp
-@@ -1780,6 +1780,9 @@
- 
-     const int moveCount = helper.moveCount();
+@@ -1025,2 +1025,3 @@
+ bool Simulator::shouldPistonBeExtended(BlockPos pos, std::uint32_t state) const {
++    if (fmdbPowered(pos)) return true;
+     PROF_SCOPE("shouldPistonBeExtended");
+@@ -1090,2 +1091,3 @@
+ bool Simulator::isBlockPowered(BlockPos pos) const {
++    if (fmdbPowered(pos)) return true;
+     return redstonePower(BlockPos{pos.x, pos.y - 1, pos.z}, facings()[0]) > 0
+@@ -1105,2 +1107,3 @@
+     if (blockData(blockId(state)).isNormalCube) {
++        if (fmdbPowered(pos)) return 15;
+         // strongPowerAll only returns non-zero when the cube is adjacent to an
+@@ -1789,3 +1792,6 @@
      const int destroyCount = helper.destroyCount();
 +    if (maxPistonLoad_ != nullptr && static_cast<unsigned>(moveCount) > *maxPistonLoad_) {
 +        *maxPistonLoad_ = static_cast<unsigned>(moveCount);
 +    }
  
      if (eventLog_ != nullptr) {
-         BlockPos front = offset(pos, direction);

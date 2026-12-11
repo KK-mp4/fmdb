@@ -91,6 +91,51 @@ per second. Machines with movement along multiple axes in a single mode are
 labeled diagonal. Dates must include a timezone. RFC 3339 is also accepted.
 SQLite stores UTC seconds.
 
+For machines that need several startup actions, add an optional `starting_sequence`
+to the same sidecar:
+
+```json
+{
+  "starting_sequence": [
+    { "tick": 0, "action": "update", "pos": [3, 1, 1] },
+    { "tick": 0, "action": "update", "pos": [4, 1, 1] }
+  ]
+}
+```
+
+`tick` is an absolute number of game ticks since startup (20 ticks per second).
+`pos` is `[x, y, z]` relative to the minimum occupied corner of the imported
+machine. This coordinate frame stays fixed while the machine moves. Steps run in
+tick order; equal-tick steps run in JSON order without advancing the simulation,
+so the example triggers both observers at tick 0. `update` delivers a neighbor
+update to an ordinary block, or a sensing-face change notification to an observer.
+
+`power` supplies external redstone power of strength 15 to the specified cell for
+an explicit nonnegative `duration`, in game ticks. For example,
+`{ "tick": 4, "action": "power", "pos": [2, 0, 1], "duration": 2 }`
+powers that cell from tick 4 until tick 6. Power stays at the specified position;
+it does not follow a moving block. Solid blocks can conduct this power to their
+neighbors, and overlapping pulses at the same position keep it powered until all
+of them end. No temporary blocks are added to the schematic.
+
+`duration: 0` performs a zero-tick pulse: power on, process queued piston/block
+events, power off, then process the resulting block events, all without advancing
+game time, scheduled ticks or moving-piston animation. This allows a piston to
+extend and retract in the same game tick. It differs from applying both power
+edges before any piston event can execute, which can cancel the extension.
+For example, `5bps2.litematic` starts with
+`{ "tick": 0, "action": "power", "pos": [1, 1, 0], "duration": 0 }`.
+Power from the machine itself is still honored; ending an external pulse does
+not override its own redstone sources.
+
+A nonempty sequence replaces automatic single-block startup trials. Omit it or
+use an empty array to keep automatic discovery. All engines and transformation
+checks replay the same sequence, transforming its positions with the blocks.
+Acceptance still requires a complete, self-sustaining moving cycle after the
+last step and the end of every power pulse. Sequences allow at most 256 steps,
+coordinates within -1024..1024, and must finish before `--max-ticks`.
+Editing or removing a sequence recomputes simulations while preserving the ID.
+
 ```sh
 cargo run -p fmdb-native -- import catalog
 cargo run -p fmdb-native -- verify catalog
@@ -104,8 +149,9 @@ duplicate detection and rollback do not depend on worker scheduling. Simulation
 workers can each use about 100 MiB or more; lower `--jobs` to reduce memory use.
 
 Imports check the SHA-256 hashes of each schematic and its JSON sidecar. An
-unchanged schematic reuses its stored simulation and generated files. Sidecar
-edits and removals update only SQLite metadata and preserve the machine ID.
+unchanged schematic reuses its stored simulation and generated files. Descriptive
+sidecar edits and removals update only SQLite metadata and preserve the machine ID;
+changes to `starting_sequence` trigger preparation.
 New schematic bytes, a different simulation budget, or a generation pipeline
 change trigger preparation. Moves and renames preserve IDs and cached results.
 Designer metadata edits can also rename the organized source and sidecar.
@@ -157,8 +203,8 @@ The default simulation budget is 6,000
 game ticks per independent activation, configurable with `--max-ticks`. Budget
 exhaustion rejects the machine rather than silently clearing unknown mask bits.
 
-Every piston receives independent natural-update and starting-power trials;
-each observer receives one front-change notification. Starting power is a single
+Without a `starting_sequence`, every piston receives independent natural-update
+and starting-power trials; each observer receives one front-change notification. Starting power is a single
 two-game-tick pulse using the upstream simulator's trigger implementation. It is
 removed before accepting a self-sustaining cycle and is part of exact-state
 comparison while active. Every trial starts from a fresh world. Tests run in the
@@ -208,9 +254,10 @@ The application calls the shared `Engine` API in `crates/fmdb-native/src/engine/
 Each private wrapper maps fmdb blocks and converts engine output into the same
 `Trial`. The engine selected from the source's assumed version and mechanics
 determines admission, the stored movement modes and the 48-transformation mask.
-Other applicable engines check the imported orientation, independently trying
-each observer trigger, piston update and piston power pulse. Pulse mapping follows
-each engine's implementation; the trials are not strictly identical across engines.
+Other applicable engines check the imported orientation, replaying its starting
+sequence or independently trying each observer trigger, piston update and piston
+power pulse. Automatic pulse mapping follows each engine's implementation; those
+trials are not strictly identical across engines.
 
 `stats.rs` defines cross-engine statistics (movement modes, minimum push limit and
 pinhole size) and static statistics (block count, computed by fmdb). An engine verifies

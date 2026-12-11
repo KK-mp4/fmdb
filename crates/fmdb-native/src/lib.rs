@@ -8,6 +8,7 @@ mod prepare;
 pub mod schematic;
 pub mod simulation;
 pub mod site;
+pub mod starting_sequence;
 pub mod stats;
 
 use anyhow::{Context, Result};

@@ -1,11 +1,13 @@
 --- simulator.h
 +++ simulator.h
-@@ -44,6 +44,8 @@
+@@ -44,6 +44,10 @@
      std::string debugPistonMove(const Candidate& candidate);
  
  private:
 +    friend struct FmdbAdapter;
 +    unsigned* maxPistonLoad_ = nullptr;
++    std::unordered_map<std::uint64_t, unsigned> fmdbStartingPower_;
++    bool fmdbPowered(BlockPos pos) const { auto it=fmdbStartingPower_.find(packPos(pos)); return it!=fmdbStartingPower_.end() && it->second>0; }
      struct ShiftCycle {
          int start = 0;
          int end = 0;

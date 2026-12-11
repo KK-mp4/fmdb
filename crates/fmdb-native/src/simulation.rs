@@ -88,6 +88,8 @@ pub(crate) fn classify_world(
         !activations.is_empty(),
         "no piston or observer activation points"
     );
+    let (_, dimensions) = crate::schematic::occupied_bounds(blocks)?;
+    engine.check_dimensions(dimensions)?;
     let _session = engine.session()?;
     let run = |transformed: &[Block],
                transformed_entities: &[nucleation::Entity],
@@ -160,6 +162,13 @@ pub(crate) fn classify_world(
         .enumerate()
         .skip(1)
         .map(|(index, transform)| {
+            // Each row selects one original axis. Its sign changes the coordinates, not the span.
+            let rotated_dimensions = transform
+                .0
+                .map(|row| dimensions[row.iter().position(|&component| component != 0).unwrap()]);
+            if engine.check_dimensions(rotated_dimensions).is_err() {
+                return Ok(None);
+            }
             let transformed = blocks
                 .iter()
                 .map(|block| transform_block(block, transform))

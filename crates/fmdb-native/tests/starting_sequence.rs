@@ -198,6 +198,59 @@ fn sequence_transforms_match_between_serial_and_parallel_preparation() -> Result
     Ok(())
 }
 
+#[test]
+fn long_machine_prepares_with_only_rotations_that_fit() -> Result<()> {
+    use fmdb_core::transform::transformations;
+
+    let mut blocks = blocks(include_bytes!("../../../schemas/test_engine_2.schematic"))?;
+    let observer = blocks
+        .iter()
+        .find(|block| block.name == "minecraft:observer")
+        .unwrap()
+        .pos;
+    let offset = 260;
+    blocks.extend(blocks.clone().into_iter().map(|mut block| {
+        block.pos.z += offset;
+        block
+    }));
+    let sequence = [observer.z, observer.z + offset].map(|z| StartingStep::Update {
+        tick: 0,
+        pos: [observer.x, observer.y, z],
+    });
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("long.litematic");
+    let source = schematic::to_schematic(&blocks, "long machine");
+    std::fs::write(
+        &path,
+        nucleation::formats::litematic::to_litematic(&source)?,
+    )?;
+    std::fs::write(
+        path.with_extension("json"),
+        serde_json::to_vec(&serde_json::json!({"starting_sequence": sequence}))?,
+    )?;
+
+    let prepared = import::prepare(&path, temp.path(), 600)?;
+    assert!(prepared.dimensions[2] > 256);
+    assert_eq!(prepared.modes.len(), 1);
+    let mask = prepared.modes[0].transformation_mask;
+    assert_eq!(mask & 1, 1);
+    assert!(mask.count_ones() > 1);
+    for (index, transform) in transformations().into_iter().enumerate() {
+        if transform.0[1][2] != 0 {
+            assert_eq!(mask & (1 << index), 0, "transformation {index}");
+        }
+    }
+    for engine in Engine::ALL
+        .into_iter()
+        .filter(|&engine| engine != Engine::Upstream)
+    {
+        let result = &prepared.engine_results[engine.label()];
+        assert!(result.modes.is_empty());
+        assert!(result.errors[0].starts_with("Skipped:"));
+    }
+    Ok(())
+}
+
 fn image() -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     let image = image::RgbImage::from_fn(640, 480, |x, y| {

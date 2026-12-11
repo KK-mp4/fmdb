@@ -9,6 +9,7 @@ fn problem_metadata_migrates_and_preserves_edits_on_reopen() -> Result<()> {
     // Recreate the previous schema to exercise an upgrade of an existing archive.
     archive.connection.execute_batch(
         "DROP TABLE open_problems;
+         ALTER TABLE flying_machines DROP COLUMN reimport_locked;
          UPDATE archive_meta SET value = '10' WHERE key = 'schema_version';
          PRAGMA user_version = 10;
          INSERT INTO timeline_events (title, occurred_at) VALUES ('Keep this event', 0);",
@@ -55,7 +56,7 @@ fn problem_metadata_migrates_and_preserves_edits_on_reopen() -> Result<()> {
         archive
             .connection
             .query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0))?,
-        11
+        12
     );
     Ok(())
 }

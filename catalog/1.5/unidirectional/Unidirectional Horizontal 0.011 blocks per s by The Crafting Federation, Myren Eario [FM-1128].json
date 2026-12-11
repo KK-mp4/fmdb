@@ -1,0 +1,15 @@
+{
+  "source_url": "https://youtu.be/s1wCnRK78FY",
+  "creation_date": "2021-11-23 16:32:00+03:00",
+  "designers": [
+    {
+      "youtube_username": "thecraftingfederation2425"
+    },
+    {
+      "youtube_username": "myreneario7216"
+    }
+  ],
+  "starting_sequence": [
+    { "tick": 0, "action": "update", "pos": [264, 1, 26] }
+  ]
+}

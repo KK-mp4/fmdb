@@ -215,7 +215,7 @@ extern "C" void fmdb_trial(const FmdbBlock* blocks,std::size_t count,std::int32_
                            bool measure,const FmdbStartEvent* events,std::size_t eventCount,FmdbTrial* result) noexcept {
     *result=FmdbTrial{};
     try {
-        if (count==0 || count>16384 || maxTicks==0 || maxTicks>1000000)
+        if (count==0 || count>FMDB_MAX_BLOCKS || maxTicks==0 || maxTicks>1000000)
             throw std::runtime_error("invalid block count or tick budget");
         mcp1122::Candidate candidate;
         candidate.trigger={tx,ty,tz}; candidate.blocks.reserve(count);

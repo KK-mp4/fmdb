@@ -76,6 +76,55 @@ fn new_import_moves_source_and_sidecar_after_preparation_and_remains_stable() ->
 }
 
 #[test]
+fn reimport_lock_preserves_saved_results_and_checks_source_metadata() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = write_source(temp.path())?;
+    let mut archive = Archive::memory()?;
+    let id = seed(&mut archive, temp.path(), &path)?;
+    archive.connection.execute(
+        "UPDATE flying_machines SET reimport_locked=1, pipeline_revision='previous' WHERE id=?1",
+        [id],
+    )?;
+    let before = archive.blobs(id)?;
+
+    let report = import::import_directory(&mut archive, temp.path(), 1)?;
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    assert_eq!((report.unchanged, report.relocated), (1, 1));
+    let organized = archive.blobs(id)?;
+    assert!(organized.reimport_locked);
+    assert_eq!(organized.max_ticks, before.max_ticks);
+    assert_eq!(organized.pipeline_revision, before.pipeline_revision);
+    assert_eq!(organized.ir, before.ir);
+    assert_eq!(organized.viewer, before.viewer);
+    assert_eq!(organized.isometric, before.isometric);
+
+    let sidecar = temp
+        .path()
+        .join(&organized.source_path)
+        .with_extension("json");
+    fs::write(
+        &sidecar,
+        br#"{"designers":[{"mc_name":"Jane/Builder:*"}],"source_url":"https://example.com/engine"}"#,
+    )?;
+    let report = import::import_directory(&mut archive, temp.path(), 1)?;
+    assert_eq!(report.metadata_updated, 1);
+    import::verify(&archive, temp.path(), false)?;
+
+    fs::write(
+        &sidecar,
+        br#"{"starting_sequence":[{"tick":0,"action":"update","pos":[0,0,0]}]}"#,
+    )?;
+    let report = import::import_directory(&mut archive, temp.path(), 1)?;
+    assert_eq!(report.failed.len(), 1);
+    assert!(report.failed[0]
+        .error
+        .contains("before changing its starting_sequence"));
+    assert!(import::verify(&archive, temp.path(), false).is_err());
+    assert!(archive.blobs(id)?.reimport_locked);
+    Ok(())
+}
+
+#[test]
 fn failed_sync_restores_source_pairs_and_keeps_database_bytes() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path().join("catalog");

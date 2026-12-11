@@ -1,5 +1,8 @@
 use std::{env, fs, path::PathBuf};
 
+#[path = "src/limits.rs"]
+mod limits;
+
 fn main() {
     // clang-cl needs the same SDK include/library environment as cl.exe. cc discovers
     // Visual Studio even when Cargo is launched from an ordinary PowerShell window.
@@ -28,6 +31,7 @@ fn main() {
     build
         .cpp(true)
         .std("c++17")
+        .define("FMDB_MAX_BLOCKS", limits::MAX_BLOCKS.to_string().as_str())
         .include(&output)
         .include(&adapter);
     for entry in fs::read_dir(source).expect("vendored simulator sources are required") {
@@ -95,11 +99,16 @@ fn dryhb_build(root: &std::path::Path, name: &str) -> cc::Build {
     fs::create_dir_all(source.join("engine")).unwrap();
     let driver = engine.join("upstream/drv_cases.c");
     let driver_copy = source.join("drv_cases.c");
-    if name == "dryhb-1.8.9" {
+    let uses_trace = matches!(name, "dryhb-1.8.9" | "dryhb-1.12.2");
+    if uses_trace {
         let original = fs::read_to_string(&driver).unwrap().replace("\r\n", "\n");
         let capacity_patch =
-            fs::read_to_string(engine.join("adapter/driver-capacity.patch")).unwrap();
-        let capacity_patch = diffy::Patch::from_str(&capacity_patch).expect("valid driver patch");
+            diffy::Patch::from_str(include_str!("../../vendor/engines/driver-capacity.patch"))
+                .expect("valid driver patch");
+        println!(
+            "cargo:rerun-if-changed={}",
+            root.join("vendor/engines/driver-capacity.patch").display()
+        );
         fs::write(
             driver_copy,
             diffy::apply(&original, &capacity_patch)
@@ -156,14 +165,18 @@ fn dryhb_build(root: &std::path::Path, name: &str) -> cc::Build {
     } else if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         build.compiler("clang-cl");
     }
+    let box_edge = limits::DRYHB_BOX_EDGE.to_string();
     build
         .file(engine.join("adapter/adapter.c"))
         .include(&source)
-        .define("BX", "192")
-        .define("BY", "192")
-        .define("BZ", "192")
+        .define("BX", box_edge.as_str())
+        .define("BY", box_edge.as_str())
+        .define("BZ", box_edge.as_str())
         .opt_level(2)
         .warnings(false);
+    if uses_trace {
+        build.define("FMDB_MAX_BLOCKS", limits::MAX_BLOCKS.to_string().as_str());
+    }
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         build.flag("/clang:-ffp-contract=off");
     } else {

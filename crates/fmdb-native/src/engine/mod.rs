@@ -14,7 +14,7 @@ mod dryhb115;
 mod dryhb18;
 mod dryhb263;
 pub(crate) mod xcom;
-use crate::simulation;
+use crate::{limits::DRYHB_BOX_EDGE, simulation};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -28,7 +28,7 @@ pub struct Trial {
     pub minimal_push_limit: u32,
 }
 
-use anyhow::{bail, Result};
+use anyhow::{bail, ensure, Result};
 use fmdb_core::{AssumedMcjeVersionSupport, Block, Pos};
 use nucleation::Entity;
 use std::{fmt, str::FromStr};
@@ -118,6 +118,19 @@ impl Engine {
         }
     }
 
+    pub(crate) fn check_dimensions(self, dimensions: [u64; 3]) -> Result<()> {
+        // Upstream Dryhb reserves six cells on each face for updates.
+        const DRYHB_INNER_EDGE: u64 = DRYHB_BOX_EDGE as u64 - 2 * 6;
+        match self {
+            Self::Upstream => xcom::check_height(dimensions[1])?,
+            _ => ensure!(
+                dimensions.into_iter().all(|length| length <= DRYHB_INNER_EDGE),
+                "machine exceeds {self}'s simulation box (maximum {DRYHB_INNER_EDGE} occupied blocks per axis)"
+            ),
+        }
+        Ok(())
+    }
+
     /// Keep reusable native workers alive for the duration of a batch of trials.
     pub(crate) fn session(self) -> Result<Option<Session>> {
         match self {
@@ -159,9 +172,6 @@ impl Engine {
             Engine::Mc18CoreTnt => &[
                 include_bytes!("dryhb18.rs"),
                 include_bytes!("../../../../vendor/engines/dryhb-1.8.9/adapter/adapter.c"),
-                include_bytes!(
-                    "../../../../vendor/engines/dryhb-1.8.9/adapter/driver-capacity.patch"
-                ),
                 include_bytes!(
                     "../../../../vendor/engines/dryhb-1.8.9/adapter/ignore-anvil-damage.patch"
                 ),
@@ -228,12 +238,14 @@ impl Engine {
                 include_bytes!("../../../../vendor/engines/dryhb-26.3/upstream/engine/mthtables.h"),
             ],
         };
-        let shared: [&[u8]; 5] = [
+        let shared: [&[u8]; 7] = [
             include_bytes!("mod.rs"),
             include_bytes!("../entities.rs"),
+            include_bytes!("../limits.rs"),
             include_bytes!("../stats.rs"),
             include_bytes!("../../build.rs"),
             include_bytes!("../../../../vendor/engines/compat.h"),
+            include_bytes!("../../../../vendor/engines/driver-capacity.patch"),
         ];
         let mut content = Vec::new();
         content.extend_from_slice(include_bytes!("../starting_sequence.rs"));

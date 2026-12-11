@@ -1,5 +1,5 @@
 use crate::{export::verified_export, import::Metadata, schematic, simulation, stats};
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 use fmdb_core::{AssumedMcjeVersionSupport, Block, MovementMode, PaletteEntry};
 use nucleation::{formats::snapshot::to_snapshot, UniversalSchematic};
 use std::path::Path;
@@ -81,6 +81,12 @@ pub(crate) fn prepare_machine(
         )
     })?;
     let dimensions = schematic::rebase(&mut blocks)?;
+    let volume = dimensions.into_iter().map(u64::from).product::<u64>();
+    ensure!(
+        volume <= schematic::MAX_VOLUME as u64,
+        "machine bounding volume exceeds the export volume limit ({})",
+        schematic::MAX_VOLUME
+    );
     let mut schematic =
         schematic::to_schematic(&blocks, &path.file_stem().unwrap().to_string_lossy());
     for entity in &entities {

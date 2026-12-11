@@ -161,6 +161,15 @@ pub(super) fn trial_events(
     run(blocks, Pos::default(), max_ticks, false, measure, events)
 }
 
+pub(super) fn check_height(height: u64) -> Result<()> {
+    const MAX_HEIGHT: u64 = 128;
+    ensure!(
+        height <= MAX_HEIGHT,
+        "machine is too tall for an interior 1.12 world test (maximum {MAX_HEIGHT} blocks)"
+    );
+    Ok(())
+}
+
 fn run(
     blocks: &[Block],
     trigger: Pos,
@@ -179,11 +188,9 @@ fn run(
         .min()
         .context("empty world")?;
     let max_y = blocks.iter().map(|b| b.pos.y).max().unwrap();
-    ensure!(
-        max_y - min_y < 128,
-        "machine is too tall for an interior 1.12 world test"
-    );
-    let y_offset = (256 - (max_y - min_y + 1)) / 2 - min_y;
+    let height = u64::from(max_y.abs_diff(min_y)) + 1;
+    check_height(height)?;
+    let y_offset = (256 - height as i32) / 2 - min_y;
     let native = blocks
         .iter()
         .map(|b| {

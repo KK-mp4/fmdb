@@ -328,10 +328,11 @@ fn run_directory(
                 let metadata = sidecar.parse()?;
                 let cached = archive.import_state(&hash)?;
                 let current = cached.as_ref().is_some_and(|record| {
-                    record.pipeline_revision == revision
-                        && record.metadata.starting_sequence == metadata.starting_sequence
-                        && !crate::stats::stale(&record.engine_results)
-                        && record.max_ticks == max_ticks
+                    record.reimport_locked
+                        || (record.pipeline_revision == revision
+                            && record.metadata.starting_sequence == metadata.starting_sequence
+                            && !crate::stats::stale(&record.engine_results)
+                            && record.max_ticks == max_ticks)
                 });
                 Ok(SourceWork {
                     path: path.clone(),
@@ -391,6 +392,11 @@ fn run_directory(
                 );
                 let metadata_sha256 = work.sidecar.sha256();
                 if let Some(existing) = work.cached.as_ref().filter(|_| work.current) {
+                    ensure!(
+                        existing.metadata.starting_sequence == work.metadata.starting_sequence,
+                        "unlock machine #{} before changing its starting_sequence",
+                        existing.id
+                    );
                     let changed = archive.update_metadata(
                         existing.id,
                         &existing.source_path,
@@ -534,23 +540,31 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
             .with_context(|| format!("source missing from database: {}", path.display()))?;
         let blobs = archive.blobs(machine.id)?;
         ensure!(blobs.original == bytes, "original BLOB differs from source");
-        let prepared = prepare_machine(
-            // The upload name is provenance, independent of the organized source path.
-            Path::new(&machine.original_filename),
-            source_path(&path, directory),
-            bytes,
-            hash,
-            Sidecar::read(&path)?.parse()?,
-            blobs.max_ticks,
-            // `verify` measures again: reusing stored results would check nothing.
-            &Default::default(),
-        )
-        .with_context(|| format!("verify {}", path.display()))?;
+        let metadata = Sidecar::read(&path)?.parse()?;
+        let relative = source_path(&path, directory);
         ensure!(
-            blobs.source_path == prepared.source_path,
+            blobs.source_path == relative,
             "source path changed; reimport {}",
             path.display()
         );
+        ensure!(
+            machine.creation_date == metadata.timestamp()?
+                && machine.source_url == metadata.source_url,
+            "source metadata mismatch"
+        );
+        let designers: Vec<_> = machine.designers.iter().map(|a| a.id).collect();
+        ensure!(
+            designers == archive.resolve_designer_ids(&metadata)?,
+            "designer metadata mismatch"
+        );
+        ensure!(
+            serde_json::from_str::<Metadata>(&blobs.metadata)? == metadata,
+            "sidecar metadata mismatch"
+        );
+        crate::archive::validate_thumbnail(&blobs.isometric)?;
+        if blobs.reimport_locked {
+            continue;
+        }
         ensure!(
             blobs.pipeline_revision == revision,
             "generation pipeline changed; reimport {}",
@@ -561,6 +575,17 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
             "movement engines changed; reimport {}",
             path.display()
         );
+        let prepared = prepare_machine(
+            // The upload name is provenance, independent of the organized source path.
+            Path::new(&machine.original_filename),
+            relative,
+            bytes,
+            hash,
+            metadata,
+            blobs.max_ticks,
+            &Default::default(),
+        )
+        .with_context(|| format!("verify {}", path.display()))?;
         ensure!(
             machine.name == prepared.name
                 && machine.original_filename == prepared.original_filename
@@ -568,19 +593,8 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
             "filename/display metadata mismatch"
         );
         ensure!(
-            machine.source_data_version == prepared.source_data_version
-                && machine.creation_date == prepared.metadata.timestamp()?
-                && machine.source_url == prepared.metadata.source_url,
+            machine.source_data_version == prepared.source_data_version,
             "source metadata mismatch"
-        );
-        let designers: Vec<_> = machine.designers.iter().map(|a| a.id).collect();
-        ensure!(
-            designers == archive.resolve_designer_ids(&prepared.metadata)?,
-            "designer metadata mismatch"
-        );
-        ensure!(
-            serde_json::from_str::<Metadata>(&blobs.metadata)? == prepared.metadata,
-            "sidecar metadata mismatch"
         );
         ensure!(
             [machine.size_x, machine.size_y, machine.size_z] == prepared.dimensions
@@ -614,7 +628,6 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
             "viewer data mismatch for {}",
             path.display()
         );
-        crate::archive::validate_thumbnail(&blobs.isometric)?;
         if render {
             let regenerated = crate::site::render_thumbnail(&prepared.viewer)?;
             let old =

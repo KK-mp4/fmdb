@@ -160,6 +160,13 @@ diagnostics, and produce a failing exit status. Duplicate input bytes in one
 directory are rejected. Destination collisions are rejected without overwriting
 files; schematics sharing one sidecar are rejected before moving either source.
 
+Set `flying_machines.reimport_locked` to `1` for a saved machine to keep its
+simulation results and generated files across imports and syncs of the same
+schematic bytes. Descriptive metadata and source paths can still be updated.
+Set the field to `0` before changing its `starting_sequence` or regenerating
+its results. Verification checks the source bytes, path, sidecar and thumbnail
+for locked machines and skips regeneration.
+
 Use `sync` after intentionally deleting source files from the catalog.
 
 ```sh
@@ -196,9 +203,13 @@ masks. If they contain TNT, sand, anvils or supported entities, Dryhb's 1.12.2 e
 supplies those results instead and Xcom is skipped. Sources labeled 1.13+ or newer
 use Dryhb's 26.3 engine and skip both 1.12 engines. Honey is preserved for simulation.
 
-Limits are 16 MiB compressed input, 64 MiB decompressed NBT, 16,384 occupied
-blocks, and 256 blocks per occupied axis. Simulation additionally limits the
-occupied height to 128 blocks to keep trials in the interior of the 1.12.2 world.
+Limits are 16 MiB compressed input, 64 MiB decompressed NBT, 32,768 occupied
+blocks, 1,024 blocks per horizontal axis, and 256 blocks in height. The normalized
+bounding volume must fit the 4,194,304-cell decode limit for export verification.
+Xcom accepts up to 128 occupied blocks in height to keep trials in the interior
+of the 1.12.2 world. Dryhb trials must fit inside a 192-block box with a six-block
+margin on each face. FMDB skips transformations that exceed the selected
+engine's dimensions.
 The default simulation budget is 6,000
 game ticks per independent activation, configurable with `--max-ticks`. Budget
 exhaustion rejects the machine rather than silently clearing unknown mask bits.

@@ -136,6 +136,16 @@ fn measure_world(
     starting_sequence: &[crate::starting_sequence::StartingStep],
 ) -> Result<EngineResult> {
     let jobs = crate::starting_sequence::activations(blocks, starting_sequence, max_ticks)?;
+    if !jobs.is_empty() && !blocks.is_empty() {
+        let (_, dimensions) = crate::schematic::occupied_bounds(blocks)?;
+        if let Err(error) = engine.check_dimensions(dimensions) {
+            return Ok(EngineResult {
+                revision: engine.revision(),
+                modes: Vec::new(),
+                errors: vec![format!("Skipped: {error}")],
+            });
+        }
+    }
     let _session = engine.session()?;
     let trials: Vec<Result<Trial>> = jobs
         .par_iter()

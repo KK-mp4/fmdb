@@ -4,7 +4,7 @@ use fmdb_core::{Catalog, Designer, Machine};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::{collections::BTreeMap, path::Path};
 
-const SCHEMA_VERSION: i32 = 11;
+const SCHEMA_VERSION: i32 = 12;
 
 pub struct Archive {
     pub connection: Connection,
@@ -19,6 +19,7 @@ pub struct Blobs {
     pub source_path: String,
     pub pipeline_revision: String,
     pub max_ticks: u32,
+    pub reimport_locked: bool,
 }
 
 pub(crate) struct ImportState {
@@ -30,6 +31,7 @@ pub(crate) struct ImportState {
     pub engine_results: BTreeMap<String, fmdb_core::EngineResult>,
     pub max_ticks: u32,
     pub metadata: crate::import::Metadata,
+    pub reimport_locked: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -183,6 +185,9 @@ impl Archive {
         if version < 11 {
             tx.execute_batch(include_str!("../../../migrations/011_open_problems.sql"))?;
         }
+        if version < 12 {
+            tx.execute_batch(include_str!("../../../migrations/012_reimport_lock.sql"))?;
+        }
         tx.commit()?;
         Ok(Self {
             connection,
@@ -204,7 +209,7 @@ impl Archive {
         Ok(self
             .connection
             .query_row(
-                "SELECT id, source_path, pipeline_revision, COALESCE(engine_results, '{}'), max_ticks, original_filename, metadata_json
+                "SELECT id, source_path, pipeline_revision, COALESCE(engine_results, '{}'), max_ticks, original_filename, metadata_json, reimport_locked
                  FROM flying_machines WHERE original_sha256=?1",
                 [hash],
                 |row| {
@@ -216,6 +221,7 @@ impl Archive {
                         engine_results: serde_json::from_str(&row.get::<_, String>(3)?).unwrap_or_default(),
                         max_ticks: row.get(4)?,
                         metadata: serde_json::from_str(&row.get::<_, String>(6)?).map_err(|error| rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(error)))?,
+                        reimport_locked: row.get(7)?,
                     })
                 },
             )
@@ -303,7 +309,7 @@ impl Archive {
             "cannot store a machine without verified movement"
         );
         let tx = self.connection.savepoint()?;
-        tx.execute("INSERT INTO flying_machines(name,original_filename,original_format,original_sha256,source_path,source_data_version,
+        let changed = tx.execute("INSERT INTO flying_machines(name,original_filename,original_format,original_sha256,source_path,source_data_version,
             original_file,ir,isometric,viewer,designers,creation_date,source_url,block_palette,movement_modes,size_x,size_y,size_z,
             block_count,metadata_json,pipeline_revision,max_ticks,assumed_mcje_version_support,metadata_sha256,
             verified,engine_results)
@@ -315,12 +321,14 @@ impl Archive {
             movement_modes=excluded.movement_modes,size_x=excluded.size_x,size_y=excluded.size_y,size_z=excluded.size_z,
             block_count=excluded.block_count,metadata_json=excluded.metadata_json,pipeline_revision=excluded.pipeline_revision,max_ticks=excluded.max_ticks,
             assumed_mcje_version_support=excluded.assumed_mcje_version_support,metadata_sha256=excluded.metadata_sha256,
-            verified=excluded.verified,engine_results=excluded.engine_results",
+            verified=excluded.verified,engine_results=excluded.engine_results
+            WHERE flying_machines.reimport_locked=0",
             params![p.name,p.original_filename,p.original_format,p.original_sha256,p.source_path,p.source_data_version,p.original,p.ir,webp,p.viewer,
                 store_designer_ids(&tx, &p.metadata)?,p.metadata.timestamp()?,p.metadata.source_url,serde_json::to_string(&p.palette)?,
                 serde_json::to_string(&p.modes)?,p.dimensions[0],p.dimensions[1],p.dimensions[2],p.blocks.len() as u32,
                 serde_json::to_string(&p.metadata)?,revision,max_ticks,p.assumed_mcje_version_support.as_str(),metadata_sha256,
                 serde_json::to_string(&p.verified)?,serde_json::to_string(&p.engine_results)?])?;
+        ensure!(changed == 1, "machine is locked against reimport");
         let id = tx.query_row(
             "SELECT id FROM flying_machines WHERE original_sha256=?1",
             [&p.original_sha256],
@@ -463,9 +471,34 @@ impl Archive {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
     pub fn blobs(&self, id: i64) -> Result<Blobs> {
-        Ok(self.connection.query_row(&format!("SELECT original_file,ir,isometric,viewer,metadata_json,source_path,pipeline_revision,max_ticks FROM flying_machines WHERE id=?1"),[id],|r| {
-            Ok(Blobs{original:r.get(0)?,ir:r.get(1)?,isometric:r.get(2)?,viewer:r.get(3)?,metadata:r.get(4)?,source_path:r.get(5)?,pipeline_revision:r.get(6)?,max_ticks:r.get(7)?})
-        }).with_context(||format!("unknown machine id {id}"))?)
+        let reimport_locked = if self.schema_version >= 12 {
+            "reimport_locked"
+        } else {
+            "0"
+        };
+        self.connection
+            .query_row(
+                &format!(
+                    "SELECT original_file, ir, isometric, viewer, metadata_json, source_path,
+                            pipeline_revision, max_ticks, {reimport_locked}
+                     FROM flying_machines WHERE id=?1"
+                ),
+                [id],
+                |row| {
+                    Ok(Blobs {
+                        original: row.get(0)?,
+                        ir: row.get(1)?,
+                        isometric: row.get(2)?,
+                        viewer: row.get(3)?,
+                        metadata: row.get(4)?,
+                        source_path: row.get(5)?,
+                        pipeline_revision: row.get(6)?,
+                        max_ticks: row.get(7)?,
+                        reimport_locked: row.get(8)?,
+                    })
+                },
+            )
+            .with_context(|| format!("unknown machine id {id}"))
     }
     pub fn prune_to(&mut self, hashes: &[String]) -> Result<()> {
         let tx = self.connection.transaction()?;

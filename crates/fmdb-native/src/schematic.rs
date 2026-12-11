@@ -1,3 +1,4 @@
+pub use crate::limits::MAX_BLOCKS;
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use fmdb_core::{AssumedMcjeVersionSupport, Block, PaletteEntry, Pos};
 use nucleation::{
@@ -7,15 +8,16 @@ use nucleation::{
 };
 use std::collections::BTreeMap;
 
-pub const MAX_BLOCKS: usize = 16384;
-pub const MAX_AXIS: i32 = 256;
+const MAX_HORIZONTAL_AXIS: usize = 1024;
+const MAX_HEIGHT: usize = 256;
+pub(crate) const MAX_VOLUME: usize = 4 * 1024 * 1024;
 
 pub fn decode(bytes: &[u8]) -> Result<(String, UniversalSchematic)> {
     let limits = DecodeLimits {
         max_input_bytes: 16 * 1024 * 1024,
         max_decompressed_bytes: 64 * 1024 * 1024,
-        max_dimension: 1024,
-        max_volume: 4 * 1024 * 1024,
+        max_dimension: MAX_HORIZONTAL_AXIS,
+        max_volume: MAX_VOLUME,
         max_regions: 128,
         max_palette_entries: 16384,
         max_entities: 4096,
@@ -400,22 +402,30 @@ fn validate_piston_heads(blocks: &[Block]) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn occupied_bounds(blocks: &[Block]) -> Result<(Pos, [u64; 3])> {
+    let (first, rest) = blocks.split_first().context("empty machine")?;
+    let mut min = first.pos.components();
+    let mut max = min;
+    for block in rest {
+        for (axis, coordinate) in block.pos.components().into_iter().enumerate() {
+            min[axis] = min[axis].min(coordinate);
+            max[axis] = max[axis].max(coordinate);
+        }
+    }
+    let dimensions = std::array::from_fn(|axis| u64::from(max[axis].abs_diff(min[axis])) + 1);
+    Ok((Pos::new(min[0], min[1], min[2]), dimensions))
+}
+
 pub fn rebase(blocks: &mut [Block]) -> Result<[u32; 3]> {
-    ensure!(!blocks.is_empty(), "empty machine");
-    let min = Pos::new(
-        blocks.iter().map(|b| b.pos.x).min().unwrap(),
-        blocks.iter().map(|b| b.pos.y).min().unwrap(),
-        blocks.iter().map(|b| b.pos.z).min().unwrap(),
-    );
-    let max = Pos::new(
-        blocks.iter().map(|b| b.pos.x).max().unwrap(),
-        blocks.iter().map(|b| b.pos.y).max().unwrap(),
-        blocks.iter().map(|b| b.pos.z).max().unwrap(),
-    );
-    let dimensions = [max.x - min.x + 1, max.y - min.y + 1, max.z - min.z + 1];
+    let (min, dimensions) = occupied_bounds(blocks)?;
+    let [width, height, length] = dimensions;
     ensure!(
-        dimensions.iter().all(|&v| v <= MAX_AXIS),
-        "machine exceeds maximum occupied axis length {MAX_AXIS}"
+        width.max(length) <= MAX_HORIZONTAL_AXIS as u64,
+        "machine exceeds maximum occupied horizontal axis length {MAX_HORIZONTAL_AXIS}"
+    );
+    ensure!(
+        height <= MAX_HEIGHT as u64,
+        "machine exceeds maximum occupied height {MAX_HEIGHT}"
     );
     for b in blocks.iter_mut() {
         b.pos = Pos::new(b.pos.x - min.x, b.pos.y - min.y, b.pos.z - min.z);

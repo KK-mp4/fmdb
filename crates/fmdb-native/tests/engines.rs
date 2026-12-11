@@ -79,9 +79,9 @@ fn every_engine_reproduces_a_1_8_slime_flying_machine() -> Result<()> {
 }
 
 #[test]
-fn dryhb_1_8_fits_the_catalog_block_limit_with_sentinels() -> Result<()> {
+fn engines_fit_the_catalog_block_limit() -> Result<()> {
     let trigger = Pos::new(0, 0, 0);
-    let mut blocks: Vec<_> = (0..16_384)
+    let mut blocks: Vec<_> = (0..schematic::MAX_BLOCKS as i32)
         .map(|i| Block {
             pos: Pos::new(i % 32, i / 1024, i / 32 % 32),
             name: "minecraft:stone".into(),
@@ -89,15 +89,28 @@ fn dryhb_1_8_fits_the_catalog_block_limit_with_sentinels() -> Result<()> {
         })
         .collect();
     blocks[0].name = "minecraft:piston".into();
-    let engine = Engine::Mc18CoreTnt;
-    assert_eq!(engine.trial(&blocks, trigger, 1, false)?.status, 0);
+    for engine in Engine::ALL {
+        let result = engine.trial(&blocks, trigger, 1, false)?;
+        assert_eq!(result.status, 0, "{engine}: {result:?}");
+    }
+    let mut source = schematic::to_schematic(&blocks, "block limit");
+    assert_eq!(schematic::extract(&source)?.len(), schematic::MAX_BLOCKS);
 
     blocks.push(Block {
         pos: Pos::new(32, 0, 0),
         ..blocks[1].clone()
     });
-    let error = engine.trial(&blocks, trigger, 1, false).unwrap_err();
-    assert!(format!("{error:#}").contains("too many input blocks"));
+    for engine in [Engine::Mc18CoreTnt, Engine::Mc112CoreTnt] {
+        let error = engine.trial(&blocks, trigger, 1, false).unwrap_err();
+        assert!(format!("{error:#}").contains("too many input blocks"));
+    }
+    let error = Engine::Upstream
+        .trial(&blocks, trigger, 1, false)
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("invalid block count"));
+    source.set_block(32, 0, 0, &nucleation::BlockState::new("minecraft:stone"));
+    let error = schematic::extract(&source).unwrap_err();
+    assert!(format!("{error:#}").contains("occupied block limit exceeded (32768)"));
     Ok(())
 }
 

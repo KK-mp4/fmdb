@@ -1,0 +1,18 @@
+{
+  "source_url": "https://youtu.be/Dtv4GT1n06E",
+  "creation_date": "2021-12-04 21:15:00+03:00",
+  "designers": [
+    {
+      "youtube_username": "myreneario7216"
+    }
+  ],
+  "starting_sequence": [
+    { "tick": 0, "action": "update", "pos": [35, 10, 24] },
+    { "tick": 36, "action": "update", "pos": [35, 9, 27] },
+    { "tick": 72, "action": "update", "pos": [36, 9, 31] },
+    { "tick": 108, "action": "update", "pos": [36, 8, 34] },
+    { "tick": 144, "action": "update", "pos": [36, 7, 38] },
+    { "tick": 180, "action": "update", "pos": [36, 6, 41] },
+    { "tick": 216, "action": "update", "pos": [36, 5, 45] }
+  ]
+}

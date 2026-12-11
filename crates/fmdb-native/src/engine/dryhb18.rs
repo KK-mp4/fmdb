@@ -15,7 +15,10 @@
 //! B x y z <block> [props] [| TE] a non-air block (and its tile entity) inside the trace window
 //! L x y z <tile entity>          tickable tile entity
 //! K x y z <block> <time> <prio>  pending scheduled tick; <time> is ABSOLUTE world time
+//! Q x y z <block> <id> <param>  queued block event in dispatch order
 //! E ...                          entity (positions and motion as exact double bits)
+//! R ...                          entity runtime flags and section-entry rank
+//! D <type> <six double bits>     mutable collision bounds that differ from tick 0
 //! P <n>                          (fmdb's driver only) before a `T` line: the most blocks one piston move carried in that tick
 //! ABORT 253|254 at tick N ...    253 = out of scope for the engine, 254 = box or capacity overflow
 //! ```
@@ -61,6 +64,9 @@ fn umcases_program() -> Result<std::sync::Arc<tempfile::TempDir>> {
 
 #[cfg(test)]
 mod helper_tests {
+    use super::analyse_after_startup;
+    use fmdb_core::Pos;
+
     #[test]
     fn bundled_helper_is_shared_and_cleaned_up() {
         let first = super::umcases_program().unwrap();
@@ -78,6 +84,38 @@ mod helper_tests {
         assert!(path.exists());
         drop(second);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn cycle_snapshots_preserve_queued_event_order_and_collision_bounds() -> anyhow::Result<()> {
+        let snapshot = |tick, x, reverse, height| {
+            let mut events = [
+                format!("Q {x} 0 0 8 0 5\n"),
+                format!("Q {} 0 0 8 1 4\n", x + 1),
+            ];
+            if reverse {
+                events.reverse();
+            }
+            format!(
+                "T {tick}\nB {x} 0 0 sandstone\n{}D 12 0 0 0 3ff0000000000000 {height} 3ff0000000000000\n",
+                events.concat()
+            )
+        };
+        let full_height = "3ff0000000000000";
+        let first = snapshot(0, 0, false, full_height);
+        let sentinels = [(999, 999, 999); 2];
+        for different in [
+            snapshot(1, 1, true, full_height),
+            snapshot(1, 1, false, "3fe0000000000000"),
+        ] {
+            let trace = first.clone() + &different;
+            assert!(analyse_after_startup(&trace, &sentinels, None, 0)?.is_none());
+            let repeat = trace + &snapshot(2, 2, false, full_height);
+            let cycle = analyse_after_startup(&repeat, &sentinels, None, 0)?.unwrap();
+            assert_eq!((cycle.start, cycle.period), (0, 2));
+            assert_eq!(cycle.shift, Pos::new(2, 0, 0));
+        }
+        Ok(())
     }
 }
 
@@ -451,18 +489,20 @@ fn analyse_after_startup(
     let mut ticks: Vec<(Pos, Vec<String>)> = Vec::new(); // (origin, normalized lines)
     let mut bodies: Vec<Vec<String>> = Vec::new(); // sorted body items per tick, see `body_item`
     let mut cur: Vec<(char, [i32; 3], &str)> = Vec::new();
-    let mut entity_lines: Vec<&str> = Vec::new();
+    let mut state_lines: Vec<&str> = Vec::new();
     let mut flush = |cur: &mut Vec<(char, [i32; 3], &str)>,
-                     entity_lines: &mut Vec<&str>,
+                     state_lines: &mut Vec<&str>,
                      ticks: &mut Vec<(Pos, Vec<String>)>|
      -> Result<()> {
         let now = ticks.len() as i64;
         let o = cur
             .iter()
             .filter(|c| c.0 == 'B')
-            .fold([i32::MAX; 3], |m, c| {
-                [m[0].min(c.1[0]), m[1].min(c.1[1]), m[2].min(c.1[2])]
-            });
+            .map(|c| c.1)
+            .reduce(|a, b| std::array::from_fn(|axis| a[axis].min(b[axis])))
+            .unwrap_or([0; 3]);
+        // The driver emits blocks in coordinate order. Preserve the dispatch
+        // order of scheduled ticks, queued events and tickable tile entities.
         let mut lines: Vec<String> = cur
             .iter()
             .map(|(k, p, rest)| {
@@ -475,15 +515,14 @@ fn analyse_after_startup(
                 )
             })
             .collect();
-        lines.sort();
         // Entity order affects collision and inventory updates. Retain it, and compare
         // positions relative to the block origin using their exact IEEE-754 bits.
-        for line in entity_lines.drain(..) {
-            if line.starts_with("R ") {
+        for line in state_lines.drain(..) {
+            let Some(entity) = line.strip_prefix("E ") else {
                 lines.push(line.into());
                 continue;
-            }
-            let mut fields: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
+            };
+            let mut fields: Vec<String> = entity.split_whitespace().map(str::to_owned).collect();
             ensure!(fields.len() >= 7, "short entity trace line");
             for axis in 0..3 {
                 let bits = u64::from_str_radix(&fields[axis + 1], 16)?;
@@ -516,13 +555,13 @@ fn analyse_after_startup(
         match head {
             "T" => {
                 if started {
-                    flush(&mut cur, &mut entity_lines, &mut ticks)?;
+                    flush(&mut cur, &mut state_lines, &mut ticks)?;
                 }
                 started = true;
                 pushes.push(std::mem::take(&mut pending_push));
             }
             "P" => pending_push = rest.trim().parse()?,
-            "B" | "K" | "L" => {
+            "B" | "K" | "L" | "Q" => {
                 let mut it = rest.splitn(4, ' ');
                 let mut c = [0i32; 3];
                 for v in &mut c {
@@ -534,8 +573,7 @@ fn analyse_after_startup(
                 }
                 cur.push((head.chars().next().unwrap(), c, tail));
             }
-            "E" => entity_lines.push(rest),
-            "R" => entity_lines.push(line),
+            "E" | "R" | "D" => state_lines.push(line),
             "ABORT" => {
                 aborted = Some(line);
                 // the abort replaces the next tick's dump, so the lines read so far are a complete tick
@@ -545,7 +583,7 @@ fn analyse_after_startup(
         }
     }
     if started {
-        flush(&mut cur, &mut entity_lines, &mut ticks)?;
+        flush(&mut cur, &mut state_lines, &mut ticks)?;
     }
     let mut seen: HashMap<&[String], usize> = HashMap::new();
     for (t, (_, lines)) in ticks.iter().enumerate() {

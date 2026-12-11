@@ -53,8 +53,8 @@ static void fmdb_ent_init(St *s) {
 }
 #define entInit(s) fmdb_ent_init(s)
 
-/* Include runtime flags and section-entry order absent from the upstream text dump. */
-static void fmdb_ent_dump(St *s) {
+/* Add the state the upstream trace omits but the next tick can read. */
+static void fmdb_dump_runtime_state(St *s) {
     entDump(s);
     for (int i = 0; i < s->nent; i++) {
         Ent *e = &s->ents[i];
@@ -62,8 +62,31 @@ static void fmdb_ent_dump(St *s) {
         for (int j = 0; j < s->nent; j++) rank += s->ents[j].seq < e->seq;
         printf("R %d %d %d %d %d %d %d\n", i, rank, e->cH, e->cV, e->added, e->hurt, e->dontSet);
     }
+
+    /* At tick boundaries only the active buffer can contain events. Keep its order. */
+    for (int i = 0; i < s->nev[s->evCur]; i++) {
+        const BEv *e = &s->ev[s->evCur][i];
+        P3 p = toP3(s, e->pos);
+        printf("Q %d %d %d %u %u %u\n", p.x, p.y, p.z,
+               (unsigned)e->blk, (unsigned)e->id, (unsigned)e->param);
+    }
+
+    /* Bounds are block-local. Emit exact values for types that differ from tick 0. */
+    static AABB initial_bounds[NTYPES];
+    if (s->totalTime == 0) memcpy(initial_bounds, s->blkBounds, sizeof initial_bounds);
+    for (int i = 0; i < NTYPES; i++) {
+        const AABB *b = &s->blkBounds[i];
+        if (!memcmp(b, &initial_bounds[i], sizeof *b)) continue;
+        char bits[6][24];
+        for (int axis = 0; axis < 3; axis++) {
+            hexd(b->lo[axis], bits[axis]);
+            hexd(b->hi[axis], bits[axis + 3]);
+        }
+        printf("D %d %s %s %s %s %s %s\n", i,
+               bits[0], bits[1], bits[2], bits[3], bits[4], bits[5]);
+    }
 }
-#define entDump(s) fmdb_ent_dump(s)
+#define entDump(s) fmdb_dump_runtime_state(s)
 
 static void fmdb_send_events_counting(St *s, int *most) {
     while (s->nev[s->evCur] > 0) {   /* sendQueuedBlockEvents, with a count after every event */

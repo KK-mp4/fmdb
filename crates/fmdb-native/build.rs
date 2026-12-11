@@ -93,11 +93,22 @@ fn dryhb_build(root: &std::path::Path, name: &str) -> cc::Build {
     // Compile patched copies; the pinned upstream files remain unchanged.
     let source = PathBuf::from(env::var("OUT_DIR").unwrap()).join(name);
     fs::create_dir_all(source.join("engine")).unwrap();
-    fs::copy(
-        engine.join("upstream/drv_cases.c"),
-        source.join("drv_cases.c"),
-    )
-    .unwrap();
+    let driver = engine.join("upstream/drv_cases.c");
+    let driver_copy = source.join("drv_cases.c");
+    if name == "dryhb-1.8.9" {
+        let original = fs::read_to_string(&driver).unwrap().replace("\r\n", "\n");
+        let capacity_patch =
+            fs::read_to_string(engine.join("adapter/driver-capacity.patch")).unwrap();
+        let capacity_patch = diffy::Patch::from_str(&capacity_patch).expect("valid driver patch");
+        fs::write(
+            driver_copy,
+            diffy::apply(&original, &capacity_patch)
+                .expect("driver capacity patch no longer applies; review upstream changes"),
+        )
+        .unwrap();
+    } else {
+        fs::copy(driver, driver_copy).unwrap();
+    }
     let patch = fs::read_to_string(engine.join("adapter/ignore-anvil-damage.patch")).unwrap();
     let patch = diffy::Patch::from_str(&patch).expect("valid anvil-damage adapter patch");
     for entry in fs::read_dir(engine.join("upstream/engine")).unwrap() {

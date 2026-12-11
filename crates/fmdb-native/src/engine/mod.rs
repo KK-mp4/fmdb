@@ -160,6 +160,9 @@ impl Engine {
                 include_bytes!("dryhb18.rs"),
                 include_bytes!("../../../../vendor/engines/dryhb-1.8.9/adapter/adapter.c"),
                 include_bytes!(
+                    "../../../../vendor/engines/dryhb-1.8.9/adapter/driver-capacity.patch"
+                ),
+                include_bytes!(
                     "../../../../vendor/engines/dryhb-1.8.9/adapter/ignore-anvil-damage.patch"
                 ),
                 include_bytes!("../../../../vendor/engines/dryhb-1.8.9/upstream/drv_cases.c"),

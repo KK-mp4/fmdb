@@ -79,6 +79,29 @@ fn every_engine_reproduces_a_1_8_slime_flying_machine() -> Result<()> {
 }
 
 #[test]
+fn dryhb_1_8_fits_the_catalog_block_limit_with_sentinels() -> Result<()> {
+    let trigger = Pos::new(0, 0, 0);
+    let mut blocks: Vec<_> = (0..16_384)
+        .map(|i| Block {
+            pos: Pos::new(i % 32, i / 1024, i / 32 % 32),
+            name: "minecraft:stone".into(),
+            properties: Default::default(),
+        })
+        .collect();
+    blocks[0].name = "minecraft:piston".into();
+    let engine = Engine::Mc18CoreTnt;
+    assert_eq!(engine.trial(&blocks, trigger, 1, false)?.status, 0);
+
+    blocks.push(Block {
+        pos: Pos::new(32, 0, 0),
+        ..blocks[1].clone()
+    });
+    let error = engine.trial(&blocks, trigger, 1, false).unwrap_err();
+    assert!(format!("{error:#}").contains("too many input blocks"));
+    Ok(())
+}
+
+#[test]
 fn activation_measurements_are_repeatable_and_failures_are_diagnostics() -> Result<()> {
     let blocks = sample()?;
     for engine in observer_engines() {

@@ -146,13 +146,19 @@ function filterPanel() {
   const preset = (name: string, example: string) =>
     button(name, () => { filter = example; input.value = filter; apply(); }, 'subtle');
   for (const [name, example] of [
-    ['Slimeless', '{ block_palette: { none: { block: { eq: "minecraft:slime_block" } } } }'],
+    ['Slimeless', '{ block_palette: { none: { block: { in: ["minecraft:slime_block", "minecraft:honey_block"] } } } }'],
     ['Push-only', '{ block_palette: { none: { block: { eq: "minecraft:sticky_piston" } } } }'],
+    ['Slimeball-less', '{ block_palette: { none: { block: { in: ["minecraft:sticky_piston", "minecraft:slime_block"] } } } }'],
+    ['Unidirectional', '{ direction_count: { eq: 1 } }'],
+    ['Bidirectional', '{ direction_count: { eq: 2 } }'],
     ['What?', '{ movement_mode_count: { ne_field: "direction_count" } }'],
-    ['Sunlight transparent', `{ block_palette: { none: { block: { in: [
+    ['Sunlight transparent', `{
+      assumed_mcje_version_support: { in: ["Beta 1.7+", "1.5+", "1.8+", "1.11+", "1.12+"] },
+      block_palette: { none: { block: { in: [
       "minecraft:redstone_block", "minecraft:observer", "minecraft:redstone_lamp",
       "minecraft:note_block", "minecraft:stone", "minecraft:obsidian",
-      "minecraft:bedrock", "minecraft:cyan_glazed_terracotta"
+      "minecraft:bedrock", "minecraft:cyan_glazed_terracotta", "minecraft:sand",
+      "minecraft:sandstone", "minecraft:cyan_terracotta"
     ] } } } }`],
   ]) actions.append(preset(name, example));
   const versions = el('div', 'actions');

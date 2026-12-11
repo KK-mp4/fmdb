@@ -132,23 +132,60 @@ test('filter presets use the normalized block palette', async ({ page, request }
     ['sticky_piston', 'slime_block'],
     ['piston', 'glass'],
     ['sticky_piston', 'cyan_glazed_terracotta'],
+    ['piston', 'honey_block'],
+    ['piston', 'sand'],
+    ['piston', 'sandstone'],
+    ['piston', 'cyan_terracotta'],
+    ['piston', 'obsidian'],
+    ['piston', 'bedrock'],
+    ['glass'],
+    ['slime_block'],
+    ['honey_block'],
   ];
   const machines = palettes.map((blocks, index) => ({
     ...catalog.machines[0],
     id: index + 1,
+    assumed_mcje_version_support: '1.12+',
     block_palette: blocks.map(block => ({ block: `minecraft:${block}`, count: 1 })),
   }));
   await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
   await page.goto('/');
   for (const [name, ids] of [
-    ['Slimeless', [1, 3, 4, 5, 6, 7, 9, 10]],
-    ['Push-only', [2, 9]],
-    ['Sunlight transparent', [1, 2, 8, 9]],
+    ['Slimeless', [1, 3, 4, 5, 6, 7, 9, 10, 12, 13, 14, 15, 16, 17]],
+    ['Push-only', [2, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19]],
+    ['Slimeball-less', [9, 11, 12, 13, 14, 15, 16, 17, 19]],
+    ['Sunlight transparent', [1, 2, 8, 9, 11, 17, 18, 19]],
   ] as const) {
     await page.getByRole('button', { name, exact: true }).click();
     await expect(page.locator('.machine-card .eyebrow')).toHaveText(ids.map(id => `FM / ${String(id).padStart(4, '0')}`));
   }
   await expect(page.getByRole('button', { name: 'Fast engines' })).toHaveCount(0);
+});
+
+test('sunlight transparency only includes known version support through 1.12', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const versions = ['Beta 1.7+', '1.5+', '1.8+', '1.11+', '1.12+', '1.13+', '1.15+', null];
+  const machines = versions.map((version, index) => ({
+    ...catalog.machines[0], id: index + 1, assumed_mcje_version_support: version,
+    block_palette: [{ block: 'minecraft:glass', count: 1 }],
+  }));
+  await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Sunlight transparent', exact: true }).click();
+  await expect(page.locator('.machine-card .eyebrow')).toHaveText([1, 2, 3, 4, 5].map(id => `FM / 000${id}`));
+});
+
+test('directionality presets use direction counts even when movement mode counts differ', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const machines = [1, 2, 3, 0].map((directions, index) => ({
+    ...catalog.machines[0], id: index + 1, direction_count: directions, movement_mode_count: directions + 1,
+  }));
+  await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
+  await page.goto('/');
+  for (const [name, id] of [['Unidirectional', 1], ['Bidirectional', 2]] as const) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await expect(page.locator('.machine-card .eyebrow')).toHaveText([`FM / 000${id}`]);
+  }
 });
 
 test('the What? preset finds different counts and the details show known values', async ({ page, request }) => {
@@ -548,6 +585,15 @@ test('timeline interleaves milestones and dated machines, with working thumbnail
   await expect(page.locator('time[datetime="2009-05-13T17:36Z"]')).toContainText('17:36 UTC');
   await expect(page.locator('time[datetime="2011-03-27T23:49:36Z"]')).toContainText('23:49:36 UTC');
   await expect(page.locator('time[datetime="2011-04-19"]')).toHaveText('Apr 19');
+  for (const [title, date, url] of [
+    ['Slimestone Tech Archive', '2020-10-26T18:48:41Z', 'https://discord.gg/njpAkGb5tc'],
+    ['Slimeless Tech Hub', '2024-08-11T08:52:19Z', 'https://discord.gg/D6xSnEQYgu'],
+  ]) {
+    const entry = page.locator('.timeline-entry').filter({ has: page.getByRole('heading', { name: `${title} Discord server is created`, exact: true }) });
+    await expect(entry.locator('time')).toHaveAttribute('datetime', date);
+    await expect(entry.getByRole('link')).toHaveAttribute('href', url);
+    await expect(page.locator('.site-footer').getByRole('link', { name: `${title} Discord`, exact: true })).toHaveAttribute('href', url);
+  }
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 
   const machine = datedMachines[0];

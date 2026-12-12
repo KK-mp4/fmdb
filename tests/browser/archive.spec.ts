@@ -197,7 +197,7 @@ test('the What? preset finds different counts and the details show known values'
     ...vertical,
     direction_count: 1,
     movement_mode_count: 2,
-    movement_modes: [mode, { ...mode, cycle_gt: mode.cycle_gt + 2 }],
+    movement_modes: [mode, { ...mode, cycle_gt: Number(mode.cycle_gt) + 2 }],
     creation_date: null,
     source_data_version: null,
     assumed_mcje_version_support: null,
@@ -259,7 +259,7 @@ test('verification distinguishes skipped engines from failed checks', async ({ p
 
 test('assumed MCJE version presets include labels up to the selected version', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
-  const versions: AssumedMcjeVersionSupport[] = ['Beta 1.7+', '1.5+', '1.8+', '1.11+', '1.12+', '1.13+', '1.15+'];
+  const versions: AssumedMcjeVersionSupport[] = ['Beta 1.7+', '1.5+', '1.8+', '1.11+', '1.12+', '1.13+', '1.15+', '1.20.3+'];
   const machines = versions.map((version, i) => ({
     ...catalog.machines[0],
     id: i + 1,
@@ -275,6 +275,26 @@ test('assumed MCJE version presets include labels up to the selected version', a
       machines.slice(0, i + 1).map(machine => `FM / 000${machine.id}`),
     );
   }
+});
+
+test('speed sorting distinguishes long cycles one tick apart', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const machine = catalog.machines[0];
+  const mode = { x: 0, y: 0, z: 328, transformation_mask: 1 };
+  const cycle = 10n ** 139n;
+  const machines = [
+    { ...machine, id: 1, movement_modes: [{ ...mode, cycle_gt: String(cycle + 1n) }] },
+    { ...machine, id: 2, movement_modes: [{ ...mode, cycle_gt: String(cycle) }] },
+    { ...machine, id: 3, movement_modes: [{ ...mode, cycle_gt: 20 }] },
+  ];
+  await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
+  await page.goto('/');
+  const sort = page.getByRole('combobox', { name: 'Sort by' });
+  const cards = page.locator('.machine-card .eyebrow');
+  await sort.selectOption('speed-desc');
+  await expect(cards).toHaveText(['FM / 0003', 'FM / 0002', 'FM / 0001']);
+  await sort.selectOption('speed-asc');
+  await expect(cards).toHaveText(['FM / 0001', 'FM / 0002', 'FM / 0003']);
 });
 
 test('catalog sorting uses creation dates, block counts, and fastest movement modes', async ({ page, request }) => {
@@ -502,6 +522,28 @@ test('Pareto frontier compares machine metrics, groups ties, and supports zoom a
   expect(mobileChart.y).toBeGreaterThan(mobileControls.y + mobileControls.height);
   expect(mobileChart.width).toBe(390);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
+test('Pareto frontier applies the cycle limit on all axes', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const machine = catalog.machines[0];
+  const mode = (cycle_gt: number | string, x = 1) => ({ x, y: 0, z: 0, cycle_gt, transformation_mask: 1 });
+  const machines = [
+    { ...machine, id: 101, name: 'At the limit', block_count: 8, movement_modes: [mode(2048), mode(2049, 2049)] },
+    { ...machine, id: 102, name: 'Short cycle', block_count: 10, movement_modes: [mode(20)] },
+    { ...machine, id: 103, name: 'Over the limit', block_count: 7, movement_modes: [mode(2049)] },
+    { ...machine, id: 104, name: 'Long cycle', block_count: 300000, movement_modes: [mode('1000000000000000000000000000000')] },
+  ];
+  await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
+  await page.goto('/?page=pareto');
+  const points = page.getByRole('group', { name: 'Machine scatterplot' }).getByRole('button');
+  await expect(points).toHaveCount(2);
+  await expect(page.getByRole('button', { name: /^At the limit ·/ })).toHaveAccessibleName(/Speed \(blocks\/s\) 0\.01 ·/);
+  await expect(page.locator('#pareto-count')).toHaveText('2 plotted · 2 on the frontier · 2 over 2,048 gt/cycle');
+
+  await page.getByLabel('Horizontal axis').selectOption('volume');
+  await expect(points).toHaveCount(2);
+  await expect(page.locator('#pareto-count')).toContainText('2 over 2,048 gt/cycle');
 });
 
 test('models page lists the engines, compares the selected ones and tabulates catalog results', async ({ page, request }) => {

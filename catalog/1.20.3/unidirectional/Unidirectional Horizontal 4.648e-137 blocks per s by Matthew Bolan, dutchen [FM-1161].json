@@ -1,0 +1,22 @@
+{
+  "source_url": "https://discord.com/channels/770358260905148416/1447266758791663657/1571619099987939368",
+  "creation_date": "2026-11-15T23:13:00+03:00",
+  "designers": [
+    { "dc_username": "admiral_stapler" },
+    { "dc_username": "dutchen" }
+  ],
+  "manual_stats": {
+    "assumed_mcje_version_support": "1.20.3+",
+    "movement_modes": [
+      {
+        "x": 0,
+        "y": 0,
+        "z": 328,
+        "cycle_gt": "141150684488501132421447675776550718573944486058058567061001601009183395885309243393721758871329677154597610738672146788646599392383539480000",
+        "transformation_mask": 584400799761,
+        "pinhole_size": null,
+        "minimal_push_limit": 1
+      }
+    ]
+  }
+}

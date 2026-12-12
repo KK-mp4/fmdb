@@ -22,13 +22,14 @@ struct SiteCatalog<'a> {
     models: Vec<serde_json::Value>,
 }
 
-pub fn render_thumbnail(viewer: &[u8]) -> Result<Vec<u8>> {
+pub fn render_thumbnail(viewer: &[u8], block_count: usize) -> Result<Vec<u8>> {
     let temp = tempfile::tempdir()?;
     let input = temp.path().join("machine.litematic");
     let output = temp.path().join("thumbnail.webp");
     std::fs::write(&input, viewer)?;
     let status=Command::new("node").arg(crate::project_root().join("scripts/render.mjs"))
-        .arg("--input").arg(&input).arg("--output").arg(&output).current_dir(crate::project_root())
+        .arg("--input").arg(&input).arg("--output").arg(&output)
+        .arg("--block-count").arg(block_count.to_string()).current_dir(crate::project_root())
         .output().context("launch thumbnail worker (run pnpm install, pnpm assets, and pnpm exec playwright install chromium)")?;
     ensure!(
         status.status.success(),

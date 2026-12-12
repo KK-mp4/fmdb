@@ -5,7 +5,8 @@ Object.assign(window, {
     const response = await fetch('/__fmdb_input');
     if (!response.ok) throw new Error('Thumbnail input unavailable');
     const canvas = document.querySelector<HTMLCanvasElement>('#render-canvas')!;
-    const renderer = await createViewer(canvas, await response.arrayBuffer(), false);
+    const blockCount = Number(response.headers.get('X-FMDB-Block-Count'));
+    const renderer = await createViewer(canvas, await response.arrayBuffer(), false, blockCount);
     renderer.renderManager?.render();
     const check = document.createElement('canvas'); check.width = 640; check.height = 480;
     const context = check.getContext('2d')!; context.drawImage(canvas, 0, 0);

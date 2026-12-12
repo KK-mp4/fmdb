@@ -9,6 +9,7 @@ const args = process.argv.slice(2);
 const value = name => args[args.indexOf(name) + 1];
 if (!args.includes('--input') || !args.includes('--output')) throw new Error('Usage: node scripts/render.mjs --input <litematic> --output <webp>');
 const input = await readFile(resolve(value('--input')));
+const blockCount = args.includes('--block-count') ? value('--block-count') : '0';
 let server;
 let browser;
 try {
@@ -19,7 +20,9 @@ try {
     plugins: [{ name: 'fmdb-thumbnail-input', configureServer(server) {
       server.middlewares.use((request, response, next) => {
         if (request.url !== '/__fmdb_input') return next();
-        response.setHeader('Content-Type', 'application/octet-stream'); response.end(input);
+        response.setHeader('Content-Type', 'application/octet-stream');
+        response.setHeader('X-FMDB-Block-Count', blockCount);
+        response.end(input);
       });
     } }],
   });

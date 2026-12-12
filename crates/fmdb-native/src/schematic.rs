@@ -11,18 +11,28 @@ use std::collections::BTreeMap;
 const MAX_HORIZONTAL_AXIS: usize = 1024;
 const MAX_HEIGHT: usize = 256;
 pub(crate) const MAX_VOLUME: usize = 4 * 1024 * 1024;
+pub(crate) const MAX_ARCHIVE_VOLUME: usize = 8 * 1024 * 1024;
+const MAX_ARCHIVE_BLOCKS: usize = 1 << 19;
 
 pub fn decode(bytes: &[u8]) -> Result<(String, UniversalSchematic)> {
+    decode_with_volume(bytes, MAX_VOLUME)
+}
+
+pub(crate) fn decode_archive(bytes: &[u8]) -> Result<(String, UniversalSchematic)> {
+    decode_with_volume(bytes, MAX_ARCHIVE_VOLUME)
+}
+
+fn decode_with_volume(bytes: &[u8], max_volume: usize) -> Result<(String, UniversalSchematic)> {
     let limits = DecodeLimits {
         max_input_bytes: 16 * 1024 * 1024,
         max_decompressed_bytes: 64 * 1024 * 1024,
         max_dimension: MAX_HORIZONTAL_AXIS,
-        max_volume: MAX_VOLUME,
+        max_volume,
         max_regions: 128,
         max_palette_entries: 16384,
         max_entities: 4096,
         max_block_entities: 16384,
-        max_nbt_collection_items: 4 * 1024 * 1024,
+        max_nbt_collection_items: max_volume,
         max_nbt_nodes: 4 * 1024 * 1024,
         ..DecodeLimits::default()
     };
@@ -148,6 +158,14 @@ fn decode_classic_exact(bytes: &[u8], limits: &DecodeLimits) -> Result<Universal
 /// Extract occupied global cells before merging. Conflicting regions are an
 /// input error even when passive-material replacement would hide the conflict.
 pub fn extract(schematic: &UniversalSchematic) -> Result<Vec<Block>> {
+    extract_with_limit(schematic, MAX_BLOCKS)
+}
+
+pub(crate) fn extract_archive(schematic: &UniversalSchematic) -> Result<Vec<Block>> {
+    extract_with_limit(schematic, MAX_ARCHIVE_BLOCKS)
+}
+
+fn extract_with_limit(schematic: &UniversalSchematic, max_blocks: usize) -> Result<Vec<Block>> {
     let mut cells = BTreeMap::<Pos, Block>::new();
     for region in schematic.get_all_regions().values() {
         ensure!(
@@ -180,8 +198,8 @@ pub fn extract(schematic: &UniversalSchematic) -> Result<Vec<Block>> {
                 );
             }
             ensure!(
-                cells.len() <= MAX_BLOCKS,
-                "occupied block limit exceeded ({MAX_BLOCKS})"
+                cells.len() <= max_blocks,
+                "occupied block limit exceeded ({max_blocks})"
             );
         }
     }
@@ -192,6 +210,12 @@ pub fn extract(schematic: &UniversalSchematic) -> Result<Vec<Block>> {
 fn is_glazed_terracotta(name: &str) -> bool {
     name.starts_with("minecraft:")
         && name.ends_with("_glazed_terracotta")
+        && blockpedia::get_block(name).is_some()
+}
+
+pub(crate) fn is_copper_bulb(name: &str) -> bool {
+    name.starts_with("minecraft:")
+        && name.ends_with("copper_bulb")
         && blockpedia::get_block(name).is_some()
 }
 
@@ -208,6 +232,7 @@ pub(crate) fn assumed_mcje_version_support(blocks: &[Block]) -> AssumedMcjeVersi
             | "minecraft:cobblestone_wall"
             | "minecraft:mossy_cobblestone_wall" => V1_13,
             "minecraft:honey_block" => V1_15,
+            name if is_copper_bulb(name) => V1_20_3,
             _ => Beta1_7,
         })
         .max()
@@ -283,6 +308,7 @@ pub fn normalize(mut block: Block) -> Result<Block> {
         "barrier",
     ]
     .contains(&short.as_str())
+        && !is_copper_bulb(&block.name)
     {
         let facts = blockpedia::get_block(&block.name)
             .ok_or_else(|| anyhow!("unknown vanilla block {}", block.name))?;
@@ -346,7 +372,7 @@ pub fn normalize(mut block: Block) -> Result<Block> {
 }
 
 pub fn normalized_blocks(schematic: &UniversalSchematic) -> Result<Vec<Block>> {
-    normalize_blocks(extract(schematic)?)
+    normalize_blocks(extract_archive(schematic)?)
 }
 
 pub(crate) fn normalize_blocks(blocks: Vec<Block>) -> Result<Vec<Block>> {

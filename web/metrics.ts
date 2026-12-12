@@ -1,7 +1,24 @@
 import type { Machine, MovementMode } from './types';
 
-export const speed = (mode: MovementMode) => 20 * (Math.abs(mode.x) + Math.abs(mode.y) + Math.abs(mode.z)) / mode.cycle_gt;
+const distance = (mode: MovementMode) => Math.abs(mode.x) + Math.abs(mode.y) + Math.abs(mode.z);
+export const speed = (mode: MovementMode) => 20 * distance(mode) / Number(mode.cycle_gt);
 
-export const fastestSpeed = (machine: Machine) => machine.movement_modes.length
-  ? Math.max(...machine.movement_modes.map(speed))
+export const fastestSpeed = (modes: MovementMode[]) => modes.length
+  ? Math.max(...modes.map(speed))
   : null;
+
+function compareModeSpeed(a: MovementMode, b: MovementMode) {
+  const left = BigInt(distance(a)) * BigInt(b.cycle_gt);
+  const right = BigInt(distance(b)) * BigInt(a.cycle_gt);
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+export function compareMachineSpeed(a: Machine, b: Machine, direction: 1 | -1) {
+  const fastestMode = (machine: Machine) => machine.movement_modes.reduce<MovementMode | undefined>(
+    (best, mode) => !best || compareModeSpeed(mode, best) > 0 ? mode : best, undefined,
+  );
+  const left = fastestMode(a);
+  const right = fastestMode(b);
+  if (!left || !right) return Number(!left) - Number(!right);
+  return direction * compareModeSpeed(left, right);
+}

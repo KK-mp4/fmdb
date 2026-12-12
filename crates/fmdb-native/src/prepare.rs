@@ -46,7 +46,11 @@ pub(crate) fn prepare_machine(
         .and_then(|x| x.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    let (detected, mut input) = schematic::decode(&original)?;
+    let (detected, mut input) = if metadata.manual_stats.is_some() {
+        schematic::decode_archive(&original)?
+    } else {
+        schematic::decode(&original)?
+    };
     let source_data_version = if detected == "classic_schematic" {
         None
     } else {
@@ -56,19 +60,23 @@ pub(crate) fn prepare_machine(
             .or(input.metadata.mc_version)
     };
     input.convert_to_canonical();
-    let source_blocks = schematic::extract(&input)?;
-    let assumed_mcje_version_support = schematic::assumed_mcje_version_support(&source_blocks);
+    let source_blocks = if metadata.manual_stats.is_some() {
+        schematic::extract_archive(&input)?
+    } else {
+        schematic::extract(&input)?
+    };
+    let assumed_mcje_version_support = metadata
+        .manual_stats
+        .as_ref()
+        .map(|stats| stats.assumed_mcje_version_support)
+        .unwrap_or_else(|| schematic::assumed_mcje_version_support(&source_blocks));
     let mut entities = crate::entities::extract(&input)?;
     let engine = crate::engine::Engine::for_machine(
         assumed_mcje_version_support,
         &source_blocks,
         !entities.is_empty(),
     );
-    let origin = fmdb_core::Pos::new(
-        source_blocks.iter().map(|b| b.pos.x).min().unwrap(),
-        source_blocks.iter().map(|b| b.pos.y).min().unwrap(),
-        source_blocks.iter().map(|b| b.pos.z).min().unwrap(),
-    );
+    let (origin, _) = schematic::occupied_bounds(&source_blocks)?;
     for entity in &mut entities {
         entity.position.0 -= f64::from(origin.x);
         entity.position.1 -= f64::from(origin.y);
@@ -82,36 +90,42 @@ pub(crate) fn prepare_machine(
     })?;
     let dimensions = schematic::rebase(&mut blocks)?;
     let volume = dimensions.into_iter().map(u64::from).product::<u64>();
-    ensure!(
-        volume <= schematic::MAX_VOLUME as u64,
-        "machine bounding volume exceeds the export volume limit ({})",
+    let volume_limit = if metadata.manual_stats.is_some() {
+        schematic::MAX_ARCHIVE_VOLUME
+    } else {
         schematic::MAX_VOLUME
+    };
+    ensure!(
+        volume <= volume_limit as u64,
+        "machine bounding volume exceeds the import volume limit ({volume_limit})"
     );
     let mut schematic =
         schematic::to_schematic(&blocks, &path.file_stem().unwrap().to_string_lossy());
     for entity in &entities {
         schematic.add_entity(entity.clone());
     }
-    let modes = simulation::classify_world(
-        engine,
-        &blocks,
-        &entities,
-        max_ticks,
-        &metadata.starting_sequence,
-    )?;
-    let stats::Verification {
-        verified,
-        results: engine_results,
-    } = stats::verify(
-        assumed_mcje_version_support,
-        engine,
-        &blocks,
-        &entities,
-        &modes,
-        max_ticks,
-        cached_engines,
-        &metadata.starting_sequence,
-    )?;
+    let (modes, verification) = if let Some(stats) = &metadata.manual_stats {
+        (stats.movement_modes.clone(), stats::static_verification())
+    } else {
+        let modes = simulation::classify_world(
+            engine,
+            &blocks,
+            &entities,
+            max_ticks,
+            &metadata.starting_sequence,
+        )?;
+        let verification = stats::verify(
+            assumed_mcje_version_support,
+            engine,
+            &blocks,
+            &entities,
+            &modes,
+            max_ticks,
+            cached_engines,
+            &metadata.starting_sequence,
+        )?;
+        (modes, verification)
+    };
     let name = fmdb_core::machine_name(&modes);
     let ir = to_snapshot(&schematic)?;
     let viewer = verified_export(&schematic, fmdb_core::VIEWER_MC_VERSION, "litematic")
@@ -130,8 +144,8 @@ pub(crate) fn prepare_machine(
         blocks,
         dimensions,
         modes,
-        verified,
-        engine_results,
+        verified: verification.verified,
+        engine_results: verification.results,
         ir,
         schematic,
         viewer,

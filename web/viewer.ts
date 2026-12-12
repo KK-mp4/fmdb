@@ -28,7 +28,7 @@ export function mountViewer(panel: HTMLElement, focus: HTMLElement, machine: Mac
       if (!response.ok) throw new Error(`Schematic request failed (${response.status})`);
       const bytes = await response.arrayBuffer();
       if (disposed || ownGeneration !== generation) return;
-      const instance = await module.createViewer(canvas, bytes, true);
+      const instance = await module.createViewer(canvas, bytes, true, machine.block_count);
       if (disposed || ownGeneration !== generation) { instance.dispose(); return; }
       viewer = instance;
       const frame = module.createViewerLayout(instance);

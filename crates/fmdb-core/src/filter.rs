@@ -2,6 +2,7 @@ use crate::Machine;
 use anyhow::{anyhow, bail, ensure, Result};
 use graphql_parser::query::{parse_query, Definition, Selection, Value as GqlValue};
 use serde_json::Value;
+use std::cmp::Ordering;
 
 #[derive(Debug, Clone, Copy)]
 enum Kind {
@@ -13,6 +14,7 @@ enum Kind {
 #[derive(Debug, Clone, Copy)]
 enum FieldType {
     Integer,
+    Cycle,
     Text,
     Mask,
     Collection(Kind),
@@ -129,8 +131,9 @@ fn field_type(kind: Kind, field: &str) -> Result<FieldType> {
         (Kind::Machine, "movement_modes") => Collection(Kind::Mode),
         (Kind::Machine, "block_palette") => Collection(Kind::Palette),
         (Kind::Designer, "id")
-        | (Kind::Mode, "x" | "y" | "z" | "cycle_gt" | "pinhole_size" | "minimal_push_limit")
+        | (Kind::Mode, "x" | "y" | "z" | "pinhole_size" | "minimal_push_limit")
         | (Kind::Palette, "count") => Integer,
+        (Kind::Mode, "cycle_gt") => Cycle,
         (
             Kind::Designer,
             "dc_username" | "dc_user_id" | "dc_name" | "mc_uuid" | "mc_name" | "youtube_name"
@@ -195,15 +198,18 @@ fn compile(value: &Value, kind: Kind) -> Result<Expr> {
                 let scalar_valid = |v: &Value| match ty {
                     FieldType::Text => v.is_string(),
                     FieldType::Integer => v.as_i64().is_some(),
+                    FieldType::Cycle => v.as_i64().is_some() || v.as_str().is_some_and(|ticks| {
+                        !ticks.is_empty() && ticks.bytes().all(|digit| digit.is_ascii_digit())
+                    }),
                     FieldType::Mask => v.as_u64().is_some_and(|n| n <= crate::TRANSFORMATION_BITS),
                     _ => false,
                 };
                 let valid = match operator.as_str() {
                     "eq" | "ne" => operand.is_null() || scalar_valid(operand),
                     "ne_field" => {
-                        matches!(ty, FieldType::Integer)
+                        matches!(ty, FieldType::Integer | FieldType::Cycle)
                             && operand.as_str().is_some_and(|field| {
-                                matches!(field_type(kind, field), Ok(FieldType::Integer))
+                                matches!(field_type(kind, field), Ok(FieldType::Integer | FieldType::Cycle))
                             })
                     }
                     "in" => operand
@@ -228,6 +234,25 @@ fn compile(value: &Value, kind: Kind) -> Result<Expr> {
     Ok(Expr::And(nodes))
 }
 
+fn compare_integers(a: &Value, b: &Value) -> Option<Ordering> {
+    match (a.as_str(), b.as_str()) {
+        (Some(a), Some(b)) => {
+            let a = a.trim_start_matches('0');
+            let b = b.trim_start_matches('0');
+            Some(a.len().cmp(&b.len()).then_with(|| a.cmp(b)))
+        }
+        (Some(_), None) => {
+            let b = b.as_i64()?;
+            if b < 0 {
+                return Some(Ordering::Greater);
+            }
+            compare_integers(a, &Value::String(b.to_string()))
+        }
+        (None, Some(_)) => compare_integers(b, a).map(Ordering::reverse),
+        (None, None) => Some(a.as_i64()?.cmp(&b.as_i64()?)),
+    }
+}
+
 fn evaluate(expr: &Expr, value: &Value) -> bool {
     match expr {
         Expr::And(xs) => xs.iter().all(|x| evaluate(x, value)),
@@ -246,14 +271,18 @@ fn evaluate(expr: &Expr, value: &Value) -> bool {
         Expr::Compare(field, comparisons) => {
             comparisons.iter().all(|(op, operand)| {
                 let actual = &value[field];
+                let equals = |expected: &Value| {
+                    actual == expected
+                        || (field == "cycle_gt"
+                            && compare_integers(actual, expected) == Some(Ordering::Equal))
+                };
                 match op.as_str() {
-                    "eq" => actual == operand,
-                    "ne" => actual != operand,
-                    "ne_field" => actual
-                        .as_i64()
-                        .zip(operand.as_str().and_then(|field| value[field].as_i64()))
-                        .is_some_and(|(a, b)| a != b),
-                    "in" => operand.as_array().is_some_and(|xs| xs.contains(actual)),
+                    "eq" => equals(operand),
+                    "ne" => !equals(operand),
+                    "ne_field" => operand.as_str().is_some_and(|other| {
+                        compare_integers(actual, &value[other]).is_some_and(|order| order.is_ne())
+                    }),
+                    "in" => operand.as_array().is_some_and(|xs| xs.iter().any(equals)),
                     "is_null" => actual.is_null() == operand.as_bool().unwrap_or(false),
                     "contains" => actual
                         .as_str()
@@ -271,15 +300,14 @@ fn evaluate(expr: &Expr, value: &Value) -> bool {
                         .as_u64()
                         .zip(operand.as_u64())
                         .is_some_and(|(a, b)| a & b != 0),
-                    _ => actual.as_i64().zip(operand.as_i64()).is_some_and(|(a, b)| {
-                        match op.as_str() {
-                            "lt" => a < b,
-                            "lte" => a <= b,
-                            "gt" => a > b,
-                            "gte" => a >= b,
-                            _ => false,
-                        }
-                    }),
+                    "lt" | "lte" | "gt" | "gte" => compare_integers(actual, operand)
+                        .is_some_and(|order| match op.as_str() {
+                            "lt" => order.is_lt(),
+                            "lte" => order.is_le(),
+                            "gt" => order.is_gt(),
+                            _ => order.is_ge(),
+                        }),
+                    _ => false,
                 }
             })
         }

@@ -41,7 +41,7 @@ fn supplied_engines_move_and_unknown_metadata_is_valid() {
         assert!(p.metadata.source_url.is_none());
         assert_eq!(p.source_data_version, None); // MCEdit containers do not identify a game version.
         for m in &p.modes {
-            assert!(m.cycle_gt > 0);
+            assert!(m.cycle_gt.as_u32().is_some_and(|ticks| ticks > 0));
             assert_eq!(m.transformation_mask & 1, 1);
             assert_eq!(m.transformation_mask & !TRANSFORMATION_BITS, 0);
         }
@@ -113,7 +113,7 @@ fn vertical_catalog_engines_start_from_independent_piston_pulses() -> Result<()>
         assert!(
             p.modes
                 .iter()
-                .any(|m| (m.x, m.y, m.z, m.cycle_gt) == (0, 1, 0, period)),
+                .any(|m| (m.x, m.y, m.z, m.cycle_gt.as_u32()) == (0, 1, 0, Some(period))),
             "{name}"
         );
         if id == 20 {

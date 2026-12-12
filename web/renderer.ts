@@ -93,7 +93,8 @@ export function createViewerLayout(instance: SchematicRenderer) {
   };
 }
 
-export async function createViewer(canvas: HTMLCanvasElement, bytes: ArrayBuffer, interactive: boolean): Promise<SchematicRenderer> {
+export async function createViewer(canvas: HTMLCanvasElement, bytes: ArrayBuffer, interactive: boolean, blockCount: number): Promise<SchematicRenderer> {
+  const large = blockCount > 32_768;
   const backgroundColor = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
   let initialized!: (renderer: SchematicRenderer) => void;
   const ready = new Promise<SchematicRenderer>(accept => { initialized = accept; });
@@ -110,14 +111,14 @@ export async function createViewer(canvas: HTMLCanvasElement, bytes: ArrayBuffer
     showGrid: false, showAxes: false, enableGizmos: false,
     enableInteraction: interactive, enableDragAndDrop: false, enableProgressBar: false,
     enableAutoOrbit: false, enableAnimatedTextures: false,
-    maxPixelRatio: 1, meshBuildingMode: 'immediate',
+    maxPixelRatio: 1, meshBuildingMode: large ? 'batched' : 'immediate',
     webgpuOptions: { preferWebGPU: false },
     cameraOptions: { defaultCameraPreset: 'isometric', enableZoomInOnLoad: false, autoOrbitAfterZoom: false },
     keyboardControlsOptions: { enabled: false },
     simulationOptions: { enableSimulation: false, autoInitialize: false },
     sidebarOptions: { enabled: false },
     postProcessingOptions: { enabled: false },
-    wasmMeshBuilderOptions: { maxWorkers: 1 },
+    wasmMeshBuilderOptions: { maxWorkers: large ? 4 : 1 },
     resourcePackOptions: { showMissingPackNotice: false },
     callbacks: { onRendererInitialized: initialized, onSchematicRendered: () => rendered() },
   });

@@ -275,7 +275,7 @@ impl Engine {
             content.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
             content.extend_from_slice(bytes);
         }
-        crate::sha256(&content)
+        crate::archive::compatible_engine_revision(crate::sha256(&content))
     }
 
     /// What the engine can and cannot simulate, as the "Simulator engines" page shows it: the `model.json` stored next to the engine's

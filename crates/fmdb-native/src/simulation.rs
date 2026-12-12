@@ -150,7 +150,7 @@ pub(crate) fn classify_world(
                 x: shift.x,
                 y: shift.y,
                 z: shift.z,
-                cycle_gt: result.period,
+                cycle_gt: result.period.into(),
                 transformation_mask: 1,
                 pinhole_size: None,
                 minimal_push_limit: Some(result.minimal_push_limit),

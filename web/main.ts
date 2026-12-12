@@ -1,7 +1,7 @@
 import init, { filter_ids } from './pkg/fmdb_web.js';
 import defaultAvatarUrl from './default-avatar.webp?no-inline';
 import { assumedMcjeVersions, type Designer, type Catalog, type Machine, type MovementMode, type TimelineEvent } from './types';
-import { fastestSpeed, speed } from './metrics';
+import { compareMachineSpeed, speed } from './metrics';
 import { openProblems } from './open-problems';
 import { mountModels } from './models';
 import { mountPareto } from './pareto';
@@ -80,7 +80,10 @@ function designerAvatar(designer: Designer, size: number) {
   return image;
 }
 const population = (mask: number) => BigInt(mask).toString(2).replaceAll('0', '').length;
-const formatSpeed = (value: number) => String(Number(value.toFixed(3)));
+const formatSpeed = (value: number) => {
+  const fixed = Number(value.toFixed(3));
+  return value > 0 && fixed === 0 ? value.toExponential(3) : String(fixed);
+};
 const creationDate = (machine: Machine) => machine.creation_date;
 const formatCreationDate = (timestamp: number) => new Date(timestamp * 1000).toISOString().slice(0, 10);
 const blockCount = (machine: Machine) => machine.block_count;
@@ -98,6 +101,7 @@ function machineThumbnail(machine: Machine, alt: string) {
 const sortOptions: Record<string, {
   label: string;
   key?: (machine: Machine) => number | null;
+  compare?: (a: Machine, b: Machine, direction: 1 | -1) => number;
   descending?: boolean;
 }> = {
   archive: { label: 'Archive order' },
@@ -105,14 +109,17 @@ const sortOptions: Record<string, {
   'date-asc': { label: 'Creation date (oldest first)', key: creationDate },
   'size-asc': { label: 'Block count (fewest first)', key: blockCount },
   'size-desc': { label: 'Block count (most first)', key: blockCount, descending: true },
-  'speed-desc': { label: 'Speed (fastest first, blocks/s)', key: fastestSpeed, descending: true },
-  'speed-asc': { label: 'Speed (slowest first, blocks/s)', key: fastestSpeed },
+  'speed-desc': { label: 'Speed (fastest first, blocks/s)', compare: compareMachineSpeed, descending: true },
+  'speed-asc': { label: 'Speed (slowest first, blocks/s)', compare: compareMachineSpeed },
 };
 
 function sortIds() {
-  const { key, descending } = sortOptions[sortOrder];
-  if (!key) return filteredIds;
+  const { key, compare, descending } = sortOptions[sortOrder];
   const direction = descending ? -1 : 1;
+  if (compare) {
+    return [...filteredIds].sort((a, b) => compare(machinesById.get(a)!, machinesById.get(b)!, direction));
+  }
+  if (!key) return filteredIds;
   const entries = filteredIds.map(id => ({ id, value: key(machinesById.get(id)!) }));
   entries.sort((a, b) => {
     if (a.value === b.value) return 0;
@@ -234,7 +241,10 @@ function machineCard(machine: Machine) {
   const title = el('h3'); title.append(archiveLink(name, id)); content.append(title, el('p', 'muted card-designer', designerNames(machine)));
   const stats = el('p', 'card-stats'); stats.append(el('span', '', `${machine.block_count} blocks`), el('span', 'muted', dimensions(machine)));
   const count = machine.movement_mode_count ?? movement_modes.length;
-  const cycle = movement_modes.length ? `${Math.min(...movement_modes.map(m => m.cycle_gt))} gt cycle · ` : '';
+  const shortestCycle = Math.min(...movement_modes.map(m => Number(m.cycle_gt)));
+  const cycle = movement_modes.length
+    ? `${shortestCycle > Number.MAX_SAFE_INTEGER ? shortestCycle.toExponential(3) : shortestCycle} gt cycle · `
+    : '';
   const modes = `${count} movement ${count === 1 ? 'mode' : 'modes'}`;
   content.append(stats, el('p', 'accent small', `${cycle}${modes}`), archiveLink('View machine →', id, 'button card-open'));
   card.append(imageLink, content);
@@ -309,9 +319,12 @@ function statistics(machine: Machine) {
     const checks = el('ul', 'engine-checks');
     for (const engine of stat.engines) {
       const verified = machine.verified[stat.id]?.includes(engine) ?? false;
-      const skipped = machine.engine_results[engine]?.errors.some(error => error.startsWith('Skipped:')) ?? false;
-      const item = el('li', `engine-check ${skipped ? 'muted' : verified ? 'verified' : 'failed'}`);
-      item.append(el('span', 'engine-mark', skipped ? '—' : verified ? '✓' : '✗'), el('span', 'engine-name', engine), el('span', 'engine-state', skipped ? 'Skipped' : verified ? 'Verified' : 'Failed to verify'));
+      const result = machine.engine_results[engine];
+      const skipped = result?.errors.some(error => error.startsWith('Skipped:')) ?? false;
+      const notRun = !result && !verified;
+      const item = el('li', `engine-check ${skipped || notRun ? 'muted' : verified ? 'verified' : 'failed'}`);
+      const state = skipped ? 'Skipped' : verified ? 'Verified' : notRun ? 'Not run' : 'Failed to verify';
+      item.append(el('span', 'engine-mark', skipped || notRun ? '—' : verified ? '✓' : '✗'), el('span', 'engine-name', engine), el('span', 'engine-state', state));
       checks.append(item);
     }
     verification.append(checks);

@@ -1,4 +1,4 @@
-use crate::schematic::{decode, normalized_blocks};
+use crate::schematic::{decode_archive, is_copper_bulb, normalized_blocks};
 use anyhow::{bail, ensure, Context, Result};
 use nucleation::{
     formats::{
@@ -21,6 +21,8 @@ pub const TARGETS: &[(&str, i32)] = &[
     ("1.20.6", 3839),
     ("1.21.4", 4189),
 ];
+// 1.20.4 is the first listed export target with copper bulbs.
+const FIRST_COPPER_BULB_TARGET: i32 = 3700;
 
 pub fn verified_export(
     source: &UniversalSchematic,
@@ -39,6 +41,13 @@ pub fn verified_export(
         format != "schem" || *data_version >= 1631,
         "Sponge v2 .schem is not offered for Minecraft 1.12.2"
     );
+    ensure!(
+        *data_version >= FIRST_COPPER_BULB_TARGET
+            || !source.get_all_regions().values().any(|region| {
+                region.get_palette().iter().any(|state| is_copper_bulb(&state.name))
+            }),
+        "copper bulbs require Minecraft 1.20.3 or newer"
+    );
     let mut target = source.clone();
     let report = target.convert_to_data_version(*data_version);
     ensure!(
@@ -53,7 +62,7 @@ pub fn verified_export(
         "schem" => schematic::to_schematic_version(&target, SchematicVersion::V2)?,
         _ => bail!("unsupported format"),
     };
-    let (_, mut readback) = decode(&bytes)?;
+    let (_, mut readback) = decode_archive(&bytes)?;
     readback.convert_to_canonical();
     ensure!(
         normalized_blocks(&readback)? == normalized_blocks(source)?,

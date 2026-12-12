@@ -4,7 +4,7 @@ use fmdb_core::{Catalog, Designer, Machine};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::{collections::BTreeMap, path::Path};
 
-const SCHEMA_VERSION: i32 = 12;
+const SCHEMA_VERSION: i32 = 13;
 
 pub struct Archive {
     pub connection: Connection,
@@ -112,7 +112,28 @@ pub fn pipeline_revision() -> String {
     ) {
         return "49d5d5fdf0d940c61ccc8c52da8330f18425fc0372fd87e165c98b2562f567c6".into();
     }
+    // Manual imports use a separate preparation path. Existing simulated
+    // periods, normalized blocks and viewer files keep their stored format.
+    if revision == "6766c2def1aceab4e736378b6eb68a7acede089e651a9c68f4aa501c900df6c7" {
+        return "2beb5c3652c392e04c2ed71fae846fab0141fd9d4df139da540c73bf7de49fc4".into();
+    }
     revision
+}
+
+pub(crate) fn compatible_engine_revision(revision: String) -> String {
+    // Engine measurements still use u32 tick counts. These revisions only
+    // change how the same durations are read from catalog movement modes.
+    match revision.as_str() {
+        "accf4115337ccdff716363f0bd8b9895768a6dde60148232a4ec8e4170d1db33" =>
+            "98134ed1ef322602b53c49703ef75dcc84f37a47add924528157e94f6bf80055".into(),
+        "3a803d59c10e05a40c0f4bfe098f5f26c828a4ba0032378f251376ae5858725f" =>
+            "3cdd6a4d919724666b8680babaf643c9c4ba487c02cb7fe3f28906b41bcbffdd".into(),
+        "f8acadd0cbe302b4df03b688d25044661187614345cee4206a42c53e9b427155" =>
+            "e8a73500bb592ae25b96a6786ec0c1c28e094042619a8f231c8ae94827c708c7".into(),
+        "bbc6bcdd3806d4762858ce09301f59b068afec035783d3245f71f08db9bea222" =>
+            "51a8b321a5fdbdcb708a81c44c9a8f7cd70aa65e636dde28646bae5cccdda6b2".into(),
+        _ => revision,
+    }
 }
 
 impl Archive {
@@ -187,6 +208,9 @@ impl Archive {
         }
         if version < 12 {
             tx.execute_batch(include_str!("../../../migrations/012_reimport_lock.sql"))?;
+        }
+        if version < 13 {
+            tx.execute_batch(include_str!("../../../migrations/013_copper_bulb_version.sql"))?;
         }
         tx.commit()?;
         Ok(Self {
@@ -306,14 +330,14 @@ impl Archive {
         validate_thumbnail(webp)?;
         ensure!(
             !p.modes.is_empty(),
-            "cannot store a machine without verified movement"
+            "cannot store a machine without movement modes"
         );
         let tx = self.connection.savepoint()?;
         let changed = tx.execute("INSERT INTO flying_machines(name,original_filename,original_format,original_sha256,source_path,source_data_version,
             original_file,ir,isometric,viewer,designers,creation_date,source_url,block_palette,movement_modes,size_x,size_y,size_z,
             block_count,metadata_json,pipeline_revision,max_ticks,assumed_mcje_version_support,metadata_sha256,
-            verified,engine_results)
-            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,jsonb(?11),?12,?13,jsonb(?14),jsonb(?15),?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26)
+            verified,engine_results,reimport_locked)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,jsonb(?11),?12,?13,jsonb(?14),jsonb(?15),?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27)
             ON CONFLICT(original_sha256) DO UPDATE SET name=excluded.name,original_filename=excluded.original_filename,
             original_format=excluded.original_format,source_path=excluded.source_path,source_data_version=excluded.source_data_version,
             original_file=excluded.original_file,ir=excluded.ir,isometric=excluded.isometric,viewer=excluded.viewer,designers=excluded.designers,
@@ -321,13 +345,13 @@ impl Archive {
             movement_modes=excluded.movement_modes,size_x=excluded.size_x,size_y=excluded.size_y,size_z=excluded.size_z,
             block_count=excluded.block_count,metadata_json=excluded.metadata_json,pipeline_revision=excluded.pipeline_revision,max_ticks=excluded.max_ticks,
             assumed_mcje_version_support=excluded.assumed_mcje_version_support,metadata_sha256=excluded.metadata_sha256,
-            verified=excluded.verified,engine_results=excluded.engine_results
+            verified=excluded.verified,engine_results=excluded.engine_results,reimport_locked=excluded.reimport_locked
             WHERE flying_machines.reimport_locked=0",
             params![p.name,p.original_filename,p.original_format,p.original_sha256,p.source_path,p.source_data_version,p.original,p.ir,webp,p.viewer,
                 store_designer_ids(&tx, &p.metadata)?,p.metadata.timestamp()?,p.metadata.source_url,serde_json::to_string(&p.palette)?,
                 serde_json::to_string(&p.modes)?,p.dimensions[0],p.dimensions[1],p.dimensions[2],p.blocks.len() as u32,
                 serde_json::to_string(&p.metadata)?,revision,max_ticks,p.assumed_mcje_version_support.as_str(),metadata_sha256,
-                serde_json::to_string(&p.verified)?,serde_json::to_string(&p.engine_results)?])?;
+                serde_json::to_string(&p.verified)?,serde_json::to_string(&p.engine_results)?,p.metadata.manual_stats.is_some()])?;
         ensure!(changed == 1, "machine is locked against reimport");
         let id = tx.query_row(
             "SELECT id FROM flying_machines WHERE original_sha256=?1",

@@ -1,6 +1,9 @@
 import { fastestSpeed } from './metrics';
 import { mountParetoPlot, type ParetoPoint } from './pareto-plot';
-import type { Machine } from './types';
+import type { Machine, MovementMode } from './types';
+
+const maxCycleGt = 2048;
+const withinCycleLimit = (mode: MovementMode) => Number(mode.cycle_gt) <= maxCycleGt;
 
 interface Metric {
   label: string;
@@ -20,7 +23,7 @@ const metrics = {
     }
     return Number.isFinite(smallest) ? smallest : null;
   } },
-  speed: { label: 'Speed (blocks/s)', value: fastestSpeed, maximize: true, fractional: true },
+  speed: { label: 'Speed (blocks/s)', value: machine => fastestSpeed(machine.movement_modes.filter(withinCycleLimit)), maximize: true, fractional: true },
   push: { label: 'Minimal push limit', value: machine => machine.minimal_push_limit ?? null },
 } satisfies Record<string, Metric>;
 
@@ -64,6 +67,10 @@ export function mountPareto(
   machines: Machine[],
   machineLink: (text: string, id: number) => HTMLAnchorElement,
 ) {
+  const eligibleMachines = machines.filter(machine =>
+    !machine.movement_modes.length || machine.movement_modes.some(withinCycleLimit),
+  );
+  const overLimit = machines.length - eligibleMachines.length;
   const section = document.createElement('section');
   section.className = 'pareto-layout';
   section.innerHTML = `
@@ -153,14 +160,17 @@ export function mountPareto(
     xId = xSelect.value as MetricId;
     yId = ySelect.value as MetricId;
     const horizontal: Metric = metrics[xId], vertical: Metric = metrics[yId];
-    const points = plotPoints(machines, horizontal, vertical);
+    const points = plotPoints(eligibleMachines, horizontal, vertical);
     let plotted = 0, frontier = 0;
     for (const point of points) {
       plotted += point.machines.length;
       if (point.frontier) frontier += point.machines.length;
     }
-    const missing = machines.length - plotted;
-    total.textContent = `${plotted} plotted · ${frontier} on the frontier${missing ? ` · ${missing} missing data` : ''}`;
+    const missing = eligibleMachines.length - plotted;
+    const counts = [`${plotted} plotted`, `${frontier} on the frontier`];
+    if (missing) counts.push(`${missing} missing data`);
+    if (overLimit) counts.push(`${overLimit} over ${formatValue(maxCycleGt)} gt/cycle`);
+    total.textContent = counts.join(' · ');
     chart.hidden = !points.length;
     empty.hidden = !!points.length;
     selection.hidden = preview.hidden = true;

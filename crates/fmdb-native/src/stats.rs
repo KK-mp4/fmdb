@@ -200,6 +200,19 @@ pub fn stale(results: &BTreeMap<String, EngineResult>) -> bool {
         .any(|e| results.get(e.label()).map(|r| r.revision.as_str()) != Some(e.revision().as_str()))
 }
 
+pub(crate) fn static_verification() -> Verification {
+    let mut verified = BTreeMap::new();
+    for stat in &STATS {
+        if let Stat::Static(s) = stat {
+            verified.insert(s.id.into(), vec![s.source.into()]);
+        }
+    }
+    Verification {
+        verified,
+        results: BTreeMap::new(),
+    }
+}
+
 /// Check the machine on every engine using the shared worker pool. A result in `cache` (the stored results of
 /// the same machine, blocks and tick budget) is reused for an engine whose code has not changed; pass an empty map to measure
 /// everything again.
@@ -226,13 +239,10 @@ pub fn verify(
             _ => measure_world(engine, blocks, entities, max_ticks, starting_sequence),
         })
         .collect();
-    let mut verified: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut results = BTreeMap::new();
-    for stat in &STATS {
-        if let Stat::Static(s) = stat {
-            verified.insert(s.id.into(), vec![s.source.into()]);
-        }
-    }
+    let Verification {
+        mut verified,
+        mut results,
+    } = static_verification();
     for (engine, result) in Engine::ALL.into_iter().zip(measured) {
         let result = result?;
         for stat in &STATS {
@@ -243,7 +253,8 @@ pub fn verify(
                         .modes
                         .iter()
                         .find(|f| {
-                            (f.x, f.y, f.z, f.cycle_gt) == (mode.x, mode.y, mode.z, mode.cycle_gt)
+                            (f.x, f.y, f.z, Some(f.cycle_gt))
+                                == (mode.x, mode.y, mode.z, mode.cycle_gt.as_u32())
                         })
                         .is_some_and(|f| (s.agrees)(mode, f))
                 });
@@ -269,7 +280,7 @@ fn source_result(engine: Engine, modes: &[MovementMode]) -> EngineResult {
                 x: m.x,
                 y: m.y,
                 z: m.z,
-                cycle_gt: m.cycle_gt,
+                cycle_gt: m.cycle_gt.as_u32().expect("cycle was simulated"),
                 minimal_push_limit: m.minimal_push_limit.unwrap_or(0),
                 pinhole_size: m.pinhole_size.unwrap_or(0),
             })

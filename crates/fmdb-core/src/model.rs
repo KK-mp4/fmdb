@@ -37,12 +37,58 @@ pub struct MovementMode {
     pub x: i32,
     pub y: i32,
     pub z: i32,
-    pub cycle_gt: u32,
+    pub cycle_gt: CycleTicks,
     pub transformation_mask: u64,
     #[serde(default)]
     pub pinhole_size: Option<u32>,
     #[serde(default)]
     pub minimal_push_limit: Option<u32>,
+}
+
+/// Simulated periods stay JSON numbers. Longer, manually measured periods use
+/// decimal strings so SQLite and JavaScript can preserve every digit.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(untagged)]
+pub enum CycleTicks {
+    Simulated(u32),
+    #[serde(deserialize_with = "deserialize_long_cycle")]
+    Long(String),
+}
+
+fn deserialize_long_cycle<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let ticks = String::deserialize(d)?;
+    if ticks.len() <= 300
+        && !ticks.starts_with('0')
+        && ticks.bytes().all(|digit| digit.is_ascii_digit())
+        && !ticks.is_empty()
+        && ticks.parse::<u32>().is_err()
+    {
+        Ok(ticks)
+    } else {
+        Err(serde::de::Error::custom("expected a decimal cycle exceeding u32 (at most 300 digits)"))
+    }
+}
+
+impl From<u32> for CycleTicks {
+    fn from(ticks: u32) -> Self {
+        Self::Simulated(ticks)
+    }
+}
+
+impl CycleTicks {
+    pub fn as_u32(&self) -> Option<u32> {
+        match self {
+            Self::Simulated(ticks) => Some(*ticks),
+            Self::Long(_) => None,
+        }
+    }
+
+    fn as_f64(&self) -> f64 {
+        match self {
+            Self::Simulated(ticks) => f64::from(*ticks),
+            Self::Long(ticks) => ticks.parse().expect("validated decimal cycle"),
+        }
+    }
 }
 
 pub fn minimal_push_limit(modes: &[MovementMode]) -> Option<u32> {
@@ -76,7 +122,7 @@ pub fn direction_count(modes: &[MovementMode]) -> usize {
 pub fn movement_mode_count(modes: &[MovementMode]) -> usize {
     modes
         .iter()
-        .map(|mode| (mode.x, mode.y, mode.z, mode.cycle_gt))
+        .map(|mode| (mode.x, mode.y, mode.z, &mode.cycle_gt))
         .collect::<HashSet<_>>()
         .len()
 }
@@ -106,11 +152,15 @@ pub fn machine_name(modes: &[MovementMode]) -> String {
         .iter()
         .map(|m| {
             20.0 * (i64::from(m.x).abs() + i64::from(m.y).abs() + i64::from(m.z).abs()) as f64
-                / f64::from(m.cycle_gt)
+                / m.cycle_gt.as_f64()
         })
         .fold(0.0, f64::max);
-    let formatted = format!("{speed:.3}");
-    let formatted = formatted.trim_end_matches('0').trim_end_matches('.');
+    let fixed = format!("{speed:.3}");
+    let formatted = if speed > 0.0 && fixed == "0.000" {
+        format!("{speed:.3e}")
+    } else {
+        fixed.trim_end_matches('0').trim_end_matches('.').to_owned()
+    };
     format!(
         "{}{directionality} {orientation} {formatted} blocks/s",
         if diagonal { "Diagonal " } else { "" }
@@ -140,6 +190,8 @@ pub enum AssumedMcjeVersionSupport {
     V1_13,
     #[serde(rename = "1.15+")]
     V1_15,
+    #[serde(rename = "1.20.3+")]
+    V1_20_3,
 }
 
 impl AssumedMcjeVersionSupport {
@@ -152,6 +204,7 @@ impl AssumedMcjeVersionSupport {
             Self::V1_12 => "1.12+",
             Self::V1_13 => "1.13+",
             Self::V1_15 => "1.15+",
+            Self::V1_20_3 => "1.20.3+",
         }
     }
 }
@@ -279,7 +332,7 @@ mod name_tests {
             x,
             y,
             z,
-            cycle_gt,
+            cycle_gt: cycle_gt.into(),
             transformation_mask: 1,
             pinhole_size: None,
             minimal_push_limit: None,

@@ -4,7 +4,7 @@ use crate::{
     sha256,
 };
 use anyhow::{anyhow, ensure, Context, Result};
-use fmdb_core::Machine;
+use fmdb_core::{AssumedMcjeVersionSupport, Machine, MovementMode, TRANSFORMATION_BITS};
 use nucleation::formats::snapshot::{from_snapshot, to_snapshot};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -97,7 +97,16 @@ pub struct Metadata {
     pub source_url: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub starting_sequence: Vec<crate::starting_sequence::StartingStep>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manual_stats: Option<ManualStats>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ManualStats {
+    pub assumed_mcje_version_support: AssumedMcjeVersionSupport,
+    pub movement_modes: Vec<MovementMode>,
+}
+
 impl Metadata {
     pub fn timestamp(&self) -> Result<Option<i64>> {
         self.creation_date.as_ref().map(|s| {
@@ -109,6 +118,27 @@ impl Metadata {
     }
     pub fn validate(&self) -> Result<()> {
         crate::starting_sequence::validate(&self.starting_sequence)?;
+        if let Some(stats) = &self.manual_stats {
+            ensure!(self.starting_sequence.is_empty(), "manual stats cannot be combined with a starting sequence");
+            ensure!(!stats.movement_modes.is_empty(), "manual stats require a movement mode");
+            ensure!(
+                fmdb_core::movement_mode_count(&stats.movement_modes) == stats.movement_modes.len(),
+                "manual stats contain duplicate movement modes"
+            );
+            for mode in &stats.movement_modes {
+                ensure!([mode.x, mode.y, mode.z] != [0; 3], "movement vector must be nonzero");
+                ensure!(mode.cycle_gt.as_u32() != Some(0), "cycle must be positive");
+                ensure!(
+                    mode.transformation_mask & 1 == 1
+                        && mode.transformation_mask & !TRANSFORMATION_BITS == 0,
+                    "transformation mask must include the identity and only use the 48 defined bits"
+                );
+                ensure!(
+                    mode.pinhole_size != Some(0) && mode.minimal_push_limit != Some(0),
+                    "known pinhole size and minimal push limit must be positive"
+                );
+            }
+        }
         for designer in &self.designers {
             designer.profile().validate()?;
         }
@@ -330,6 +360,8 @@ fn run_directory(
                 let current = cached.as_ref().is_some_and(|record| {
                     record.reimport_locked
                         || (record.pipeline_revision == revision
+                            && record.metadata.manual_stats.is_none()
+                            && metadata.manual_stats.is_none()
                             && record.metadata.starting_sequence == metadata.starting_sequence
                             && !crate::stats::stale(&record.engine_results)
                             && record.max_ticks == max_ticks)
@@ -397,6 +429,11 @@ fn run_directory(
                         "unlock machine #{} before changing its starting_sequence",
                         existing.id
                     );
+                    ensure!(
+                        existing.metadata.manual_stats == work.metadata.manual_stats,
+                        "unlock machine #{} before changing its manual stats",
+                        existing.id
+                    );
                     let changed = archive.update_metadata(
                         existing.id,
                         &existing.source_path,
@@ -421,7 +458,7 @@ fn run_directory(
                 };
                 let thumbnail = match thumbnail {
                     Some(bytes) => bytes,
-                    None => crate::site::render_thumbnail(&prepared.viewer)?,
+                    None => crate::site::render_thumbnail(&prepared.viewer, prepared.blocks.len())?,
                 };
                 let id = archive.put_imported(
                     &prepared,
@@ -562,6 +599,14 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
             "sidecar metadata mismatch"
         );
         crate::archive::validate_thumbnail(&blobs.isometric)?;
+        if let Some(stats) = &metadata.manual_stats {
+            ensure!(
+                blobs.reimport_locked
+                    && machine.movement_modes == stats.movement_modes
+                    && machine.assumed_mcje_version_support == Some(stats.assumed_mcje_version_support),
+                "stored manual movement or version support differs from the sidecar, or the record is unlocked"
+            );
+        }
         if blobs.reimport_locked {
             continue;
         }
@@ -629,7 +674,7 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
             path.display()
         );
         if render {
-            let regenerated = crate::site::render_thumbnail(&prepared.viewer)?;
+            let regenerated = crate::site::render_thumbnail(&prepared.viewer, prepared.blocks.len())?;
             let old =
                 image::load_from_memory_with_format(&blobs.isometric, image::ImageFormat::WebP)?
                     .to_rgb8();

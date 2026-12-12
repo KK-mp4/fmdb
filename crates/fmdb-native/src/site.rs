@@ -22,6 +22,33 @@ struct SiteCatalog<'a> {
     models: Vec<serde_json::Value>,
 }
 
+#[derive(serde::Deserialize)]
+struct PublishedAssets {
+    machines: Vec<PublishedMachine>,
+    #[serde(default)]
+    designers: Vec<PublishedDesigner>,
+}
+
+#[derive(serde::Deserialize)]
+struct PublishedMachine {
+    thumbnail_url: String,
+    viewer_url: String,
+    original_url: String,
+    exports: Vec<PublishedExport>,
+    #[serde(alias = "authors")]
+    designers: Vec<PublishedDesigner>,
+}
+
+#[derive(serde::Deserialize)]
+struct PublishedDesigner {
+    avatar_url: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct PublishedExport {
+    url: String,
+}
+
 pub fn render_thumbnail(viewer: &[u8], block_count: usize) -> Result<Vec<u8>> {
     let temp = tempfile::tempdir()?;
     let input = temp.path().join("machine.litematic");
@@ -43,10 +70,8 @@ pub fn render_thumbnail(viewer: &[u8], block_count: usize) -> Result<Vec<u8>> {
 
 pub fn build(archive: &Archive, output: &Path) -> Result<()> {
     let previous = match std::fs::read(output.join("catalog.json")) {
-        Ok(bytes) => {
-            serde_json::from_slice::<Catalog>(&bytes).context("read previous generated catalog")?
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Catalog::default(),
+        Ok(bytes) => catalog_assets(&bytes).context("read previous generated catalog links")?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeSet::new(),
         Err(error) => return Err(error.into()),
     };
     let mut catalog = archive.catalog()?;
@@ -108,20 +133,14 @@ pub fn build(archive: &Archive, output: &Path) -> Result<()> {
         );
         write_atomic(&output.join(format!("files/designers/{id}.webp")), &bytes)?;
     }
-    prune_generated_files(
-        output,
-        &catalog_assets(&previous),
-        &catalog_assets(&catalog),
-    )?;
-    write_atomic(
-        &output.join("catalog.json"),
-        &serde_json::to_vec_pretty(&SiteCatalog {
-            catalog: &catalog,
-            timeline_events: archive.timeline_events()?,
-            open_problems: archive.open_problems()?,
-            models: crate::engine::Engine::ALL.into_iter().map(crate::engine::Engine::model).collect::<Result<_>>()?,
-        })?,
-    )?;
+    let catalog_json = serde_json::to_vec_pretty(&SiteCatalog {
+        catalog: &catalog,
+        timeline_events: archive.timeline_events()?,
+        open_problems: archive.open_problems()?,
+        models: crate::engine::Engine::ALL.into_iter().map(crate::engine::Engine::model).collect::<Result<_>>()?,
+    })?;
+    prune_generated_files(output, &previous, &catalog_assets(&catalog_json)?)?;
+    write_atomic(&output.join("catalog.json"), &catalog_json)?;
     write_atomic(
         &output.join("join.txt"),
         include_bytes!("../../../web/join.txt"),
@@ -155,32 +174,24 @@ pub fn build(archive: &Archive, output: &Path) -> Result<()> {
     Ok(())
 }
 
-fn catalog_assets(catalog: &Catalog) -> BTreeSet<String> {
-    catalog
+fn catalog_assets(bytes: &[u8]) -> Result<BTreeSet<String>> {
+    // Older generated catalogs may have machine metadata this build no longer supports.
+    let catalog: PublishedAssets = serde_json::from_slice(bytes)?;
+    Ok(catalog
         .machines
-        .iter()
+        .into_iter()
         .flat_map(|machine| {
             let mut paths = vec![
-                machine.thumbnail_url.clone(),
-                machine.viewer_url.clone(),
-                machine.original_url.clone(),
+                machine.thumbnail_url,
+                machine.viewer_url,
+                machine.original_url,
             ];
-            paths.extend(machine.exports.iter().map(|e| e.url.clone()));
-            paths.extend(
-                machine
-                    .designers
-                    .iter()
-                    .filter_map(|a| a.avatar_url.clone()),
-            );
+            paths.extend(machine.exports.into_iter().map(|export| export.url));
+            paths.extend(machine.designers.into_iter().filter_map(|designer| designer.avatar_url));
             paths
         })
-        .chain(
-            catalog
-                .designers
-                .iter()
-                .filter_map(|d| d.avatar_url.clone()),
-        )
-        .collect()
+        .chain(catalog.designers.into_iter().filter_map(|designer| designer.avatar_url))
+        .collect())
 }
 
 /// Remove only previously advertised generated files, leaving unrelated output

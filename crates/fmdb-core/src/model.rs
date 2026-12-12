@@ -190,8 +190,6 @@ pub enum AssumedMcjeVersionSupport {
     V1_13,
     #[serde(rename = "1.15+")]
     V1_15,
-    #[serde(rename = "1.20.3+")]
-    V1_20_3,
 }
 
 impl AssumedMcjeVersionSupport {
@@ -204,7 +202,6 @@ impl AssumedMcjeVersionSupport {
             Self::V1_12 => "1.12+",
             Self::V1_13 => "1.13+",
             Self::V1_15 => "1.15+",
-            Self::V1_20_3 => "1.20.3+",
         }
     }
 }

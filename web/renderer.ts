@@ -94,7 +94,7 @@ export function createViewerLayout(instance: SchematicRenderer) {
 }
 
 export async function createViewer(canvas: HTMLCanvasElement, bytes: ArrayBuffer, interactive: boolean, blockCount: number): Promise<SchematicRenderer> {
-  const large = blockCount > 32_768;
+  const large = blockCount >= 16_384;
   const backgroundColor = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
   let initialized!: (renderer: SchematicRenderer) => void;
   const ready = new Promise<SchematicRenderer>(accept => { initialized = accept; });
@@ -118,7 +118,8 @@ export async function createViewer(canvas: HTMLCanvasElement, bytes: ArrayBuffer
     simulationOptions: { enableSimulation: false, autoInitialize: false },
     sidebarOptions: { enabled: false },
     postProcessingOptions: { enabled: false },
-    wasmMeshBuilderOptions: { maxWorkers: large ? 4 : 1 },
+    // The batched builder keeps one worker for the whole build.
+    wasmMeshBuilderOptions: { maxWorkers: 1 },
     resourcePackOptions: { showMissingPackNotice: false },
     callbacks: { onRendererInitialized: initialized, onSchematicRendered: () => rendered() },
   });

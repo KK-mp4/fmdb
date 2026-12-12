@@ -259,7 +259,7 @@ test('verification distinguishes skipped engines from failed checks', async ({ p
 
 test('assumed MCJE version presets include labels up to the selected version', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
-  const versions: AssumedMcjeVersionSupport[] = ['Beta 1.7+', '1.5+', '1.8+', '1.11+', '1.12+', '1.13+', '1.15+', '1.20.3+'];
+  const versions: AssumedMcjeVersionSupport[] = ['Beta 1.7+', '1.5+', '1.8+', '1.11+', '1.12+', '1.13+', '1.15+'];
   const machines = versions.map((version, i) => ({
     ...catalog.machines[0],
     id: i + 1,

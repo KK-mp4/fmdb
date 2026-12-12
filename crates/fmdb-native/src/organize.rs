@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const VERSIONS: [&str; 8] = ["b1.7", "1.5", "1.8", "1.11", "1.12", "1.13", "1.15", "1.20.3"];
+const VERSIONS: [&str; 7] = ["b1.7", "1.5", "1.8", "1.11", "1.12", "1.13", "1.15"];
 const DIRECTIONS: [&str; 3] = ["unidirectional", "bidirectional", "multidirectional"];
 
 fn designer_name(designer: &Designer) -> &str {
@@ -63,7 +63,6 @@ pub(crate) fn destination(root: &Path, machine: &Machine) -> Result<PathBuf> {
         V1_12 => VERSIONS[4],
         V1_13 => VERSIONS[5],
         V1_15 => VERSIONS[6],
-        V1_20_3 => VERSIONS[7],
     };
     let direction = match machine.direction_count {
         0 => anyhow::bail!("cannot organize a machine without movement directions"),

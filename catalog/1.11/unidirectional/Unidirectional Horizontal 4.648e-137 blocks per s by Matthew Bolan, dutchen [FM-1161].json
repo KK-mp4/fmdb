@@ -6,7 +6,7 @@
     { "dc_username": "dutchen" }
   ],
   "manual_stats": {
-    "assumed_mcje_version_support": "1.20.3+",
+    "assumed_mcje_version_support": "1.11+",
     "movement_modes": [
       {
         "x": 0,

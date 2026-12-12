@@ -4,7 +4,7 @@ use fmdb_core::{Catalog, Designer, Machine};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::{collections::BTreeMap, path::Path};
 
-const SCHEMA_VERSION: i32 = 13;
+const SCHEMA_VERSION: i32 = 14;
 
 pub struct Archive {
     pub connection: Connection,
@@ -112,9 +112,8 @@ pub fn pipeline_revision() -> String {
     ) {
         return "49d5d5fdf0d940c61ccc8c52da8330f18425fc0372fd87e165c98b2562f567c6".into();
     }
-    // Manual imports use a separate preparation path. Existing simulated
-    // periods, normalized blocks and viewer files keep their stored format.
-    if revision == "6766c2def1aceab4e736378b6eb68a7acede089e651a9c68f4aa501c900df6c7" {
+    // Existing unlocked machines still take the same simulation and rendering paths.
+    if revision == "517837a2b0bbc6e76e33408a95b9a0a3c6d344aeb41e43422bbb459eaaca08d4" {
         return "2beb5c3652c392e04c2ed71fae846fab0141fd9d4df139da540c73bf7de49fc4".into();
     }
     revision
@@ -209,8 +208,12 @@ impl Archive {
         if version < 12 {
             tx.execute_batch(include_str!("../../../migrations/012_reimport_lock.sql"))?;
         }
-        if version < 13 {
-            tx.execute_batch(include_str!("../../../migrations/013_copper_bulb_version.sql"))?;
+        if version == 13 {
+            tx.execute_batch(include_str!("../../../migrations/014_restore_version_support.sql"))?;
+        }
+        if version < SCHEMA_VERSION {
+            tx.execute("UPDATE archive_meta SET value = ?1 WHERE key = 'schema_version'", [SCHEMA_VERSION.to_string()])?;
+            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
         tx.commit()?;
         Ok(Self {

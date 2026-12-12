@@ -14,7 +14,7 @@ export interface Designer {
   avatar_url: string | null;
 }
 export interface ExportCapability { mc_version: string; data_version: number; format: string; url: string }
-export const assumedMcjeVersions = ['Beta 1.7+', '1.5+', '1.8+', '1.11+', '1.12+', '1.13+', '1.15+', '1.20.3+'] as const;
+export const assumedMcjeVersions = ['Beta 1.7+', '1.5+', '1.8+', '1.11+', '1.12+', '1.13+', '1.15+'] as const;
 export type AssumedMcjeVersionSupport = typeof assumedMcjeVersions[number];
 export interface Machine {
   id: number; name: string; original_filename: string; original_format: string; original_sha256: string;

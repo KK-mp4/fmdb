@@ -213,12 +213,6 @@ fn is_glazed_terracotta(name: &str) -> bool {
         && blockpedia::get_block(name).is_some()
 }
 
-pub(crate) fn is_copper_bulb(name: &str) -> bool {
-    name.starts_with("minecraft:")
-        && name.ends_with("copper_bulb")
-        && blockpedia::get_block(name).is_some()
-}
-
 pub(crate) fn assumed_mcje_version_support(blocks: &[Block]) -> AssumedMcjeVersionSupport {
     use AssumedMcjeVersionSupport::*;
     blocks
@@ -232,7 +226,6 @@ pub(crate) fn assumed_mcje_version_support(blocks: &[Block]) -> AssumedMcjeVersi
             | "minecraft:cobblestone_wall"
             | "minecraft:mossy_cobblestone_wall" => V1_13,
             "minecraft:honey_block" => V1_15,
-            name if is_copper_bulb(name) => V1_20_3,
             _ => Beta1_7,
         })
         .max()
@@ -308,7 +301,6 @@ pub fn normalize(mut block: Block) -> Result<Block> {
         "barrier",
     ]
     .contains(&short.as_str())
-        && !is_copper_bulb(&block.name)
     {
         let facts = blockpedia::get_block(&block.name)
             .ok_or_else(|| anyhow!("unknown vanilla block {}", block.name))?;

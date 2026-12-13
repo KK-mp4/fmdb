@@ -69,6 +69,32 @@
 .card-meta{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
 .card-date{font-size:.7rem;white-space:nowrap}
 
+.trophy-list{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:0;padding:0}
+.trophy-list>li{min-width:0}
+.card-content>.trophy-list{margin-bottom:12px}
+.designer-trophies{margin-bottom:24px}
+.designer-trophies h2{margin-bottom:10px}
+.trophy-badge{
+  --trophy-gold:#efc77e;
+  display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-radius:5px;
+  border:1px solid color-mix(in srgb,var(--trophy-gold) 33%,var(--panel));
+  background:color-mix(in srgb,var(--trophy-gold) 9%,var(--panel));
+  color:var(--trophy-gold);font-size:.78rem;line-height:1.35;overflow-wrap:anywhere;text-decoration:none;
+}
+a.trophy-badge:hover,a.trophy-badge:focus-visible{
+  border-color:var(--trophy-gold);
+  background:color-mix(in srgb,var(--trophy-gold) 18%,var(--panel));
+}
+.trophy-icon{position:relative;flex:none;width:16px;height:16px}
+.trophy-icon::before,.trophy-icon::after{content:'';position:absolute}
+.trophy-icon::before{inset:3px 0 6px;border:1px solid #d79c4d;border-radius:1px 1px 4px 4px}
+.trophy-icon::after{
+  inset:0;
+  background:linear-gradient(90deg,#ffe4a8 0 33%,var(--trophy-gold) 33% 68%,#d79c4d 68%);
+  clip-path:polygon(3px 1px,13px 1px,13px 7px,12px 7px,12px 9px,10px 9px,10px 10px,9px 10px,
+    9px 13px,12px 13px,12px 15px,4px 15px,4px 13px,7px 13px,7px 10px,6px 10px,6px 9px,4px 9px,4px 7px,3px 7px);
+}
+
 @media(max-width:760px){.site-nav{gap:4px clamp(8px,2.8vw,20px)}}
 
 .open-problems{max-width:1080px}

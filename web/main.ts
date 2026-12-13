@@ -7,6 +7,7 @@ import { mountModels } from './models';
 import { mountPareto } from './pareto';
 import { mountDesigners } from './designers';
 import { mountViewer } from './viewer';
+import { machineTrophies } from './trophies';
 import './style.css';
 
 const root = document.querySelector<HTMLElement>('#app')!;
@@ -224,6 +225,24 @@ function renderGrid() {
     pagination.append(previous, el('span', 'muted', `Page ${pageNumber + 1} of ${pages}`), next); section.append(pagination);
   }
 }
+function trophyList(machines: readonly Machine[], linkToMachine = false) {
+  const list = el('ul', 'trophy-list');
+  list.setAttribute('role', 'list');
+  list.setAttribute('aria-label', 'Trophies');
+  for (const { id } of machines) {
+    for (const title of machineTrophies.get(id) ?? []) {
+      const item = el('li');
+      const badge = linkToMachine ? archiveLink('', id, 'trophy-badge') : el('span', 'trophy-badge');
+      const icon = el('span', 'trophy-icon');
+      icon.setAttribute('aria-hidden', 'true');
+      badge.append(icon, el('span', '', title));
+      item.append(badge);
+      list.append(item);
+    }
+  }
+  return list.childElementCount ? list : null;
+}
+
 function machineCard(machine: Machine) {
   const { id, name, creation_date, movement_modes } = machine;
   const card = el('article', 'machine-card');
@@ -239,6 +258,8 @@ function machineCard(machine: Machine) {
   }
   const content = el('div', 'card-content'); content.append(meta);
   const title = el('h3'); title.append(archiveLink(name, id)); content.append(title, el('p', 'muted card-designer', designerNames(machine)));
+  const trophies = trophyList([machine]);
+  if (trophies) content.append(trophies);
   const stats = el('p', 'card-stats'); stats.append(el('span', '', `${machine.block_count} blocks`), el('span', 'muted', dimensions(machine)));
   const count = machine.movement_mode_count ?? movement_modes.length;
   const shortestCycle = Math.min(...movement_modes.map(m => Number(m.cycle_gt)));
@@ -285,7 +306,14 @@ function renderDesignerProfile(route: string) {
     accounts.append(el('span', 'muted small', `Discord · ${designer.dc_username}`));
   }
   if (accounts.childElementCount) info.append(accounts);
-  section.append(header, el('h2', '', 'Contributions'));
+  section.append(header);
+  const trophies = trophyList(contributions, true);
+  if (trophies) {
+    const awards = el('section', 'designer-trophies');
+    awards.append(el('h2', '', 'Trophies'), trophies);
+    section.append(awards);
+  }
+  section.append(el('h2', '', 'Contributions'));
   if (contributions.length) {
     const grid = el('div', 'machine-grid');
     for (const machine of contributions) grid.append(machineCard(machine));

@@ -36,6 +36,39 @@ async function expectViewportFit(page: Page) {
   expect(visible).toBe(true);
 }
 
+test('trophies appear on machine cards and link to the awarded builds on designer profiles', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const slimelessTrophies = ['First slimeless flying machine', 'First slimeless upwards flying machine'];
+  const pushLimitTrophy = 'First minimal push limit 2 flying machine';
+  await page.goto('/');
+  await page.locator('#filter-input').fill('{ id: { in: [20, 21, 1163] } }');
+  await page.getByRole('button', { name: 'Apply filter' }).click();
+  const card = (id: number) => page.locator('.machine-card', { has: page.locator(`h3 a[href="/?id=${id}"]`) });
+  const trophies = (id: number) => card(id).getByRole('list', { name: 'Trophies' });
+  await expect(trophies(20).getByRole('listitem')).toHaveText(slimelessTrophies);
+  await expect(card(21)).toBeVisible();
+  await expect(trophies(21)).toHaveCount(0);
+  await expect(trophies(1163).getByRole('listitem')).toHaveText([pushLimitTrophy]);
+
+  await page.setViewportSize({ width: 320, height: 720 });
+  const slimeless = catalog.machines.find(machine => machine.id === 20)!;
+  await page.goto(`/designers?id=${slimeless.designers[0].id}`);
+  const profileTrophies = page.locator('.designer-trophies').getByRole('list', { name: 'Trophies' });
+  for (const name of slimelessTrophies) {
+    await expect(profileTrophies.getByRole('link', { name, exact: true })).toHaveAttribute('href', '/?id=20');
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+
+  const coDesigners = catalog.machines.find(machine => machine.id === 1163)!.designers;
+  expect(coDesigners.length).toBeGreaterThan(1);
+  for (const designer of coDesigners) {
+    await page.goto(`/designers?id=${designer.id}`);
+    await expect(profileTrophies.getByRole('link', { name: pushLimitTrophy })).toHaveAttribute('href', '/?id=1163');
+  }
+  await profileTrophies.getByRole('link', { name: pushLimitTrophy }).click();
+  await expect(page).toHaveURL('/?id=1163');
+});
+
 test('designer bubble area represents contributions, with hover names and database avatars', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
   await page.goto('/designers');

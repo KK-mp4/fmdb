@@ -89,6 +89,7 @@ const formatSpeed = (value: number) => {
   const fixed = Number(value.toFixed(3));
   return value > 0 && fixed === 0 ? value.toExponential(3) : String(fixed);
 };
+const buildCostFormat = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
 const formatCreationDate = (timestamp: number) => new Date(timestamp * 1000).toISOString().slice(0, 10);
 
 function machineThumbnail(machine: Machine, alt: string) {
@@ -109,6 +110,7 @@ type SortOption = { label: string } & (
 const sortOptions: Record<string, SortOption> = {
   date: { label: 'Creation date', key: machine => machine.creation_date },
   blocks: { label: 'Block count', key: machine => machine.block_count },
+  build_cost: { label: 'Build cost', key: machine => machine.build_cost },
   speed: { label: 'Speed (blocks/s)', compare: compareMachineSpeed },
   push: { label: 'Minimal push limit', key: machine => machine.minimal_push_limit },
   volume: { label: 'Volume', key: volume },
@@ -496,8 +498,9 @@ function renderDesignerProfile(route: string) {
 function statistics(machine: Machine) {
   const aside = el('aside', 'statistics'); aside.append(el('h2', 'eyebrow', 'Machine details'));
   const list = el('dl', 'stats');
+  const buildCost = machine.build_cost == null ? 'Unavailable' : `${buildCostFormat.format(machine.build_cost)} points`;
   const stats: [string, string | number | null | undefined][] = [
-    ['Blocks', machine.block_count], ['Dimensions', dimensions(machine)],
+    ['Blocks', machine.block_count], ['Build cost', buildCost], ['Dimensions', dimensions(machine)],
     ['Direction count', machine.direction_count],
     ['Movement mode count', machine.movement_mode_count ?? machine.movement_modes.length],
     ['Minimal push limit', machine.minimal_push_limit],

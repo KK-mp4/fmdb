@@ -21,6 +21,7 @@ export interface Machine {
   source_data_version: number | null; creation_date: number | null; source_url: string | null;
   assumed_mcje_version_support?: AssumedMcjeVersionSupport | null;
   designers: Designer[]; size_x: number; size_y: number; size_z: number; block_count: number;
+  build_cost?: number | null;
   block_palette: { block: string; count: number }[]; movement_modes: MovementMode[];
   direction_count: number; movement_mode_count: number;
   minimal_push_limit?: number | null;

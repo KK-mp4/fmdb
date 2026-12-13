@@ -201,6 +201,7 @@ test('the directionality mismatch preset finds different counts and the details 
   const mode = vertical.movement_modes[0];
   const twoModes = {
     ...vertical,
+    build_cost: 3055 / 6,
     direction_count: 1,
     movement_mode_count: 2,
     movement_modes: [mode, { ...mode, cycle_gt: Number(mode.cycle_gt) + 2 }],
@@ -222,7 +223,8 @@ test('the directionality mismatch preset finds different counts and the details 
   await page.locator('.machine-card .card-open').click();
 
   const stats = page.locator('.statistics .stats');
-  await expect(stats.locator('dt')).toHaveText(['Blocks', 'Dimensions', 'Direction count', 'Movement mode count']);
+  await expect(stats.locator('dt')).toHaveText(['Blocks', 'Build cost', 'Dimensions', 'Direction count', 'Movement mode count']);
+  await expect(stats.locator('dt:has-text("Build cost") + dd')).toHaveText('509.17 points');
   await expect(stats.locator('dt:has-text("Direction count") + dd')).toHaveText('1');
   await expect(stats.locator('dt:has-text("Movement mode count") + dd')).toHaveText('2');
   await expect(page.locator('.statistics').getByRole('heading', { name: 'Designers' })).toHaveCount(0);
@@ -379,13 +381,13 @@ test('catalog sorts each metric in both directions and keeps missing values last
   const mode = (x: number, cycle_gt: number, pinhole_size?: number | null) =>
     ({ x, y: 0, z: 0, cycle_gt, pinhole_size, transformation_mask: 1 });
   const machines = [
-    { ...machine, id: 1, creation_date: null, block_count: 9, size_x: 3, size_y: 3, size_z: 3,
+    { ...machine, id: 1, creation_date: null, block_count: 9, build_cost: null, size_x: 3, size_y: 3, size_z: 3,
       movement_modes: [], direction_count: 0, movement_mode_count: 0, minimal_push_limit: null },
-    { ...machine, id: 2, creation_date: 0, block_count: 6, size_x: 8, size_y: 8, size_z: 8,
+    { ...machine, id: 2, creation_date: 0, block_count: 6, build_cost: 4.6662, size_x: 8, size_y: 8, size_z: 8,
       movement_modes: [mode(1, 20, 8), mode(2, 10, 2), mode(1, 18)], direction_count: 1, movement_mode_count: 3, minimal_push_limit: 6 },
-    { ...machine, id: 3, creation_date: 100, block_count: 7, size_x: 7, size_y: 1, size_z: 1,
+    { ...machine, id: 3, creation_date: 100, block_count: 7, build_cost: 4.6661, size_x: 7, size_y: 1, size_z: 1,
       movement_modes: [mode(3, 20, 5), mode(-1, 20, null)], direction_count: 2, movement_mode_count: 2, minimal_push_limit: 2 },
-    { ...machine, id: 4, creation_date: null, block_count: 6, size_x: 6, size_y: 1, size_z: 1,
+    { ...machine, id: 4, creation_date: null, block_count: 6, build_cost: 1.5, size_x: 6, size_y: 1, size_z: 1,
       movement_modes: [mode(1, 20)], direction_count: 1, movement_mode_count: undefined, minimal_push_limit: 3 },
   ];
   await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
@@ -395,7 +397,7 @@ test('catalog sorts each metric in both directions and keeps missing values last
   const cards = page.locator('.machine-card .eyebrow');
   const expectOrder = (ids: number[]) => expect(cards).toHaveText(ids.map(id => `FM / 000${id}`));
   await expect(sort.locator('option')).toHaveText([
-    'Creation date', 'Block count', 'Speed (blocks/s)', 'Minimal push limit',
+    'Creation date', 'Block count', 'Build cost', 'Speed (blocks/s)', 'Minimal push limit',
     'Volume', 'Pinhole size', 'Direction count', 'Movement mode count',
   ]);
   await expect(sort).toHaveValue('date');
@@ -406,6 +408,7 @@ test('catalog sorts each metric in both directions and keeps missing values last
   const orders: [string, number[], number[]][] = [
     ['date', [2, 3, 1, 4], [3, 2, 1, 4]],
     ['blocks', [2, 4, 3, 1], [1, 3, 2, 4]],
+    ['build_cost', [4, 3, 2, 1], [2, 3, 4, 1]],
     ['speed', [4, 3, 2, 1], [2, 3, 4, 1]],
     ['push', [3, 4, 2, 1], [2, 4, 3, 1]],
     ['volume', [4, 3, 1, 2], [2, 1, 3, 4]],

@@ -1,10 +1,11 @@
 use crate::{
     archive::{validate_thumbnail, Archive, OpenProblem, TimelineEvent},
+    build_cost,
     export::{verified_export, TARGETS},
     write_atomic,
 };
 use anyhow::{ensure, Context, Result};
-use fmdb_core::{Catalog, ExportCapability};
+use fmdb_core::{Catalog, Designer, ExportCapability, Machine, StatInfo};
 use nucleation::formats::snapshot::from_snapshot;
 use std::{
     collections::BTreeSet,
@@ -13,13 +14,22 @@ use std::{
 };
 
 #[derive(serde::Serialize)]
-struct SiteCatalog<'a> {
-    #[serde(flatten)]
-    catalog: &'a Catalog,
+struct SiteCatalog {
+    schema_version: u32,
+    machines: Vec<SiteMachine>,
+    designers: Vec<Designer>,
+    stats: Vec<StatInfo>,
     timeline_events: Vec<TimelineEvent>,
     open_problems: Vec<OpenProblem>,
     /// The model of every engine (`Engine::model`), for the Models page.
     models: Vec<serde_json::Value>,
+}
+
+#[derive(serde::Serialize)]
+struct SiteMachine {
+    #[serde(flatten)]
+    machine: Machine,
+    build_cost: Option<f64>,
 }
 
 #[derive(serde::Deserialize)]
@@ -74,7 +84,12 @@ pub fn build(archive: &Archive, output: &Path) -> Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeSet::new(),
         Err(error) => return Err(error.into()),
     };
-    let mut catalog = archive.catalog()?;
+    let Catalog {
+        schema_version,
+        machines,
+        designers,
+        stats,
+    } = archive.catalog()?;
     let pack_path = crate::project_root().join(".cache/assets/vanilla-1.20.4.zip");
     let pack =
         std::fs::read(&pack_path).context("missing pinned vanilla assets; run pnpm assets")?;
@@ -86,7 +101,8 @@ pub fn build(archive: &Archive, output: &Path) -> Result<()> {
         "resource pack checksum mismatch"
     );
     write_atomic(&output.join("assets/vanilla-1.20.4.zip"), &pack)?;
-    for machine in &mut catalog.machines {
+    let mut site_machines = Vec::with_capacity(machines.len());
+    for mut machine in machines {
         let blobs = archive.blobs(machine.id)?;
         ensure!(
             crate::sha256(&blobs.original) == machine.original_sha256,
@@ -102,6 +118,7 @@ pub fn build(archive: &Archive, output: &Path) -> Result<()> {
             &blobs.original,
         )?;
         let schematic = from_snapshot(&blobs.ir)?;
+        let build_cost = build_cost::points(&machine.block_palette, &schematic);
         for &(version, data_version) in TARGETS {
             for format in ["litematic", "schem"] {
                 if format == "schem" && data_version < 1631 {
@@ -125,6 +142,10 @@ pub fn build(archive: &Archive, output: &Path) -> Result<()> {
                 }
             }
         }
+        site_machines.push(SiteMachine {
+            machine,
+            build_cost,
+        });
     }
     for (id, bytes) in archive.designer_avatars()? {
         ensure!(
@@ -133,12 +154,16 @@ pub fn build(archive: &Archive, output: &Path) -> Result<()> {
         );
         write_atomic(&output.join(format!("files/designers/{id}.webp")), &bytes)?;
     }
-    let catalog_json = serde_json::to_vec_pretty(&SiteCatalog {
-        catalog: &catalog,
+    let catalog = SiteCatalog {
+        schema_version,
+        machines: site_machines,
+        designers,
+        stats,
         timeline_events: archive.timeline_events()?,
         open_problems: archive.open_problems()?,
         models: crate::engine::Engine::ALL.into_iter().map(crate::engine::Engine::model).collect::<Result<_>>()?,
-    })?;
+    };
+    let catalog_json = serde_json::to_vec_pretty(&catalog)?;
     prune_generated_files(output, &previous, &catalog_assets(&catalog_json)?)?;
     write_atomic(&output.join("catalog.json"), &catalog_json)?;
     write_atomic(

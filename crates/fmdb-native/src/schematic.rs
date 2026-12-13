@@ -207,7 +207,7 @@ fn extract_with_limit(schematic: &UniversalSchematic, max_blocks: usize) -> Resu
     Ok(cells.into_values().collect())
 }
 
-fn is_glazed_terracotta(name: &str) -> bool {
+pub(crate) fn is_glazed_terracotta(name: &str) -> bool {
     name.starts_with("minecraft:")
         && name.ends_with("_glazed_terracotta")
         && blockpedia::get_block(name).is_some()

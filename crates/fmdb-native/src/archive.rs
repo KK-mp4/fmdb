@@ -61,7 +61,6 @@ pub fn pipeline_revision() -> String {
         include_bytes!("../../fmdb-core/src/transform.rs").as_slice(),
         include_bytes!("../../fmdb-core/src/model.rs").as_slice(),
         include_bytes!("prepare.rs").as_slice(),
-        include_bytes!("walls.rs").as_slice(),
         include_bytes!("weather.rs").as_slice(),
         include_bytes!("entities.rs").as_slice(),
         include_bytes!("engine/mod.rs").as_slice(),

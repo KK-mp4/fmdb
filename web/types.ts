@@ -26,7 +26,7 @@ export interface Machine {
   direction_count: number; movement_mode_count: number;
   minimal_push_limit?: number | null;
   /** Undecided is null/undefined. */
-  is_active?: boolean | null; is_lightning_proof?: boolean | null; is_self_returning?: boolean | null;
+  is_lightning_proof?: boolean | null;
   thumbnail_url: string; viewer_url: string; original_url: string; exports: ExportCapability[];
   /** Per stat id (Catalog.stats): labels of the engines that confirm this machine's value; the other engines of the stat failed to. */
   verified: Record<string, string[]>;

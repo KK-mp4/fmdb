@@ -1,4 +1,4 @@
-use crate::{export::verified_export, import::Metadata, schematic, simulation, stats, walls, weather};
+use crate::{export::verified_export, import::Metadata, schematic, simulation, stats, weather};
 use anyhow::{ensure, Context, Result};
 use fmdb_core::{AssumedMcjeVersionSupport, Behavior, Block, MovementMode, PaletteEntry};
 use nucleation::{formats::snapshot::to_snapshot, UniversalSchematic};
@@ -125,18 +125,8 @@ pub(crate) fn prepare_machine(
             cached_engines,
             &metadata.starting_sequence,
         )?;
-        let (is_active, is_self_returning) = walls::wall_behavior(
-            engine,
-            &blocks,
-            &entities,
-            &modes,
-            max_ticks,
-            &metadata.starting_sequence,
-        );
         let behavior = Behavior {
-            is_active,
             is_lightning_proof: weather::lightning_proof(&blocks),
-            is_self_returning,
         };
         (modes, verification, behavior)
     };

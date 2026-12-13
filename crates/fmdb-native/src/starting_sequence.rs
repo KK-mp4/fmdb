@@ -147,25 +147,6 @@ pub(crate) fn activations(
 }
 
 impl Activation {
-    pub(crate) fn translated(&self, by: Pos) -> Self {
-        match self {
-            Self::Automatic(pos, pulse) => {
-                Self::Automatic(Pos::new(pos.x + by.x, pos.y + by.y, pos.z + by.z), *pulse)
-            }
-            Self::Sequence(events) => Self::Sequence(
-                events
-                    .iter()
-                    .map(|e| Event {
-                        x: e.x + by.x,
-                        y: e.y + by.y,
-                        z: e.z + by.z,
-                        ..*e
-                    })
-                    .collect(),
-            ),
-        }
-    }
-
     pub(crate) fn transformed(&self, transform: Transform) -> Self {
         match self {
             Self::Automatic(pos, pulse) => Self::Automatic(transform.apply(*pos), *pulse),

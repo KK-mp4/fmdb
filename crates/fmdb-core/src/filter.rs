@@ -128,7 +128,7 @@ fn field_type(kind: Kind, field: &str) -> Result<FieldType> {
             | "original_sha256"
             | "assumed_mcje_version_support",
         ) => Text,
-        (Kind::Machine, "is_active" | "is_lightning_proof" | "is_self_returning") => Bool,
+        (Kind::Machine, "is_lightning_proof") => Bool,
         (Kind::Machine, "designers") => Collection(Kind::Designer),
         (Kind::Machine, "movement_modes") => Collection(Kind::Mode),
         (Kind::Machine, "block_palette") => Collection(Kind::Palette),
@@ -334,11 +334,11 @@ mod tests {
     }
     #[test]
     fn behavior_fields_are_nullable_booleans() {
-        let f = MachineFilter::parse("{ is_active: { eq: false }, is_lightning_proof: { is_null: true } }").unwrap();
-        assert!(evaluate(&f.0, &serde_json::json!({"is_active": false, "is_lightning_proof": null})));
-        assert!(!evaluate(&f.0, &serde_json::json!({"is_active": null, "is_lightning_proof": null})));
-        assert!(MachineFilter::parse("{ is_self_returning: { eq: 1 } }").is_err());
-        assert!(MachineFilter::parse("{ is_active: { gt: true } }").is_err());
+        let f = MachineFilter::parse("{ is_lightning_proof: { is_null: true } }").unwrap();
+        assert!(evaluate(&f.0, &serde_json::json!({"is_lightning_proof": null})));
+        assert!(!evaluate(&f.0, &serde_json::json!({"is_lightning_proof": true})));
+        assert!(MachineFilter::parse("{ is_lightning_proof: { eq: 1 } }").is_err());
+        assert!(MachineFilter::parse("{ is_lightning_proof: { gt: true } }").is_err());
     }
     #[test]
     fn boolean_and_empty_collection_semantics() {

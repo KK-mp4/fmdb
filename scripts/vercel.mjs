@@ -2,7 +2,8 @@ import { cp, mkdir, readFile, writeFile, rm, realpath, lstat } from 'node:fs/pro
 import { resolve, relative, isAbsolute } from 'node:path';
 
 const output = resolve('.vercel/output');
-const { services: { app: { routes, outputDirectory } } } = JSON.parse(await readFile('vercel.json', 'utf8'));
+const config = JSON.parse(await readFile('vercel.json', 'utf8'));
+const { routes, outputDirectory } = config.services.fmdb;
 await mkdir(output, { recursive: true });
 const root = await realpath(process.cwd());
 const actualOutput = await realpath(output);

@@ -467,7 +467,12 @@ test('header navigation opens each page, preserves filters, and supports history
   await page.setViewportSize({ width: 390, height: 844 });
   for (const name of ['Catalog', 'Designers', 'Timeline', 'Pareto frontier', 'Open problems', 'About', 'Simulator engines']) await expect(navigation.getByRole('link', { name, exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
-  await page.goto('/?page=about'); await expect(page.locator('#app')).toHaveText('About');
+  await page.goto('/?page=about');
+  await expect(page).toHaveTitle('About | Flying Machine DB');
+  await expect(page.getByRole('heading', { name: 'About', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Catalog for Minecraft Java Edition engines', level: 3 })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'contribution guide' })).toHaveAttribute('href', 'https://github.com/KK-mp4/fmdb/blob/main/CONTRIBUTING.md');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
 
 test('saved catalog filters and sorting persist and the filter is shared by Timeline and Pareto', async ({ page, request }) => {

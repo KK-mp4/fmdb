@@ -2,6 +2,7 @@ import init, { filter_ids } from './pkg/fmdb_web.js';
 import defaultAvatarUrl from './default-avatar.webp?no-inline';
 import { assumedMcjeVersions, type Designer, type Catalog, type Machine, type MovementMode, type TimelineEvent } from './types';
 import { compareMachineSpeed, smallestPinhole, speed, volume } from './metrics';
+import { renderReadme } from './about';
 import { openProblems } from './open-problems';
 import { mountModels } from './models';
 import { mountPareto } from './pareto';
@@ -786,7 +787,7 @@ function render() {
   disposePage?.(); disposePage = undefined; viewerStatus = ''; root.replaceChildren();
   document.body.classList.remove('machine-page');
   const route = routeId(), page = routePage();
-  const pageTitle = { designers: 'Designers', timeline: 'Timeline', pareto: 'Pareto frontier', 'open-problems': 'Open problems', engines: 'Simulator engines', about: '', catalog: '' }[page];
+  const pageTitle = { designers: 'Designers', timeline: 'Timeline', pareto: 'Pareto frontier', 'open-problems': 'Open problems', engines: 'Simulator engines', about: 'About', catalog: '' }[page];
   document.title = pageTitle ? `${pageTitle} | Flying Machine DB` : 'Flying Machine DB';
   document.querySelectorAll<HTMLAnchorElement>('.site-nav a').forEach(item => {
     if (item.dataset.page === page) item.setAttribute('aria-current', 'page');
@@ -804,7 +805,9 @@ function render() {
   } else if (page === 'engines') {
     mountModels(root, catalog, archiveLink);
   } else if (page === 'about') {
-    root.append(el('h1', '', 'About'));
+    const about = el('section', 'about-page');
+    about.append(el('h1', '', 'About'), renderReadme());
+    root.append(about);
   } else if (!route) {
     const hero = el('section', 'hero'); hero.append(el('h1', '', 'A collection in motion.'), el('p', 'muted', 'Explore flying machines with verified movement.'));
     root.append(hero, filterPanel(), resultsSection()); renderGrid();

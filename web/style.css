@@ -132,14 +132,16 @@ a.trophy-badge:hover,a.trophy-badge:focus-visible{
 .problem-difficulty meter::-webkit-meter-optimum-value{background:var(--primary)}
 .problem-difficulty meter::-moz-meter-bar{background:var(--primary)}
 @media(max-width:650px){.problem-list{grid-template-columns:minmax(0,1fr)}.problem-join{padding:18px}.problem-join-prompt{align-items:stretch;flex-direction:column}.problem-list-link{padding:18px}}
-.problem-content{margin-top:16px;overflow-wrap:anywhere}
-.problem-content>*+*{margin-top:1em}
-.problem-content :is(h2,h3){margin-top:1.5em}
-.problem-content img{display:block;max-width:100%;height:auto;border-radius:6px}
-.problem-content blockquote{margin-inline:0;padding-left:16px;border-left:3px solid var(--border);color:var(--muted)}
-.problem-content pre{padding:12px 16px;border-radius:6px;background:var(--panel);overflow-x:auto}
-.problem-content table{display:block;overflow-x:auto;border-collapse:collapse}
-.problem-content :is(th,td){padding:6px 10px;border:1px solid var(--border)}
+.about-page{max-width:760px;margin-inline:auto}
+.about-readme [align="center"] img{margin-inline:auto}
+:is(.problem-content,.about-readme){margin-top:16px;overflow-wrap:anywhere}
+:is(.problem-content,.about-readme)>*+*{margin-top:1em}
+:is(.problem-content,.about-readme) :is(h2,h3){margin-top:1.5em}
+:is(.problem-content,.about-readme) img{display:block;max-width:100%;height:auto;border-radius:6px}
+:is(.problem-content,.about-readme) blockquote{margin-inline:0;padding-left:16px;border-left:3px solid var(--border);color:var(--muted)}
+:is(.problem-content,.about-readme) pre{padding:12px 16px;border-radius:6px;background:var(--panel);overflow-x:auto}
+:is(.problem-content,.about-readme) table{display:block;overflow-x:auto;border-collapse:collapse}
+:is(.problem-content,.about-readme) :is(th,td){padding:6px 10px;border:1px solid var(--border)}
 
 .stat-check-title{margin:12px 0 6px;font-size:.8rem;font-weight:600;color:var(--muted)}
 .engine-checks{list-style:none;margin:0;padding:0;display:grid;gap:6px;font-size:.9rem}

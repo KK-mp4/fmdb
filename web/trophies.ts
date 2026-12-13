@@ -8,4 +8,5 @@ export const machineTrophies: ReadonlyMap<number, readonly string[]> = new Map([
   [1128, ['First MCJE 1.5 flying machine']],
   [1163, ['First minimal push limit 2 flying machine']],
   [1161, ['First minimal push limit 1 flying machine']],
+  [1298, ['First quadridirectional flying machine without stations']],
 ]);

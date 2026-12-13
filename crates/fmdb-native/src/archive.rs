@@ -116,6 +116,11 @@ pub fn pipeline_revision() -> String {
     if revision == "517837a2b0bbc6e76e33408a95b9a0a3c6d344aeb41e43422bbb459eaaca08d4" {
         return "2beb5c3652c392e04c2ed71fae846fab0141fd9d4df139da540c73bf7de49fc4".into();
     }
+    // Rotated trials that time out now leave their mode unconfirmed. They previously
+    // rejected the import, so existing imports still have the same verified masks.
+    if revision == "0f09eebf17e79e6854aca3ee397fb73989c2ace1689ac512f5e4e4b90fc852fb" {
+        return "242ba5242bef4d80bf2c0da14c323d44de6b032c0f24521295c6a2546f2c8bce".into();
+    }
     revision
 }
 

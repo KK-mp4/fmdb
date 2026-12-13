@@ -14,6 +14,7 @@ fn problem_metadata_migrates_and_preserves_edits_on_reopen() -> Result<()> {
     archive.connection.execute_batch(
         "DROP TABLE open_problems;
          ALTER TABLE flying_machines DROP COLUMN reimport_locked;
+         ALTER TABLE flying_machines DROP COLUMN behavior;
          UPDATE archive_meta SET value = '10' WHERE key = 'schema_version';
          PRAGMA user_version = 10;
          INSERT INTO timeline_events (title, occurred_at) VALUES ('Keep this event', 0);",

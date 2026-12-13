@@ -63,14 +63,15 @@ WORKING ENGINES
 
 Repository: https://github.com/KK-mp4/fmdb
 
-Read the fmdb README for the current import, metadata, and validation workflow.
+Read the fmdb contribution guide for the import, metadata, and validation workflow:
+https://github.com/KK-mp4/fmdb/blob/main/CONTRIBUTING.md
 Supply a reproducible .schematic, .schem, or .litematic file with a matching JSON
 metadata sidecar, including designer credit, game-version support, and sources
 where known. Put the files in catalog/ and let the importer organize them.
 
 Use the documented workflow from the repository root:
 
-    cargo run --locked -p fmdb-native -- sync catalog
+    cargo run --locked -p fmdb-native -- import catalog
     cargo run --locked -p fmdb-native -- verify catalog
 
 Review the resulting catalog paths and data/fmdb.sqlite3 changes. Include the
@@ -81,7 +82,7 @@ conditions, special initialization, and exact Minecraft version required.
 Report simulator results and in-game evidence separately, including limitations
 where a simulator does not cover the engine's mechanics.
 
-Send working engines as pull requests to:
+Send working engines as pull requests targeting the develop branch:
 https://github.com/KK-mp4/fmdb/pulls
 
 Reference the problem ID and URL in the pull request. A new record or useful

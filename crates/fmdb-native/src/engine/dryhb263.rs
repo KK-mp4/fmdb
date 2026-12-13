@@ -30,8 +30,8 @@
 //! `mc263_tick`). `pinhole_size` is left 0 here; `Engine::trial` fills it from the shift for every engine.
 //!
 //! # Input mapping
-//! - Normalized `stone` becomes the engine's one inert solid (`sandstone`); normalized cyan glazed terracotta becomes its
-//!   push-only `cyan_glazed_terracotta`.
+//! - Normalized `cobblestone` becomes the engine's one inert solid (`sandstone`); normalized orange glazed terracotta
+//!   becomes its push-only `cyan_glazed_terracotta`.
 //! - `note_block` uses its `instrument` (harp, basedrum, hat, bass or snare only; another instrument is an error) and `note`.
 //! - Blocks the engine has no mapping for (bedrock, barrier, ...) are an error, never silently replaced. This also protects
 //!   the engine: its parser calls `exit()` on a missing key or unknown name, so every key is always supplied here.
@@ -62,7 +62,7 @@ pub fn block_line(b: &Block) -> Result<String> {
     let facing = prop(b, "facing", "north");
     let name = b.name.strip_prefix("minecraft:").unwrap_or(&b.name);
     Ok(match name {
-        "stone" | "sandstone" => "sandstone".into(),
+        "cobblestone" | "stone" | "sandstone" => "sandstone".into(),
         "glass" => "glass".into(),
         "slime_block" | "honey_block" | "redstone_block" | "obsidian" => name.into(),
         "tnt" => {
@@ -74,7 +74,9 @@ pub fn block_line(b: &Block) -> Result<String> {
         }
         "sand" => "sand".into(),
         "anvil" | "chipped_anvil" | "damaged_anvil" => format!("anvil facing={facing}"),
-        "cyan_glazed_terracotta" => format!("cyan_glazed_terracotta facing={facing}"),
+        "orange_glazed_terracotta" | "cyan_glazed_terracotta" => {
+            format!("cyan_glazed_terracotta facing={facing}")
+        }
         "observer" => format!("observer facing={facing} powered={}", flag(b, "powered")),
         "piston" | "sticky_piston" => format!(
             "piston sticky={} facing={facing} extended={}",

@@ -69,6 +69,7 @@ pub fn legacy_state(b: &Block) -> Result<u32> {
     };
     let (id, meta) = match b.name.as_str() {
         "minecraft:stone" => (1, 0),
+        "minecraft:cobblestone" => (4, 0),
         "minecraft:glass" => (20, 0),
         "minecraft:slime_block" => (165, 0),
         "minecraft:redstone_block" => (152, 0),
@@ -90,6 +91,7 @@ pub fn legacy_state(b: &Block) -> Result<u32> {
         "minecraft:observer" => (218, facing()? | flag(b, "powered") << 3),
         "minecraft:redstone_lamp" => (if flag(b, "lit") == 1 { 124 } else { 123 }, 0),
         "minecraft:note_block" => (25, 0),
+        "minecraft:orange_glazed_terracotta" => (236, horizontal()?),
         "minecraft:cyan_glazed_terracotta" => (244, horizontal()?),
         "minecraft:oak_fence_gate" => (
             107,

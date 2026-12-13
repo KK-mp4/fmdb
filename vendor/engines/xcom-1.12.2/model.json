@@ -13,6 +13,7 @@
     "World box": "256 blocks tall (the machine must be under 128 tall)"
   },
   "blocks": [
+    "cobblestone",
     "stone",
     "cyan_terracotta",
     "glass",

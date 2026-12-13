@@ -25,7 +25,7 @@ pub fn block_line(b: &Block) -> Result<String> {
     let facing = prop(b, "facing", "north");
     let name = b.name.strip_prefix("minecraft:").unwrap_or(&b.name);
     Ok(match name {
-        "stone" | "sandstone" => "sandstone".into(),
+        "cobblestone" | "stone" | "sandstone" => "sandstone".into(),
         "glass" => "glass".into(),
         "slime_block" | "honey_block" | "redstone_block" | "obsidian" => name.into(),
         "tnt" => {
@@ -37,7 +37,9 @@ pub fn block_line(b: &Block) -> Result<String> {
         }
         "sand" => "sand".into(),
         "anvil" | "chipped_anvil" | "damaged_anvil" => format!("anvil facing={facing}"),
-        "cyan_glazed_terracotta" => format!("cyan_glazed_terracotta facing={facing}"),
+        "orange_glazed_terracotta" | "cyan_glazed_terracotta" => {
+            format!("cyan_glazed_terracotta facing={facing}")
+        }
         "observer" => format!("observer facing={facing} powered={}", flag(b, "powered")),
         "piston" | "sticky_piston" => format!(
             "piston sticky={} facing={facing} extended={}",

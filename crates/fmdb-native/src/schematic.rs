@@ -266,7 +266,7 @@ pub fn normalize(mut block: Block) -> Result<Block> {
     } else if short.ends_with("fence_gate") {
         block.name = "minecraft:oak_fence_gate".into();
     } else if is_glazed_terracotta(&block.name) {
-        block.name = "minecraft:cyan_glazed_terracotta".into();
+        block.name = "minecraft:orange_glazed_terracotta".into();
     } else if [
         "hardened_clay",
         "stained_hardened_clay",
@@ -275,7 +275,7 @@ pub fn normalize(mut block: Block) -> Result<Block> {
     .contains(&short.as_str())
     {
         // Legacy names for ordinary terracotta have the same inert-solid behavior.
-        block.name = "minecraft:stone".into();
+        block.name = "minecraft:cobblestone".into();
         block.properties.clear();
     } else if ![
         "piston",
@@ -305,7 +305,7 @@ pub fn normalize(mut block: Block) -> Result<Block> {
         let facts = blockpedia::get_block(&block.name)
             .ok_or_else(|| anyhow!("unknown vanilla block {}", block.name))?;
         // A full cube can still be an active mechanism. Only inert material
-        // kinds may be abstracted; unimplemented mechanics must not become stone.
+        // kinds may be abstracted as cobblestone or glass.
         ensure!(
             !facts.has_block_entity
                 && [
@@ -330,7 +330,7 @@ pub fn normalize(mut block: Block) -> Result<Block> {
         block.name = if facts.transparent || !facts.full_cube {
             "minecraft:glass"
         } else {
-            "minecraft:stone"
+            "minecraft:cobblestone"
         }
         .into();
         block.properties.clear();

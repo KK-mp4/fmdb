@@ -179,9 +179,9 @@ const presetRows: { name: string; options: FilterPreset[]; multiple?: boolean }[
         assumed_mcje_version_support: { in: ["Beta 1.7+", "1.5+", "1.8+", "1.11+", "1.12+"] },
         block_palette: { none: { block: { in: [
         "minecraft:redstone_block", "minecraft:observer", "minecraft:redstone_lamp",
-        "minecraft:note_block", "minecraft:stone", "minecraft:obsidian",
-        "minecraft:bedrock", "minecraft:cyan_glazed_terracotta", "minecraft:sand",
-        "minecraft:sandstone", "minecraft:cyan_terracotta"
+        "minecraft:note_block", "minecraft:cobblestone", "minecraft:stone", "minecraft:obsidian",
+        "minecraft:bedrock", "minecraft:orange_glazed_terracotta", "minecraft:cyan_glazed_terracotta",
+        "minecraft:sand", "minecraft:sandstone", "minecraft:cyan_terracotta"
       ] } } } }`],
     ],
   },

@@ -191,8 +191,8 @@ records or unavailable export pairs, while preserving unrelated output files.
 ## Movement classification
 
 The normalized machine preserves supported functional blocks. Eligible passive
-materials become stone or glass. Plain and stained terracotta become stone,
-glazed terracotta becomes cyan glazed terracotta, and trapdoors become iron
+materials become cobblestone or glass. Plain and stained terracotta become cobblestone,
+glazed terracotta becomes orange glazed terracotta, and trapdoors become iron
 trapdoors. Original file bytes are retained separately. TNT, sand, anvils, primed TNT,
 falling sand/anvil entities and empty/chest/hopper/furnace minecarts are passed to
 Dryhb's engines, including piston interactions with entities. Other entities,

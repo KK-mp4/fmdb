@@ -131,6 +131,20 @@ pub(crate) fn compatible_engine_revision(revision: String) -> String {
             "e8a73500bb592ae25b96a6786ec0c1c28e094042619a8f231c8ae94827c708c7".into(),
         "bbc6bcdd3806d4762858ce09301f59b068afec035783d3245f71f08db9bea222" =>
             "51a8b321a5fdbdcb708a81c44c9a8f7cd70aa65e636dde28646bae5cccdda6b2".into(),
+        // Cobblestone and orange glazed terracotta use the same Dryhb states
+        // as the previous palette, including the glazed terracotta facing.
+        "1f98fba16a4920762950cc55b9a7e912106d980d751aed0335c0241be119b424" => {
+            "07c3fe9f2a34d4ca5dbb441ae0f5e8db16bc7aff20ad97ea9f95936e2dc3967a".into()
+        }
+        "6f5d9a3e6ca8b2d566a860677019dec3dddd007c7464c8953ca578dc38e0897f" => {
+            "6180cb9e2c2938065c925992998fb8153cf624716ff0e1a396e2ab2c57a1f8dd".into()
+        }
+        "a9a568437d9a2e5b2ffd1342a1c023fba6887aac00cab1d9c1a2185a61b0261c" => {
+            "615735d153b9c705d7278393c7e3cc6d728a24ae2ed413b34ceef03cb6c03280".into()
+        }
+        "ccb12d1d25d95bf435bcc7ffd046e19bc99b1b4643c2a45a37c1a49c50eb213e" => {
+            "c19de40132cc3cd9ffb5c5733420e30388859b9a4bd65f743f689ac57ccf0ca2".into()
+        }
         _ => revision,
     }
 }

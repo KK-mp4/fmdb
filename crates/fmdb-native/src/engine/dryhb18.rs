@@ -130,7 +130,7 @@ pub fn block_line(b: &Block) -> Result<String> {
     let name = b.name.strip_prefix("minecraft:").unwrap_or(&b.name);
     Ok(match name {
         // Inert full solids: the engine has one (sandstone).
-        "stone" | "sandstone" => "sandstone".into(),
+        "cobblestone" | "stone" | "sandstone" => "sandstone".into(),
         "glass" => "glass".into(),
         "slime_block" => "slime".into(),
         "redstone_block" => "redstone_block".into(),

@@ -177,7 +177,7 @@ fn normalization_keeps_functional_blocks_and_rejects_unsupported_content() {
     };
     assert_eq!(
         schematic::normalize(block("iron_block")).unwrap().name,
-        "minecraft:stone"
+        "minecraft:cobblestone"
     );
     assert_eq!(
         schematic::normalize(block("white_stained_glass"))
@@ -193,7 +193,7 @@ fn normalization_keeps_functional_blocks_and_rejects_unsupported_content() {
     ] {
         assert_eq!(
             schematic::normalize(block(name)).unwrap().name,
-            "minecraft:stone"
+            "minecraft:cobblestone"
         );
     }
     for color in [
@@ -215,13 +215,13 @@ fn normalization_keeps_functional_blocks_and_rejects_unsupported_content() {
         "black",
     ] {
         let plain = schematic::normalize(block(&format!("{color}_terracotta"))).unwrap();
-        assert_eq!(plain.name, "minecraft:stone");
+        assert_eq!(plain.name, "minecraft:cobblestone");
         assert!(plain.properties.is_empty());
         for facing in ["north", "east", "south", "west"] {
             let mut glazed = block(&format!("{color}_glazed_terracotta"));
             glazed.properties.insert("facing".into(), facing.into());
             let normalized = schematic::normalize(glazed).unwrap();
-            assert_eq!(normalized.name, "minecraft:cyan_glazed_terracotta");
+            assert_eq!(normalized.name, "minecraft:orange_glazed_terracotta");
             assert_eq!(normalized.properties["facing"], facing);
             fmdb_native::simulation::legacy_state(&normalized).unwrap();
         }
@@ -281,7 +281,7 @@ fn import_checks_version_before_replacing_wall_and_terracotta_materials() -> Res
     assert!(terracotta
         .blocks
         .iter()
-        .any(|b| b.pos == Pos::new(0, 0, 1) && b.name == "minecraft:stone"));
+        .any(|b| b.pos == Pos::new(0, 0, 1) && b.name == "minecraft:cobblestone"));
     verified_export(&terracotta.schematic, "1.12.2", "litematic")?;
 
     source.set_block(

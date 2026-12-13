@@ -7,6 +7,16 @@ export const fastestSpeed = (modes: MovementMode[]) => modes.length
   ? Math.max(...modes.map(speed))
   : null;
 
+export const volume = (machine: Machine) => machine.size_x * machine.size_y * machine.size_z;
+
+export function smallestPinhole(machine: Machine) {
+  let smallest = Infinity;
+  for (const mode of machine.movement_modes) {
+    if (mode.pinhole_size != null) smallest = Math.min(smallest, mode.pinhole_size);
+  }
+  return Number.isFinite(smallest) ? smallest : null;
+}
+
 function compareModeSpeed(a: MovementMode, b: MovementMode) {
   const left = BigInt(distance(a)) * BigInt(b.cycle_gt);
   const right = BigInt(distance(b)) * BigInt(a.cycle_gt);

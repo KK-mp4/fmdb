@@ -154,10 +154,13 @@ test('filter presets use the normalized block palette', async ({ page, request }
     ['Slimeless', [1, 3, 4, 5, 6, 7, 9, 10, 12, 13, 14, 15, 16, 17]],
     ['Push-only', [2, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19]],
     ['Slimeball-less', [9, 11, 12, 13, 14, 15, 16, 17, 19]],
+    ['No redstone blocks', [1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]],
     ['Sunlight transparent', [1, 2, 8, 9, 11, 17, 18, 19]],
   ] as const) {
-    await page.getByRole('button', { name, exact: true }).click();
+    const preset = page.getByRole('button', { name, exact: true });
+    await preset.click();
     await expect(page.locator('.machine-card .eyebrow')).toHaveText(ids.map(id => `FM / ${String(id).padStart(4, '0')}`));
+    await preset.click();
   }
   await expect(page.getByRole('button', { name: 'Fast engines' })).toHaveCount(0);
 });
@@ -177,18 +180,21 @@ test('sunlight transparency only includes known version support through 1.12', a
 
 test('directionality presets use direction counts even when movement mode counts differ', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
-  const machines = [1, 2, 3, 0].map((directions, index) => ({
+  const machines = [1, 2, 3, 4, 0].map((directions, index) => ({
     ...catalog.machines[0], id: index + 1, direction_count: directions, movement_mode_count: directions + 1,
   }));
   await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
   await page.goto('/');
-  for (const [name, id] of [['Unidirectional', 1], ['Bidirectional', 2]] as const) {
-    await page.getByRole('button', { name, exact: true }).click();
-    await expect(page.locator('.machine-card .eyebrow')).toHaveText([`FM / 000${id}`]);
+  const presets = page.getByRole('group', { name: 'Directionality' });
+  for (const [name, ids] of [['Unidirectional', [1]], ['Bidirectional', [2]], ['Multidirectional (3+)', [3, 4]]] as const) {
+    await presets.getByRole('button', { name, exact: true }).click();
+    await expect(presets.getByRole('button', { pressed: true })).toHaveText(name);
+    await expect(page.locator('.machine-card .eyebrow')).toHaveText(ids.map(id => `FM / 000${id}`));
   }
+  await expect(page.getByRole('textbox', { name: 'Filter the archive' })).toHaveValue('{ direction_count: { gte: 3 } }');
 });
 
-test('the What? preset finds different counts and the details show known values', async ({ page, request }) => {
+test('the directionality mismatch preset finds different counts and the details show known values', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
   const bidirectional = catalog.machines.find(machine => machine.id === 3)!;
   const vertical = catalog.machines.find(machine => machine.id === 20)!;
@@ -208,7 +214,10 @@ test('the What? preset finds different counts and the details show known values'
 
   await page.goto('/');
   await expect(page.locator('.machine-card')).toHaveCount(2);
-  await page.getByRole('button', { name: 'What?', exact: true }).click();
+  const preset = page.getByRole('button', { name: 'Directonality ≠ movement modes', exact: true });
+  await preset.click();
+  await page.reload();
+  await expect(preset).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.machine-card .card-open')).toHaveAttribute('href', '/?id=20');
   await page.locator('.machine-card .card-open').click();
 
@@ -218,7 +227,6 @@ test('the What? preset finds different counts and the details show known values'
   await expect(stats.locator('dt:has-text("Movement mode count") + dd')).toHaveText('2');
   await expect(page.locator('.statistics').getByRole('heading', { name: 'Designers' })).toHaveCount(0);
 
-  // every engine of every verified stat is listed, green when it confirmed the value and red when it failed to
   const verification = page.locator('.statistics details.verification');
   await expect(verification).not.toHaveAttribute('open', '');
   await expect(verification.locator('.engine-check').first()).toBeHidden();
@@ -230,8 +238,12 @@ test('the What? preset finds different counts and the details show known values'
   let index = 0;
   for (const stat of catalog.stats) {
     for (const engine of stat.engines) {
+      const result = vertical.engine_results[engine];
+      const skipped = result?.errors.some(error => error.startsWith('Skipped:'));
+      const verified = vertical.verified[stat.id].includes(engine);
+      const expectedClass = skipped || (!verified && !result) ? /muted/ : verified ? /verified/ : /failed/;
       await expect(checks.nth(index)).toContainText(engine);
-      await expect(checks.nth(index)).toHaveClass(vertical.verified[stat.id].includes(engine) ? /verified/ : /failed/);
+      await expect(checks.nth(index)).toHaveClass(expectedClass);
       index++;
     }
   }
@@ -267,14 +279,78 @@ test('assumed MCJE version presets include labels up to the selected version', a
   }));
   await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
   await page.goto('/');
-  const presets = page.getByRole('group', { name: 'Assumed MCJE version support' });
+  const presets = page.getByRole('group', { name: 'MCJE version' });
   await expect(presets.getByRole('button')).toHaveText(versions);
   for (const [i, version] of versions.entries()) {
     await presets.getByRole('button', { name: version, exact: true }).click();
+    await expect(presets.getByRole('button', { pressed: true })).toHaveText(version);
     await expect(page.locator('.machine-card .eyebrow')).toHaveText(
       machines.slice(0, i + 1).map(machine => `FM / 000${machine.id}`),
     );
   }
+});
+
+test('presets stack in the editable GraphQL filter', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const fixtures = [
+    ['1.12+', 1, 'piston', 6],
+    ['1.15+', 1, 'piston', 6],
+    ['1.12+', 2, 'piston', 6],
+    ['1.12+', 1, 'slime_block', 6],
+    ['1.12+', 1, 'sticky_piston', 6],
+    ['1.12+', 1, 'piston', 8],
+  ] as const;
+  const machines = fixtures.map(([version, directions, block, count], index) => ({
+    ...catalog.machines[0], id: index + 1, creation_date: null, block_count: count,
+    assumed_mcje_version_support: version, direction_count: directions, movement_mode_count: directions,
+    block_palette: [{ block: `minecraft:${block}`, count }],
+  }));
+  await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
+  await page.goto('/');
+  const panel = page.getByRole('region', { name: 'Filter the archive' });
+  await expect(panel.getByRole('group', { name: /^(MCJE version|Directionality|Categories)$/ })).toHaveCount(3);
+  const input = panel.getByRole('textbox', { name: 'Filter the archive' });
+  const cards = page.locator('.machine-card .eyebrow');
+  const expectOrder = (ids: number[]) => expect(cards).toHaveText(ids.map(id => `FM / 000${id}`));
+  const query = '{ block_count: { lte: 7 } }';
+  await input.fill(query);
+  await panel.getByRole('button', { name: 'Apply filter' }).click();
+  await panel.getByRole('button', { name: '1.12+', exact: true }).click();
+  await panel.getByRole('button', { name: 'Unidirectional', exact: true }).click();
+  await panel.getByRole('button', { name: 'Slimeless', exact: true }).click();
+  await panel.getByRole('button', { name: 'Push-only', exact: true }).click();
+  const combined = await input.inputValue();
+  for (const clause of [query, 'assumed_mcje_version_support', 'direction_count: { eq: 1 }', 'minecraft:slime_block', 'minecraft:sticky_piston']) {
+    expect(combined).toContain(clause);
+  }
+  expect(await page.evaluate(query => window.fmdbFilterIds!(query), combined)).toEqual([1]);
+  await expectOrder([1]);
+
+  await panel.getByRole('button', { name: 'Slimeless', exact: true }).click();
+  const remaining = await input.inputValue();
+  expect(remaining).not.toContain('minecraft:slime_block');
+  await expectOrder([1, 4]);
+  const edited = remaining.replace('lte: 7', 'lte: 8');
+  await input.fill(edited);
+  await input.press('ControlOrMeta+Enter');
+  await expectOrder([1, 4, 6]);
+  await page.getByRole('link', { name: 'Timeline', exact: true }).click();
+  await page.goBack();
+  await expect(panel.getByRole('button', { pressed: true })).toHaveText(['1.12+', 'Unidirectional', 'Push-only']);
+  await expect(input).toHaveValue(edited);
+  await expectOrder([1, 4, 6]);
+
+  const manual = edited.replace('direction_count: { eq: 1 }', 'direction_count: { eq: 2 }');
+  await input.fill(manual);
+  await input.press('ControlOrMeta+Enter');
+  await expect(panel.getByRole('button', { pressed: true })).toHaveCount(0);
+  await expect(input).toHaveValue(manual);
+  await expectOrder([3]);
+
+  await panel.getByRole('button', { name: 'Reset', exact: true }).click();
+  await expect(panel.getByRole('button', { pressed: true })).toHaveCount(0);
+  await expect(input).toHaveValue('{}');
+  await expectOrder([1, 2, 3, 4, 5, 6]);
 });
 
 test('speed sorting distinguishes long cycles one tick apart', async ({ page, request }) => {
@@ -291,47 +367,69 @@ test('speed sorting distinguishes long cycles one tick apart', async ({ page, re
   await page.goto('/');
   const sort = page.getByRole('combobox', { name: 'Sort by' });
   const cards = page.locator('.machine-card .eyebrow');
-  await sort.selectOption('speed-desc');
+  await sort.selectOption('speed');
   await expect(cards).toHaveText(['FM / 0003', 'FM / 0002', 'FM / 0001']);
-  await sort.selectOption('speed-asc');
+  await page.getByRole('button', { name: 'Sort ascending' }).press('Space');
   await expect(cards).toHaveText(['FM / 0001', 'FM / 0002', 'FM / 0003']);
 });
 
-test('catalog sorting uses creation dates, block counts, and fastest movement modes', async ({ page, request }) => {
+test('catalog sorts each metric in both directions and keeps missing values last', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
   const machine = catalog.machines[0];
-  const mode = (x: number, z: number, cycle_gt: number) => ({ x, y: 0, z, cycle_gt, transformation_mask: 1 });
+  const mode = (x: number, cycle_gt: number, pinhole_size?: number | null) =>
+    ({ x, y: 0, z: 0, cycle_gt, pinhole_size, transformation_mask: 1 });
   const machines = [
-    { ...machine, id: 1, creation_date: null, block_count: 9, size_x: 3, size_y: 3, size_z: 3, movement_modes: [] },
-    { ...machine, id: 2, creation_date: 0, block_count: 6, size_x: 8, size_y: 8, size_z: 8, movement_modes: [mode(1, 0, 20), mode(1, -1, 10)] },
-    { ...machine, id: 3, creation_date: 100, block_count: 7, size_x: 7, size_y: 1, size_z: 1, movement_modes: [mode(3, 0, 20)] },
-    { ...machine, id: 4, creation_date: null, block_count: 6, size_x: 6, size_y: 1, size_z: 1, movement_modes: [mode(1, 0, 20)] },
+    { ...machine, id: 1, creation_date: null, block_count: 9, size_x: 3, size_y: 3, size_z: 3,
+      movement_modes: [], direction_count: 0, movement_mode_count: 0, minimal_push_limit: null },
+    { ...machine, id: 2, creation_date: 0, block_count: 6, size_x: 8, size_y: 8, size_z: 8,
+      movement_modes: [mode(1, 20, 8), mode(2, 10, 2), mode(1, 18)], direction_count: 1, movement_mode_count: 3, minimal_push_limit: 6 },
+    { ...machine, id: 3, creation_date: 100, block_count: 7, size_x: 7, size_y: 1, size_z: 1,
+      movement_modes: [mode(3, 20, 5), mode(-1, 20, null)], direction_count: 2, movement_mode_count: 2, minimal_push_limit: 2 },
+    { ...machine, id: 4, creation_date: null, block_count: 6, size_x: 6, size_y: 1, size_z: 1,
+      movement_modes: [mode(1, 20)], direction_count: 1, movement_mode_count: undefined, minimal_push_limit: 3 },
   ];
   await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
   await page.goto('/');
   const sort = page.getByRole('combobox', { name: 'Sort by' });
+  const direction = page.getByRole('button', { name: 'Sort ascending' });
   const cards = page.locator('.machine-card .eyebrow');
   const expectOrder = (ids: number[]) => expect(cards).toHaveText(ids.map(id => `FM / 000${id}`));
-  await expect(sort).toHaveValue('date-desc');
+  await expect(sort.locator('option')).toHaveText([
+    'Creation date', 'Block count', 'Speed (blocks/s)', 'Minimal push limit',
+    'Volume', 'Pinhole size', 'Direction count', 'Movement mode count',
+  ]);
+  await expect(sort).toHaveValue('date');
+  await expect(direction).toHaveAttribute('aria-pressed', 'false');
+  await expect(direction).toHaveText('↓');
   await expectOrder([3, 2, 1, 4]);
 
-  const orders: [string, number[]][] = [
-    ['date-desc', [3, 2, 1, 4]],
-    ['date-asc', [2, 3, 1, 4]],
-    ['size-desc', [1, 3, 2, 4]],
-    ['size-asc', [2, 4, 3, 1]],
-    ['speed-desc', [2, 3, 4, 1]],
-    ['speed-asc', [4, 3, 2, 1]],
+  const orders: [string, number[], number[]][] = [
+    ['date', [2, 3, 1, 4], [3, 2, 1, 4]],
+    ['blocks', [2, 4, 3, 1], [1, 3, 2, 4]],
+    ['speed', [4, 3, 2, 1], [2, 3, 4, 1]],
+    ['push', [3, 4, 2, 1], [2, 4, 3, 1]],
+    ['volume', [4, 3, 1, 2], [2, 1, 3, 4]],
+    ['pinhole', [2, 3, 1, 4], [3, 2, 1, 4]],
+    ['directions', [1, 2, 4, 3], [3, 2, 4, 1]],
+    ['modes', [1, 4, 3, 2], [2, 3, 4, 1]],
   ];
-  for (const [option, ids] of orders) {
+  for (const [option, lowToHigh, highToLow] of orders) {
     await sort.selectOption(option);
-    await expectOrder(ids);
+    await direction.click();
+    await expectOrder(lowToHigh);
+    await direction.click();
+    await expectOrder(highToLow);
   }
 
+  await direction.click();
+  await sort.selectOption('speed');
+  await expect(direction).toHaveAttribute('aria-pressed', 'true');
+  await expect(direction).toHaveText('↑');
+  await expectOrder([4, 3, 2, 1]);
   await page.getByRole('textbox', { name: 'Filter the archive' }).fill('{ block_count: { lte: 7 } }');
   await page.getByRole('button', { name: 'Apply filter' }).click();
   await expectOrder([4, 3, 2]);
-  await sort.selectOption('archive');
+  await direction.click();
   await expectOrder([2, 3, 4]);
 });
 
@@ -367,6 +465,65 @@ test('header navigation opens each page, preserves filters, and supports history
   for (const name of ['Catalog', 'Designers', 'Timeline', 'Pareto frontier', 'Open problems', 'About', 'Simulator engines']) await expect(navigation.getByRole('link', { name, exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await page.goto('/?page=about'); await expect(page.locator('#app')).toHaveText('About');
+});
+
+test('saved catalog filters and sorting persist and the filter is shared by Timeline and Pareto', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const fixtures = [
+    [101, 'Slow compact', 4, 20, 300, 1],
+    [102, 'Fast larger', 7, 10, 100, 1],
+    [103, 'Fast compact', 3, 5, 200, 2],
+    [104, 'Large machine', 12, 20, 400, 1],
+  ] as const;
+  const machines = fixtures.map(([id, name, block_count, cycle_gt, creation_date, direction_count]) => ({
+    ...catalog.machines[0], id, name, block_count, creation_date, direction_count, movement_mode_count: direction_count,
+    movement_modes: [1, -1].slice(0, direction_count).map(x => ({ x, y: 0, z: 0, cycle_gt, transformation_mask: 1 })),
+  }));
+  const timeline_events = [{ title: 'Archive milestone', occurred_at: 200, date_precision: 'day' }];
+  await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines, timeline_events } }));
+  await page.goto('/');
+
+  const input = page.getByRole('textbox', { name: 'Filter the archive' });
+  const apply = page.getByRole('button', { name: 'Apply filter', exact: true });
+  const sort = page.getByRole('combobox', { name: 'Sort by' });
+  const ascending = page.getByRole('button', { name: 'Sort ascending' });
+  const preset = page.getByRole('button', { name: 'Unidirectional', exact: true });
+  const catalogTitles = page.locator('.machine-card h3');
+  await input.fill('{ block_count: { lte: 7 } }');
+  await preset.click();
+  const saved = await input.inputValue();
+  await input.fill('{ unknown_field: { eq: 1 } }');
+  await apply.click();
+  await expect(page.locator('#filter-error')).toContainText('unknown filter field');
+  await sort.selectOption('blocks');
+  await ascending.click();
+  await expect(catalogTitles).toHaveText(['Slow compact', 'Fast larger']);
+
+  const editFilter = page.getByRole('link', { name: 'Edit active catalog filter' });
+  const timelineTitles = page.locator('.timeline-machine h3');
+  await page.getByRole('link', { name: 'Timeline', exact: true }).click();
+  await expect(timelineTitles).toHaveText(['Fast larger', 'Slow compact']);
+  await page.reload();
+  await expect(timelineTitles).toHaveText(['Fast larger', 'Slow compact']);
+  await expect(page.locator('.timeline-milestone h3')).toHaveText('Archive milestone');
+  await expect(editFilter).toBeVisible();
+
+  await page.goto('/?page=pareto');
+  await expect(page.locator('#pareto-count')).toHaveText('2 plotted · 2 on the frontier');
+  await editFilter.click();
+  await expect(input).toHaveValue(saved);
+  await expect(preset).toHaveAttribute('aria-pressed', 'true');
+  await expect(sort).toHaveValue('blocks');
+  await expect(ascending).toHaveAttribute('aria-pressed', 'true');
+  await expect(catalogTitles).toHaveText(['Slow compact', 'Fast larger']);
+
+  await preset.click();
+  await expect(input).toHaveValue('{ block_count: { lte: 7 } }');
+  await expect(catalogTitles).toHaveText(['Fast compact', 'Slow compact', 'Fast larger']);
+  await page.getByRole('button', { name: 'Reset', exact: true }).click();
+  await page.goto('/?page=pareto');
+  await expect(page.locator('#pareto-count')).toHaveText('4 plotted · 1 on the frontier');
+  await expect(editFilter).toHaveCount(0);
 });
 
 test('open problem pages render Markdown and local images after direct navigation', async ({ page }) => {
@@ -669,8 +826,10 @@ test('the configured theme background also colors the schematic renderer', async
 
 test('invalid filters preserve the last successful results', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
-  const expected = catalog.machines.filter(machine => machine.block_count <= 7).map(machine => machine.id);
+  const matchingIds = new Set(catalog.machines.filter(machine => machine.block_count <= 7).map(machine => machine.id));
   await page.goto('/'); await page.waitForFunction(() => window.fmdbState?.ready);
+  const sortedIds = await page.evaluate(() => window.fmdbState!.visibleIds);
+  const expected = sortedIds.filter(id => matchingIds.has(id));
   await page.locator('#filter-input').fill('{ block_count: { lte: 7 } }'); await page.locator('#filter-input').press('ControlOrMeta+Enter');
   await expect.poll(() => page.evaluate(() => window.fmdbState!.visibleIds)).toEqual(expected);
   await page.locator('#filter-input').fill('{ unknown_field: { eq: 1 } }'); await page.getByRole('button', { name: 'Apply filter', exact: true }).click();

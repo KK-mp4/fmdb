@@ -1,7 +1,7 @@
 import init, { filter_ids } from './pkg/fmdb_web.js';
 import defaultAvatarUrl from './default-avatar.webp?no-inline';
 import { assumedMcjeVersions, type Designer, type Catalog, type Machine, type MovementMode, type TimelineEvent } from './types';
-import { compareMachineSpeed, speed } from './metrics';
+import { compareMachineSpeed, smallestPinhole, speed, volume } from './metrics';
 import { openProblems } from './open-problems';
 import { mountModels } from './models';
 import { mountPareto } from './pareto';
@@ -18,10 +18,14 @@ updateHeaderHeight();
 new ResizeObserver(updateHeaderHeight).observe(siteHeader);
 let catalog: Catalog, machinesById: Map<number, Machine>;
 const designerProfiles = new Map<string, { designer: Designer; contributions: Machine[] }>();
-let filteredIds: number[] = [], visibleIds: number[] = [], sortOrder = 'date-desc';
-let filter = '{}', filterError = '', pageNumber = 0, viewerStatus = '';
+let filteredIds: number[] = [], visibleIds: number[] = [];
+let sortMetric = 'date', sortDirection: 1 | -1 = -1;
+let filterQuery = '{}', customFilter = '{}', appliedQuery = '{}';
+let filterError = '', pageNumber = 0, viewerStatus = '';
 let disposePage: (() => void) | undefined;
 const pageSize = 24;
+const filterStorageKey = 'fmdb.catalog.filter';
+const sortStorageKey = 'fmdb.catalog.sort';
 const routeId = () => new URLSearchParams(location.search).get('id') ?? '';
 const openProblemsRoute = /^\/open-problems(?:\/([a-z0-9-]+))?\/?$/;
 const routePage = () => {
@@ -85,9 +89,7 @@ const formatSpeed = (value: number) => {
   const fixed = Number(value.toFixed(3));
   return value > 0 && fixed === 0 ? value.toExponential(3) : String(fixed);
 };
-const creationDate = (machine: Machine) => machine.creation_date;
 const formatCreationDate = (timestamp: number) => new Date(timestamp * 1000).toISOString().slice(0, 10);
-const blockCount = (machine: Machine) => machine.block_count;
 
 function machineThumbnail(machine: Machine, alt: string) {
   const image = el('img');
@@ -99,50 +101,182 @@ function machineThumbnail(machine: Machine, alt: string) {
   return image;
 }
 
-const sortOptions: Record<string, {
-  label: string;
-  key?: (machine: Machine) => number | null;
-  compare?: (a: Machine, b: Machine, direction: 1 | -1) => number;
-  descending?: boolean;
-}> = {
-  archive: { label: 'Archive order' },
-  'date-desc': { label: 'Creation date (newest first)', key: creationDate, descending: true },
-  'date-asc': { label: 'Creation date (oldest first)', key: creationDate },
-  'size-asc': { label: 'Block count (fewest first)', key: blockCount },
-  'size-desc': { label: 'Block count (most first)', key: blockCount, descending: true },
-  'speed-desc': { label: 'Speed (fastest first, blocks/s)', compare: compareMachineSpeed, descending: true },
-  'speed-asc': { label: 'Speed (slowest first, blocks/s)', compare: compareMachineSpeed },
+type SortOption = { label: string } & (
+  { key: (machine: Machine) => number | null | undefined } |
+  { compare: typeof compareMachineSpeed }
+);
+
+const sortOptions: Record<string, SortOption> = {
+  date: { label: 'Creation date', key: machine => machine.creation_date },
+  blocks: { label: 'Block count', key: machine => machine.block_count },
+  speed: { label: 'Speed (blocks/s)', compare: compareMachineSpeed },
+  push: { label: 'Minimal push limit', key: machine => machine.minimal_push_limit },
+  volume: { label: 'Volume', key: volume },
+  pinhole: { label: 'Pinhole size', key: smallestPinhole },
+  directions: { label: 'Direction count', key: machine => machine.direction_count },
+  modes: { label: 'Movement mode count', key: machine => machine.movement_mode_count ?? machine.movement_modes.length },
 };
 
 function sortIds() {
-  const { key, compare, descending } = sortOptions[sortOrder];
-  const direction = descending ? -1 : 1;
-  if (compare) {
-    return [...filteredIds].sort((a, b) => compare(machinesById.get(a)!, machinesById.get(b)!, direction));
+  const option = sortOptions[sortMetric];
+  if ('compare' in option) {
+    return [...filteredIds].sort((a, b) => option.compare(machinesById.get(a)!, machinesById.get(b)!, sortDirection));
   }
-  if (!key) return filteredIds;
-  const entries = filteredIds.map(id => ({ id, value: key(machinesById.get(id)!) }));
+  const entries = filteredIds.map(id => ({ id, value: option.key(machinesById.get(id)!) ?? null }));
   entries.sort((a, b) => {
     if (a.value === b.value) return 0;
-    if (a.value == null) return 1;
-    if (b.value == null) return -1;
-    return direction * (a.value - b.value);
+    if (a.value === null) return 1;
+    if (b.value === null) return -1;
+    return sortDirection * (a.value - b.value);
   });
   return entries.map(entry => entry.id);
+}
+
+function readPreference(key: string): Record<string, unknown> | null {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) ?? 'null');
+    return value && typeof value === 'object' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function savePreference(key: string, value: object) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Filtering and sorting also work when browser storage is unavailable.
+  }
+}
+
+type FilterPreset = [name: string, predicate: string, savedId?: string];
+
+const presetRows: { name: string; options: FilterPreset[]; multiple?: boolean }[] = [
+  {
+    name: 'MCJE version',
+    options: assumedMcjeVersions.map((version, index) => [
+      version, `{ assumed_mcje_version_support: { in: ${JSON.stringify(assumedMcjeVersions.slice(0, index + 1))} } }`,
+    ]),
+  },
+  {
+    name: 'Directionality',
+    options: [
+      ['Unidirectional', '{ direction_count: { eq: 1 } }'],
+      ['Bidirectional', '{ direction_count: { eq: 2 } }'],
+      ['Multidirectional (3+)', '{ direction_count: { gte: 3 } }'],
+    ],
+  },
+  {
+    name: 'Categories',
+    multiple: true,
+    options: [
+      ['Slimeless', '{ block_palette: { none: { block: { in: ["minecraft:slime_block", "minecraft:honey_block"] } } } }'],
+      ['Push-only', '{ block_palette: { none: { block: { eq: "minecraft:sticky_piston" } } } }'],
+      ['Slimeball-less', '{ block_palette: { none: { block: { in: ["minecraft:sticky_piston", "minecraft:slime_block"] } } } }'],
+      ['No redstone blocks', '{ block_palette: { none: { block: { eq: "minecraft:redstone_block" } } } }'],
+      ['Directonality ≠ movement modes', '{ movement_mode_count: { ne_field: "direction_count" } }', 'What?'],
+      ['Sunlight transparent', `{
+        assumed_mcje_version_support: { in: ["Beta 1.7+", "1.5+", "1.8+", "1.11+", "1.12+"] },
+        block_palette: { none: { block: { in: [
+        "minecraft:redstone_block", "minecraft:observer", "minecraft:redstone_lamp",
+        "minecraft:note_block", "minecraft:stone", "minecraft:obsidian",
+        "minecraft:bedrock", "minecraft:cyan_glazed_terracotta", "minecraft:sand",
+        "minecraft:sandstone", "minecraft:cyan_terracotta"
+      ] } } } }`],
+    ],
+  },
+];
+const activePresets = new Set<FilterPreset>();
+const presetsById = new Map(presetRows.flatMap(({ options }) => options.map(preset => [preset[2] ?? preset[0], preset] as const)));
+const groupStart = '{ and: [';
+const customStart = `${groupStart}\n  `;
+
+function presetPredicates(presets: Iterable<FilterPreset>) {
+  return Array.from(presets, ([, predicate]) => predicate);
+}
+
+function presetSuffix(predicates: string[]) {
+  return `\n  ${predicates.join('\n  ')}\n] }`;
+}
+
+function queryWithPresets() {
+  const predicates = presetPredicates(activePresets);
+  if (!predicates.length) return customFilter;
+  const custom = customFilter.trim();
+  if (custom && custom !== '{}') return `${customStart}${customFilter}${presetSuffix(predicates)}`;
+  if (predicates.length === 1) return predicates[0];
+  return `${groupStart}${presetSuffix(predicates)}`;
+}
+
+function customQueryPart(query: string, predicates: string[]) {
+  if (!predicates.length) return query;
+  const suffix = presetSuffix(predicates);
+  if (query === `${groupStart}${suffix}` || (predicates.length === 1 && query === predicates[0])) return '{}';
+  if (query.startsWith(customStart) && query.endsWith(suffix) && query.length >= customStart.length + suffix.length) {
+    return query.slice(customStart.length, -suffix.length);
+  }
+}
+
+function applyCatalogFilter(query: string) {
+  filteredIds = window.fmdbFilterIds!(query);
+  appliedQuery = query;
+}
+
+function restoreCatalogPreferences() {
+  const sort = readPreference(sortStorageKey);
+  if (typeof sort?.metric === 'string' && Object.hasOwn(sortOptions, sort.metric)) sortMetric = sort.metric;
+  if (sort?.direction === 1 || sort?.direction === -1) sortDirection = sort.direction;
+
+  const saved = readPreference(filterStorageKey);
+  if (typeof saved?.query === 'string') {
+    try {
+      applyCatalogFilter(saved.query);
+      const presets = Array.isArray(saved.presets) ? saved.presets.flatMap(id => {
+        const preset = typeof id === 'string' ? presetsById.get(id) : undefined;
+        return preset ? [preset] : [];
+      }) : [];
+      const custom = customQueryPart(saved.query, presetPredicates(presets));
+      filterQuery = saved.query;
+      customFilter = custom ?? saved.query;
+      if (custom !== undefined) presets.forEach(preset => activePresets.add(preset));
+      return;
+    } catch {
+      // A saved query can become invalid when the catalog fields change.
+    }
+  }
+  applyCatalogFilter('{}');
 }
 
 function filterPanel() {
   const panel = el('section', 'panel filter-panel'); panel.setAttribute('aria-label', 'Filter the archive');
   const label = el('label', 'eyebrow', 'Filter the archive'); label.htmlFor = 'filter-input';
-  const input = el('textarea'); input.id = 'filter-input'; input.value = filter; input.rows = 3; input.spellcheck = false;
-  input.setAttribute('aria-describedby', 'filter-help filter-error'); input.addEventListener('input', () => { filter = input.value; });
+  const input = el('textarea'); input.id = 'filter-input'; input.value = filterQuery; input.rows = 3; input.spellcheck = false;
+  input.setAttribute('aria-describedby', 'filter-help filter-error');
   const error = el('p', 'error', filterError); error.id = 'filter-error'; error.setAttribute('role', 'alert'); error.hidden = !filterError;
+  const presetButtons = new Map<FilterPreset, HTMLButtonElement>();
+
+  function writeQuery() {
+    filterQuery = queryWithPresets();
+    input.value = filterQuery;
+  }
+
+  input.addEventListener('input', () => {
+    filterQuery = input.value;
+    const custom = customQueryPart(filterQuery, presetPredicates(activePresets));
+    customFilter = custom ?? filterQuery;
+    if (custom === undefined) {
+      activePresets.clear();
+      updatePresetButtons();
+    }
+  });
+
   function apply() {
     try {
-      filteredIds = window.fmdbFilterIds!(input.value);
+      applyCatalogFilter(input.value);
       visibleIds = sortIds();
       filterError = '';
       pageNumber = 0;
+      savePreference(filterStorageKey, { query: appliedQuery, presets: Array.from(activePresets, ([name, , id]) => id ?? name) });
     }
     catch (e) { filterError = String(e); }
     error.textContent = filterError; error.hidden = !filterError; input.setAttribute('aria-invalid', String(!!filterError));
@@ -150,38 +284,49 @@ function filterPanel() {
   }
   input.addEventListener('keydown', event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); apply(); } });
   const actions = el('div', 'actions');
-  actions.append(button('Apply filter', apply, 'primary'), button('Reset', () => { filter = '{}'; input.value = filter; apply(); }), el('span', 'muted', 'Try:'));
-  const preset = (name: string, example: string) =>
-    button(name, () => { filter = example; input.value = filter; apply(); }, 'subtle');
-  for (const [name, example] of [
-    ['Slimeless', '{ block_palette: { none: { block: { in: ["minecraft:slime_block", "minecraft:honey_block"] } } } }'],
-    ['Push-only', '{ block_palette: { none: { block: { eq: "minecraft:sticky_piston" } } } }'],
-    ['Slimeball-less', '{ block_palette: { none: { block: { in: ["minecraft:sticky_piston", "minecraft:slime_block"] } } } }'],
-    ['Unidirectional', '{ direction_count: { eq: 1 } }'],
-    ['Bidirectional', '{ direction_count: { eq: 2 } }'],
-    ['What?', '{ movement_mode_count: { ne_field: "direction_count" } }'],
-    ['Sunlight transparent', `{
-      assumed_mcje_version_support: { in: ["Beta 1.7+", "1.5+", "1.8+", "1.11+", "1.12+"] },
-      block_palette: { none: { block: { in: [
-      "minecraft:redstone_block", "minecraft:observer", "minecraft:redstone_lamp",
-      "minecraft:note_block", "minecraft:stone", "minecraft:obsidian",
-      "minecraft:bedrock", "minecraft:cyan_glazed_terracotta", "minecraft:sand",
-      "minecraft:sandstone", "minecraft:cyan_terracotta"
-    ] } } } }`],
-  ]) actions.append(preset(name, example));
-  const versions = el('div', 'actions');
-  versions.setAttribute('role', 'group');
-  versions.setAttribute('aria-label', 'Assumed MCJE version support');
-  versions.append(el('span', 'muted', 'Assumed MCJE version support'));
-  for (const [index, version] of assumedMcjeVersions.entries()) {
-    const supported = assumedMcjeVersions.slice(0, index + 1);
-    versions.append(preset(version, `{ assumed_mcje_version_support: { in: ${JSON.stringify(supported)} } }`));
+  actions.append(button('Apply filter', apply, 'primary'), button('Reset', () => {
+    customFilter = '{}';
+    activePresets.clear();
+    updatePresetButtons();
+    writeQuery();
+    apply();
+  }));
+
+  function updatePresetButtons() {
+    for (const [preset, control] of presetButtons) {
+      control.setAttribute('aria-pressed', String(activePresets.has(preset)));
+    }
   }
+
+  const presets = el('div', 'filter-presets');
+  for (const { name, options, multiple } of presetRows) {
+    const row = el('div', 'filter-preset-row');
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', name);
+    const controls = el('div', 'actions filter-preset-options');
+    for (const preset of options) {
+      const control = button(preset[0], () => {
+        if (!activePresets.delete(preset)) {
+          if (!multiple) options.forEach(option => activePresets.delete(option));
+          activePresets.add(preset);
+        }
+        updatePresetButtons();
+        writeQuery();
+        apply();
+      }, 'subtle');
+      presetButtons.set(preset, control);
+      controls.append(control);
+    }
+    row.append(el('span', 'muted small', name), controls);
+    presets.append(row);
+  }
+  updatePresetButtons();
   const help = el('details'); help.id = 'filter-help'; help.append(el('summary', '', 'Filter syntax'));
+  help.append(el('p', 'muted', 'Presets add their conditions to the query. Editing a preset condition clears the preset selections and keeps the edited query.'));
   help.append(el('p', 'muted', 'Combine fields with and, or, and not. Numbers: eq, ne, in, lt, lte, gt, gte. Text also supports contains and starts_with. Unknown values: is_null.'));
   help.append(el('p', 'muted', 'Use ne_field to match records where two number fields differ.'));
   help.append(el('p', 'muted', 'Designers, movement_modes, and block_palette accept some, none, and every. Transformation masks accept has_all and has_any. Ctrl+Enter applies your filter.'));
-  panel.append(label, input, actions, versions, error, help); return panel;
+  panel.append(label, input, actions, presets, error, help); return panel;
 }
 
 function resultsSection() {
@@ -193,15 +338,39 @@ function resultsSection() {
   for (const [value, { label }] of Object.entries(sortOptions)) {
     const option = el('option', '', label); option.value = value; select.append(option);
   }
-  select.value = sortOrder;
+  select.value = sortMetric;
   select.addEventListener('change', () => {
-    sortOrder = select.value;
+    sortMetric = select.value;
+    applySort();
+  });
+
+  const direction = button('', () => {
+    sortDirection = sortDirection === 1 ? -1 : 1;
+    updateDirection();
+    applySort();
+  }, 'sort-direction');
+  direction.setAttribute('aria-label', 'Sort ascending');
+  updateDirection();
+
+  function updateDirection() {
+    const ascending = sortDirection === 1;
+    direction.textContent = ascending ? '↑' : '↓';
+    direction.setAttribute('aria-pressed', String(ascending));
+    direction.title = ascending ? 'Sort descending' : 'Sort ascending';
+  }
+
+  function applySort() {
     visibleIds = sortIds();
     pageNumber = 0;
+    savePreference(sortStorageKey, { metric: sortMetric, direction: sortDirection });
     renderGrid();
     publish();
-  });
-  label.append(select); heading.append(count, label);
+  }
+
+  label.append(select);
+  const controls = el('div', 'sort-controls');
+  controls.append(label, direction);
+  heading.append(count, controls);
   const content = el('div'); content.id = 'results-content';
   section.append(heading, content);
   return section;
@@ -460,18 +629,34 @@ function timelineEvent(event: TimelineEvent) {
   return card;
 }
 
+function matchingMachines() {
+  return filteredIds.map(id => machinesById.get(id)!);
+}
+
+function catalogFilterLink() {
+  const query = appliedQuery.trim();
+  if (query && query !== '{}') return internalLink('Edit active catalog filter', '/', 'small');
+}
+
 function renderTimeline() {
   const timeline = el('section', 'timeline');
   const heading = el('header', 'hero timeline-heading');
   heading.append(el('h1', '', 'Timeline'), el('p', 'muted', 'Minecraft milestones and flying machines in chronological order.'));
+  const filterLink = catalogFilterLink();
+  if (filterLink) {
+    const note = el('p');
+    note.append(filterLink);
+    heading.append(note);
+  }
   timeline.append(heading);
 
   const entries: TimelineEntry[] = (catalog.timeline_events ?? []).map(event => ({ timestamp: event.occurred_at, event }));
-  for (const machine of catalog.machines) {
+  for (const machine of matchingMachines()) {
     if (machine.creation_date !== null) entries.push({ timestamp: machine.creation_date, machine });
   }
   if (!entries.length) {
-    timeline.append(el('p', 'empty panel', 'No dated entries yet.'));
+    const message = filterLink ? 'No dated machines match the catalog filter.' : 'No dated entries yet.';
+    timeline.append(el('p', 'empty panel', message));
     return timeline;
   }
   entries.sort((a, b) => a.timestamp - b.timestamp);
@@ -610,7 +795,7 @@ function render() {
   } else if (page === 'timeline') {
     root.append(renderTimeline());
   } else if (page === 'pareto') {
-    disposePage = mountPareto(root, catalog.machines, archiveLink);
+    disposePage = mountPareto(root, matchingMachines(), archiveLink, catalogFilterLink());
   } else if (page === 'open-problems') {
     root.append(renderOpenProblems(openProblemsRoute.exec(location.pathname)?.[1]));
   } else if (page === 'engines') {
@@ -658,7 +843,7 @@ try {
     }
   }
   window.fmdbFilterIds = input => JSON.parse(filter_ids(catalogText, input));
-  filteredIds = window.fmdbFilterIds('{}'); visibleIds = sortIds(); render();
+  restoreCatalogPreferences(); visibleIds = sortIds(); render();
 } catch (error) {
   console.error(error);
   const startup = el('section', 'empty panel'); startup.id = 'startup'; startup.setAttribute('role', 'alert');

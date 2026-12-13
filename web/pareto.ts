@@ -1,4 +1,4 @@
-import { fastestSpeed } from './metrics';
+import { fastestSpeed, smallestPinhole, volume } from './metrics';
 import { mountParetoPlot, type ParetoPoint } from './pareto-plot';
 import type { Machine, MovementMode } from './types';
 
@@ -15,14 +15,8 @@ interface Metric {
 
 const metrics = {
   blocks: { label: 'Block count', value: machine => machine.block_count },
-  volume: { label: 'Volume', axisLabel: 'Volume (blocks³)', value: machine => machine.size_x * machine.size_y * machine.size_z },
-  pinhole: { label: 'Pinhole size', axisLabel: 'Pinhole size (blocks)', value: machine => {
-    let smallest = Infinity;
-    for (const mode of machine.movement_modes) {
-      if (mode.pinhole_size != null) smallest = Math.min(smallest, mode.pinhole_size);
-    }
-    return Number.isFinite(smallest) ? smallest : null;
-  } },
+  volume: { label: 'Volume', axisLabel: 'Volume (blocks³)', value: volume },
+  pinhole: { label: 'Pinhole size', axisLabel: 'Pinhole size (blocks)', value: smallestPinhole },
   speed: { label: 'Speed (blocks/s)', value: machine => fastestSpeed(machine.movement_modes.filter(withinCycleLimit)), maximize: true, fractional: true },
   push: { label: 'Minimal push limit', value: machine => machine.minimal_push_limit ?? null },
 } satisfies Record<string, Metric>;
@@ -66,6 +60,7 @@ export function mountPareto(
   root: HTMLElement,
   machines: Machine[],
   machineLink: (text: string, id: number) => HTMLAnchorElement,
+  filterLink?: HTMLAnchorElement,
 ) {
   const eligibleMachines = machines.filter(machine =>
     !machine.movement_modes.length || machine.movement_modes.some(withinCycleLimit),
@@ -121,6 +116,12 @@ export function mountPareto(
   const selectionLinks = selection.querySelector('ul')!;
   const total = section.querySelector<HTMLElement>('#pareto-count')!;
   const empty = section.querySelector<HTMLElement>('#pareto-empty')!;
+  if (filterLink) {
+    const note = document.createElement('p');
+    note.append(filterLink);
+    section.querySelector('.pareto-sidebar header')!.append(note);
+    if (!machines.length) empty.textContent = 'No machines match the catalog filter.';
+  }
   const toolbar = {
     zoomOut: section.querySelector<HTMLButtonElement>('#pareto-zoom-out')!,
     zoomIn: section.querySelector<HTMLButtonElement>('#pareto-zoom-in')!,

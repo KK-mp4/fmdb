@@ -4,7 +4,7 @@ use fmdb_core::{Catalog, Designer, Machine};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::{collections::BTreeMap, path::Path};
 
-const SCHEMA_VERSION: i32 = 14;
+const SCHEMA_VERSION: i32 = 15;
 
 pub struct Archive {
     pub connection: Connection,
@@ -61,6 +61,7 @@ pub fn pipeline_revision() -> String {
         include_bytes!("../../fmdb-core/src/transform.rs").as_slice(),
         include_bytes!("../../fmdb-core/src/model.rs").as_slice(),
         include_bytes!("prepare.rs").as_slice(),
+        include_bytes!("weather.rs").as_slice(),
         include_bytes!("entities.rs").as_slice(),
         include_bytes!("engine/mod.rs").as_slice(),
         include_bytes!("../../../Cargo.lock").as_slice(),
@@ -230,6 +231,9 @@ impl Archive {
         if version == 13 {
             tx.execute_batch(include_str!("../../../migrations/014_restore_version_support.sql"))?;
         }
+        if version < 15 {
+            tx.execute_batch(include_str!("../../../migrations/015_behavior.sql"))?;
+        }
         if version < SCHEMA_VERSION {
             tx.execute("UPDATE archive_meta SET value = ?1 WHERE key = 'schema_version'", [SCHEMA_VERSION.to_string()])?;
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -358,8 +362,8 @@ impl Archive {
         let changed = tx.execute("INSERT INTO flying_machines(name,original_filename,original_format,original_sha256,source_path,source_data_version,
             original_file,ir,isometric,viewer,designers,creation_date,source_url,block_palette,movement_modes,size_x,size_y,size_z,
             block_count,metadata_json,pipeline_revision,max_ticks,assumed_mcje_version_support,metadata_sha256,
-            verified,engine_results,reimport_locked)
-            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,jsonb(?11),?12,?13,jsonb(?14),jsonb(?15),?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27)
+            verified,engine_results,reimport_locked,behavior)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,jsonb(?11),?12,?13,jsonb(?14),jsonb(?15),?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28)
             ON CONFLICT(original_sha256) DO UPDATE SET name=excluded.name,original_filename=excluded.original_filename,
             original_format=excluded.original_format,source_path=excluded.source_path,source_data_version=excluded.source_data_version,
             original_file=excluded.original_file,ir=excluded.ir,isometric=excluded.isometric,viewer=excluded.viewer,designers=excluded.designers,
@@ -367,13 +371,13 @@ impl Archive {
             movement_modes=excluded.movement_modes,size_x=excluded.size_x,size_y=excluded.size_y,size_z=excluded.size_z,
             block_count=excluded.block_count,metadata_json=excluded.metadata_json,pipeline_revision=excluded.pipeline_revision,max_ticks=excluded.max_ticks,
             assumed_mcje_version_support=excluded.assumed_mcje_version_support,metadata_sha256=excluded.metadata_sha256,
-            verified=excluded.verified,engine_results=excluded.engine_results,reimport_locked=excluded.reimport_locked
+            verified=excluded.verified,engine_results=excluded.engine_results,reimport_locked=excluded.reimport_locked,behavior=excluded.behavior
             WHERE flying_machines.reimport_locked=0",
             params![p.name,p.original_filename,p.original_format,p.original_sha256,p.source_path,p.source_data_version,p.original,p.ir,webp,p.viewer,
                 store_designer_ids(&tx, &p.metadata)?,p.metadata.timestamp()?,p.metadata.source_url,serde_json::to_string(&p.palette)?,
                 serde_json::to_string(&p.modes)?,p.dimensions[0],p.dimensions[1],p.dimensions[2],p.blocks.len() as u32,
                 serde_json::to_string(&p.metadata)?,revision,max_ticks,p.assumed_mcje_version_support.as_str(),metadata_sha256,
-                serde_json::to_string(&p.verified)?,serde_json::to_string(&p.engine_results)?,p.metadata.manual_stats.is_some()])?;
+                serde_json::to_string(&p.verified)?,serde_json::to_string(&p.engine_results)?,p.metadata.manual_stats.is_some(),serde_json::to_string(&p.behavior)?])?;
         ensure!(changed == 1, "machine is locked against reimport");
         let id = tx.query_row(
             "SELECT id FROM flying_machines WHERE original_sha256=?1",
@@ -401,13 +405,14 @@ impl Archive {
         } else {
             "'{}'"
         };
+        let behavior = if self.schema_version >= 15 { "COALESCE(behavior,'{}')" } else { "'{}'" };
         let mut statement=self.connection.prepare(&format!("SELECT json_object('id',id,'name',name,'original_filename',original_filename,
             'original_format',original_format,'original_sha256',original_sha256,'source_data_version',source_data_version,
             'assumed_mcje_version_support',{version_support},
             'creation_date',creation_date,'source_url',source_url,'designers',json('[]'),
             'size_x',size_x,'size_y',size_y,'size_z',size_z,'block_count',block_count,
             'block_palette',json(block_palette),'movement_modes',json(movement_modes),
-            'thumbnail_url','','viewer_url','','original_url','','exports',json('[]'),'verified',json({verified}),'engine_results',json({engine_results})),json({designer_column})
+            'thumbnail_url','','viewer_url','','original_url','','exports',json('[]'),'verified',json({verified}),'engine_results',json({engine_results})),json({designer_column}),{behavior}
             FROM flying_machines ORDER BY id"))?;
         let mut catalog = Catalog {
             designers: self.designers()?,
@@ -421,6 +426,7 @@ impl Archive {
             machine.direction_count = fmdb_core::direction_count(&machine.movement_modes);
             machine.movement_mode_count = fmdb_core::movement_mode_count(&machine.movement_modes);
             machine.minimal_push_limit = fmdb_core::minimal_push_limit(&machine.movement_modes);
+            machine.behavior = serde_json::from_str(&row.get::<_, String>(2)?)?;
             let designer_ids: Vec<i64> = serde_json::from_str(&row.get::<_, String>(1)?)?;
             for id in designer_ids {
                 let &profile = designers

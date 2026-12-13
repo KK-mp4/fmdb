@@ -17,6 +17,7 @@ enum FieldType {
     Cycle,
     Text,
     Mask,
+    Bool,
     Collection(Kind),
 }
 #[derive(Debug, Clone)]
@@ -127,6 +128,7 @@ fn field_type(kind: Kind, field: &str) -> Result<FieldType> {
             | "original_sha256"
             | "assumed_mcje_version_support",
         ) => Text,
+        (Kind::Machine, "is_lightning_proof") => Bool,
         (Kind::Machine, "designers") => Collection(Kind::Designer),
         (Kind::Machine, "movement_modes") => Collection(Kind::Mode),
         (Kind::Machine, "block_palette") => Collection(Kind::Palette),
@@ -197,6 +199,7 @@ fn compile(value: &Value, kind: Kind) -> Result<Expr> {
             for (operator, operand) in conditions {
                 let scalar_valid = |v: &Value| match ty {
                     FieldType::Text => v.is_string(),
+                    FieldType::Bool => v.is_boolean(),
                     FieldType::Integer => v.as_i64().is_some(),
                     FieldType::Cycle => v.as_i64().is_some() || v.as_str().is_some_and(|ticks| {
                         !ticks.is_empty() && ticks.bytes().all(|digit| digit.is_ascii_digit())
@@ -220,7 +223,7 @@ fn compile(value: &Value, kind: Kind) -> Result<Expr> {
                         matches!(ty, FieldType::Text) && operand.is_string()
                     }
                     "lt" | "lte" | "gt" | "gte" => {
-                        !matches!(ty, FieldType::Text) && scalar_valid(operand)
+                        !matches!(ty, FieldType::Text | FieldType::Bool) && scalar_valid(operand)
                     }
                     "has_all" | "has_any" => matches!(ty, FieldType::Mask) && scalar_valid(operand),
                     _ => false,
@@ -328,6 +331,14 @@ mod tests {
             MachineFilter::parse("{ movement_modes: { some: { x: { eq: \"east\" } } } }").is_err()
         );
         assert!(MachineFilter::parse("{ id: { eq: $id } }").is_err());
+    }
+    #[test]
+    fn behavior_fields_are_nullable_booleans() {
+        let f = MachineFilter::parse("{ is_lightning_proof: { is_null: true } }").unwrap();
+        assert!(evaluate(&f.0, &serde_json::json!({"is_lightning_proof": null})));
+        assert!(!evaluate(&f.0, &serde_json::json!({"is_lightning_proof": true})));
+        assert!(MachineFilter::parse("{ is_lightning_proof: { eq: 1 } }").is_err());
+        assert!(MachineFilter::parse("{ is_lightning_proof: { gt: true } }").is_err());
     }
     #[test]
     fn boolean_and_empty_collection_semantics() {

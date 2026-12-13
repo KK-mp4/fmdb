@@ -496,6 +496,8 @@ function renderDesignerProfile(route: string) {
   return section;
 }
 
+const yesNo = (value: boolean | null | undefined) => value == null ? 'Undecided' : value ? 'Yes' : 'No';
+
 function statistics(machine: Machine) {
   const aside = el('aside', 'statistics'); aside.append(el('h2', 'eyebrow', 'Machine details'));
   const list = el('dl', 'stats');
@@ -505,6 +507,7 @@ function statistics(machine: Machine) {
     ['Direction count', machine.direction_count],
     ['Movement mode count', machine.movement_mode_count ?? machine.movement_modes.length],
     ['Minimal push limit', machine.minimal_push_limit],
+    ['Lightning proof', yesNo(machine.is_lightning_proof)],
     ['Created', machine.creation_date === null ? null : formatCreationDate(machine.creation_date)],
     ['Source data version', machine.source_data_version],
     ['Assumed MCJE version support', machine.assumed_mcje_version_support],

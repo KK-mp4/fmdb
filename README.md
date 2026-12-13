@@ -47,6 +47,7 @@ Calculated stats:
 - **Working orientations** - rotations and reflections in which each movement mode still works.
 - **Minimal push limit** - the largest number of blocks moved by a single piston push or pull during startup and a repeating cycle. The machine-wide value is the largest across its modes.
 - **Pinhole size** - the number of cells in the machine's projected footprint along its direction of travel, including clearance for slime and honey blocks and piston heads.
+- **Lightning proof** - whether lightning-lit fire or snow cannot disturb the machine while it flies. It is a static check of the stored blocks (not the whole flying cycle): the machine is not proof if an observer watches a cell where fire can appear next to the topmost blocks, or if it contains flammable blocks (planks, wool, TNT, target, ...) or a lightning rod. Machines imported with manual stats have no value.
 - **Dimensions** - the width, height and length of the occupied block bounding box.
 - **Block count and palette** - the total number of blocks and the count of each block type.
 - **Assumed Minecraft Java Edition version support** - an estimated minimum version based on the source blocks; it does not guarantee gameplay compatibility.

@@ -265,6 +265,16 @@ pub struct Machine {
     /// and why some activations failed. The upstream simulator's entry is the stored modes themselves.
     #[serde(default)]
     pub engine_results: BTreeMap<String, EngineResult>,
+    /// Serialized flat (`is_lightning_proof`, ...) so filters and the web see them as plain machine fields.
+    #[serde(default, flatten)]
+    pub behavior: Behavior,
+}
+
+/// Properties found by analysing the machine's blocks. `None` means undecided.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Behavior {
+    /// No lightning-lit fire or snow can disturb the machine while it flies.
+    pub is_lightning_proof: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

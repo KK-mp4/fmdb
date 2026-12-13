@@ -1,0 +1,12 @@
+{
+  "source_url": "https://youtu.be/e3zWK-lN39U",
+  "creation_date": "2019-08-17 20:39:00+03:00",
+  "authors": [
+    {
+      "youtube_username": "Modiseus"
+    }
+  ],
+  "starting_sequence": [
+    { "tick": 0, "action": "update", "pos": [3, 1, 7] }
+  ]
+}

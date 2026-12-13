@@ -1,0 +1,30 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "app": {
+      "root": ".",
+      "framework": "vite",
+      "installCommand": "npx --yes pnpm@11.20.0 install --frozen-lockfile",
+      "buildCommand": "bash scripts/vercel-build.sh",
+      "outputDirectory": "dist",
+      "routes": [
+        {
+          "src": "/(.*)",
+          "headers": {
+            "Cross-Origin-Opener-Policy": "same-origin",
+            "Cross-Origin-Embedder-Policy": "require-corp",
+            "X-Content-Type-Options": "nosniff"
+          },
+          "continue": true
+        },
+        { "handle": "filesystem" },
+        { "src": "/", "dest": "/index.html" },
+        { "src": "/designers/?", "dest": "/index.html" },
+        { "src": "/open-problems(?:/[a-z0-9-]+)?/?", "dest": "/index.html" }
+      ]
+    }
+  },
+  "rewrites": [
+    { "source": "/(.*)", "destination": { "service": "app" } }
+  ]
+}

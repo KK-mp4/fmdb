@@ -1,7 +1,8 @@
-import { cp, mkdir, writeFile, rm, realpath, lstat } from 'node:fs/promises';
+import { cp, mkdir, readFile, writeFile, rm, realpath, lstat } from 'node:fs/promises';
 import { resolve, relative, isAbsolute } from 'node:path';
 
 const output = resolve('.vercel/output');
+const { services: { app: { routes, outputDirectory } } } = JSON.parse(await readFile('vercel.json', 'utf8'));
 await mkdir(output, { recursive: true });
 const root = await realpath(process.cwd());
 const actualOutput = await realpath(output);
@@ -16,12 +17,6 @@ try {
   if (rel !== 'static') throw new Error('Static output resolves outside the intended directory');
   await rm(actualStatic, { force: true, recursive: true });
 } catch (error) { if (error.code !== 'ENOENT') throw error; }
-await cp(resolve('dist'), staticDirectory, { recursive: true });
-await writeFile(resolve(output, 'config.json'), JSON.stringify({ version: 3, routes: [
-  { src: '/(.*)', headers: { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'X-Content-Type-Options': 'nosniff' }, continue: true },
-  { handle: 'filesystem' },
-  { src: '/', dest: '/index.html' },
-  { src: '/designers/?', dest: '/index.html' },
-  { src: '/open-problems(?:/[a-z0-9-]+)?/?', dest: '/index.html' },
-] }, null, 2) + '\n');
+await cp(resolve(outputDirectory), staticDirectory, { recursive: true });
+await writeFile(resolve(output, 'config.json'), JSON.stringify({ version: 3, routes }, null, 2) + '\n');
 console.log('Prepared Vercel static Build Output API artifact');

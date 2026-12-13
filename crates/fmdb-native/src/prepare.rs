@@ -126,7 +126,7 @@ pub(crate) fn prepare_machine(
             &metadata.starting_sequence,
         )?;
         let behavior = Behavior {
-            is_lightning_proof: weather::lightning_proof(&blocks),
+            is_lightning_proof: Some(weather::lightning_proof(&blocks)),
         };
         (modes, verification, behavior)
     };

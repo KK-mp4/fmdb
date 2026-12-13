@@ -7,14 +7,14 @@
 //!
 //! This is a snapshot analysis of the machine as stored: columns and support are read from the initial block set, not from
 //! every state of the flying cycle, and pistons receiving a block update from the fire are not considered.
-use fmdb_core::{transform::direction, Block, Pos};
-use std::collections::{BTreeMap, HashSet};
+use fmdb_core::{transform::direction, Block};
+use std::collections::{BTreeMap, HashMap};
 
 const WOODS: [&str; 9] = [
     "oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "cherry", "pale_oak",
 ];
-const WOOD_PARTS: [&str; 9] = [
-    "planks", "slab", "stairs", "fence", "fence_gate", "log", "wood", "leaves", "button",
+const WOOD_PARTS: [&str; 8] = [
+    "planks", "slab", "stairs", "fence", "fence_gate", "log", "wood", "leaves",
 ];
 const FLAMMABLE: [&str; 6] = ["target", "tnt", "hay_block", "coal_block", "bookshelf", "scaffolding"];
 
@@ -28,33 +28,34 @@ fn flammable(name: &str) -> bool {
         || WOODS.iter().any(|wood| {
             name.strip_prefix(wood)
                 .and_then(|rest| rest.strip_prefix('_'))
-                .is_some_and(|part| WOOD_PARTS.contains(&part) && part != "button")
+                .is_some_and(|part| WOOD_PARTS.contains(&part))
         })
 }
 
-/// `Some(false)` when lightning-lit fire or snow can reach the machine, `Some(true)` when the analysis finds nothing.
-pub(crate) fn lightning_proof(blocks: &[Block]) -> Option<bool> {
+/// `false` when lightning-lit fire or snow can reach the machine, `true` when the analysis finds nothing.
+pub(crate) fn lightning_proof(blocks: &[Block]) -> bool {
     if blocks
         .iter()
         .any(|b| flammable(&b.name) || b.name == "minecraft:lightning_rod")
     {
-        return Some(false);
+        return false;
     }
-    let cells: HashSet<(i32, i32, i32)> = blocks.iter().map(|b| (b.pos.x, b.pos.y, b.pos.z)).collect();
+    let cells: HashMap<(i32, i32, i32), &str> =
+        blocks.iter().map(|b| ((b.pos.x, b.pos.y, b.pos.z), b.name.as_str())).collect();
     let mut tops = BTreeMap::<(i32, i32), i32>::new();
     for b in blocks {
         let top = tops.entry((b.pos.x, b.pos.z)).or_insert(b.pos.y);
         *top = (*top).max(b.pos.y);
     }
     let fire_can_burn_at = |(x, y, z): (i32, i32, i32)| {
-        !cells.contains(&(x, y, z))
-            && (cells.contains(&(x, y - 1, z))
+        !cells.contains_key(&(x, y, z))
+            && (cells.contains_key(&(x, y - 1, z))
                 || [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 0, 1), (0, 0, -1)]
                     .iter()
                     .any(|(dx, dy, dz)| {
-                        blocks
-                            .iter()
-                            .any(|b| b.pos == Pos::new(x + dx, y + dy, z + dz) && flammable(&b.name))
+                        cells
+                            .get(&(x + dx, y + dy, z + dz))
+                            .is_some_and(|name| flammable(name))
                     }))
     };
     let reachable = |(x, y, z): (i32, i32, i32)| {
@@ -74,12 +75,13 @@ pub(crate) fn lightning_proof(blocks: &[Block]) -> Option<bool> {
             reachable(watched) && fire_can_burn_at(watched)
         }
     });
-    Some(!exposed)
+    !exposed
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fmdb_core::Pos;
 
     fn block(x: i32, y: i32, z: i32, name: &str, facing: Option<&str>) -> Block {
         Block {
@@ -93,16 +95,16 @@ mod tests {
     fn observer_watching_exposed_air_is_not_proof() {
         // observer on top of a slime block, watching the air above it
         let open = [block(0, 0, 0, "slime_block", None), block(0, 1, 0, "observer", Some("up"))];
-        assert_eq!(lightning_proof(&open), Some(false));
+        assert!(!lightning_proof(&open));
         // observer watching a slime block can never see fire
         let shielded = [block(0, 0, 0, "slime_block", None), block(0, 1, 0, "observer", Some("down"))];
-        assert_eq!(lightning_proof(&shielded), Some(true));
+        assert!(lightning_proof(&shielded));
     }
 
     #[test]
     fn flammable_blocks_are_not_proof() {
-        assert_eq!(lightning_proof(&[block(0, 0, 0, "oak_planks", None)]), Some(false));
-        assert_eq!(lightning_proof(&[block(0, 0, 0, "target", None)]), Some(false));
-        assert_eq!(lightning_proof(&[block(0, 0, 0, "obsidian", None)]), Some(true));
+        assert!(!lightning_proof(&[block(0, 0, 0, "oak_planks", None)]));
+        assert!(!lightning_proof(&[block(0, 0, 0, "target", None)]));
+        assert!(lightning_proof(&[block(0, 0, 0, "obsidian", None)]));
     }
 }

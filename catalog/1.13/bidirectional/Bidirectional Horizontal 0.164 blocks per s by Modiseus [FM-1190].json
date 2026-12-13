@@ -1,0 +1,9 @@
+{
+  "source_url": "https://youtu.be/Q1HtI5X4jic",
+  "creation_date": "2021-03-17 00:47:00+03:00",
+  "designers": [{ "youtube_username": "Modiseus" }],
+  "starting_sequence": [
+    [{ "tick": 0, "action": "update", "pos": [87, 1, 7] }],
+    [{ "tick": 0, "action": "update", "pos": [97, 1, 7] }]
+  ]
+}

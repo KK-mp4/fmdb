@@ -95,8 +95,12 @@ pub struct Metadata {
     pub designers: Vec<DesignerInput>,
     pub creation_date: Option<String>,
     pub source_url: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub starting_sequence: Vec<crate::starting_sequence::StartingStep>,
+    #[serde(
+        default,
+        deserialize_with = "crate::starting_sequence::deserialize_sequences",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub starting_sequence: Vec<Vec<crate::starting_sequence::StartingStep>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manual_stats: Option<ManualStats>,
 }
@@ -117,7 +121,13 @@ impl Metadata {
         }).transpose()
     }
     pub fn validate(&self) -> Result<()> {
-        crate::starting_sequence::validate(&self.starting_sequence)?;
+        for steps in &self.starting_sequence {
+            ensure!(
+                !steps.is_empty(),
+                "each starting_sequence entry must contain at least one step"
+            );
+            crate::starting_sequence::validate(steps)?;
+        }
         if let Some(stats) = &self.manual_stats {
             ensure!(self.starting_sequence.is_empty(), "manual stats cannot be combined with a starting sequence");
             ensure!(!stats.movement_modes.is_empty(), "manual stats require a movement mode");

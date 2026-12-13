@@ -1,7 +1,7 @@
 //! Finite startup programs. Positions use the rebased schematic's fixed coordinate frame.
 use anyhow::{ensure, Result};
 use fmdb_core::{transform::Transform, Block, Pos};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -15,6 +15,25 @@ pub enum StartingStep {
         pos: [i32; 3],
         duration: u32,
     },
+}
+
+pub(crate) fn deserialize_sequences<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Vec<Vec<StartingStep>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Input {
+        Sequences(Vec<Vec<StartingStep>>),
+        Legacy(Vec<StartingStep>),
+    }
+
+    Ok(match Input::deserialize(deserializer)? {
+        Input::Sequences(sequences) => sequences,
+        Input::Legacy(steps) => vec![steps],
+    })
 }
 
 /// Shared native representation: update, power on, power off, zero-tick pulse.
@@ -101,11 +120,14 @@ pub(crate) enum Activation {
 
 pub(crate) fn activations(
     blocks: &[Block],
-    steps: &[StartingStep],
+    sequences: &[Vec<StartingStep>],
     max_ticks: u32,
 ) -> Result<Vec<Activation>> {
-    if !steps.is_empty() {
-        return Ok(vec![Activation::Sequence(compile(steps, max_ticks)?)]);
+    if !sequences.is_empty() {
+        return sequences
+            .iter()
+            .map(|steps| compile(steps, max_ticks).map(Activation::Sequence))
+            .collect();
     }
     Ok(blocks
         .iter()

@@ -165,7 +165,12 @@ fn dryhb_build(root: &std::path::Path, name: &str) -> cc::Build {
     } else if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         build.compiler("clang-cl");
     }
-    let box_edge = limits::DRYHB_BOX_EDGE.to_string();
+    let box_edge = if uses_trace {
+        limits::DRYHB_BOX_EDGE
+    } else {
+        limits::DRYHB_MODERN_BOX_EDGE
+    }
+    .to_string();
     build
         .file(engine.join("adapter/adapter.c"))
         .include(&source)

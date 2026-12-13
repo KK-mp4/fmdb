@@ -14,7 +14,10 @@ mod dryhb115;
 mod dryhb18;
 mod dryhb263;
 pub(crate) mod xcom;
-use crate::{limits::DRYHB_BOX_EDGE, simulation};
+use crate::{
+    limits::{DRYHB_BOX_EDGE, DRYHB_MODERN_BOX_EDGE},
+    simulation,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -119,15 +122,17 @@ impl Engine {
     }
 
     pub(crate) fn check_dimensions(self, dimensions: [u64; 3]) -> Result<()> {
+        let edge = match self {
+            Self::Upstream => return xcom::check_height(dimensions[1]),
+            Self::Mc18CoreTnt | Self::Mc112CoreTnt => DRYHB_BOX_EDGE,
+            Self::Mc115CoreTnt | Self::Mc263CoreTnt => DRYHB_MODERN_BOX_EDGE,
+        };
         // Upstream Dryhb reserves six cells on each face for updates.
-        const DRYHB_INNER_EDGE: u64 = DRYHB_BOX_EDGE as u64 - 2 * 6;
-        match self {
-            Self::Upstream => xcom::check_height(dimensions[1])?,
-            _ => ensure!(
-                dimensions.into_iter().all(|length| length <= DRYHB_INNER_EDGE),
-                "machine exceeds {self}'s simulation box (maximum {DRYHB_INNER_EDGE} occupied blocks per axis)"
-            ),
-        }
+        let inner_edge = edge as u64 - 2 * 6;
+        ensure!(
+            dimensions.into_iter().all(|length| length <= inner_edge),
+            "machine exceeds {self}'s simulation box (maximum {inner_edge} occupied blocks per axis)"
+        );
         Ok(())
     }
 

@@ -133,7 +133,7 @@ fn measure_world(
     blocks: &[Block],
     entities: &[nucleation::Entity],
     max_ticks: u32,
-    starting_sequence: &[crate::starting_sequence::StartingStep],
+    starting_sequence: &[Vec<crate::starting_sequence::StartingStep>],
 ) -> Result<EngineResult> {
     let jobs = crate::starting_sequence::activations(blocks, starting_sequence, max_ticks)?;
     if !jobs.is_empty() && !blocks.is_empty() {
@@ -224,7 +224,7 @@ pub fn verify(
     modes: &[MovementMode],
     max_ticks: u32,
     cache: &BTreeMap<String, EngineResult>,
-    starting_sequence: &[crate::starting_sequence::StartingStep],
+    starting_sequence: &[Vec<crate::starting_sequence::StartingStep>],
 ) -> Result<Verification> {
     let measured: Vec<Result<EngineResult>> = Engine::ALL
         .par_iter()

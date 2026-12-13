@@ -199,6 +199,50 @@ fn sequence_transforms_match_between_serial_and_parallel_preparation() -> Result
 }
 
 #[test]
+fn independent_sequences_find_both_directions() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("engine.schematic");
+    std::fs::write(
+        &path,
+        include_bytes!("../../../schemas/test_engine_2.schematic"),
+    )?;
+    let pulses = [
+        [StartingStep::Power {
+            tick: 0,
+            pos: [0, 0, 0],
+            duration: 0,
+        }],
+        [StartingStep::Power {
+            tick: 0,
+            pos: [2, 0, 1],
+            duration: 0,
+        }],
+    ];
+    let sidecar = path.with_extension("json");
+    std::fs::write(
+        &sidecar,
+        serde_json::to_vec(&serde_json::json!({"starting_sequence": pulses[0]}))?,
+    )?;
+    let single = import::prepare(&path, temp.path(), 600)?;
+    assert_eq!(single.modes.len(), 1);
+    assert_eq!(single.modes[0].x, -1);
+
+    std::fs::write(
+        &sidecar,
+        serde_json::to_vec(&serde_json::json!({"starting_sequence": pulses}))?,
+    )?;
+    let both = import::prepare(&path, temp.path(), 600)?;
+    assert_eq!(both.modes.len(), 2);
+    assert_eq!(both.modes[0], single.modes[0]);
+    assert_eq!(both.modes[1].x, 1);
+    assert_eq!(
+        both.engine_results[Engine::Mc263CoreTnt.label()].modes.len(),
+        2
+    );
+    Ok(())
+}
+
+#[test]
 fn long_machine_prepares_with_only_rotations_that_fit() -> Result<()> {
     use fmdb_core::transform::transformations;
 
@@ -321,6 +365,7 @@ fn recipe_edits_recompute_modes_preserve_ids_and_roll_back_failed_changes() -> R
 #[test]
 fn invalid_sequences_are_rejected_before_simulation() -> Result<()> {
     for json in [
+        r#"{"starting_sequence":[[]]}"#,
         r#"{"starting_sequence":[{"tick":-1,"action":"update","pos":[0,0,0]}]}"#,
         r#"{"starting_sequence":[{"tick":0,"action":"update","pos":[0,0]}]}"#,
         r#"{"starting_sequence":[{"tick":0,"action":"power","pos":[0,0,0]}]}"#,

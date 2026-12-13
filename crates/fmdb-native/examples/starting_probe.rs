@@ -27,8 +27,8 @@ fn main() -> Result<()> {
     let mut sequences = vec![("update".into(), vec![StartingStep::Update { tick: 0, pos }])];
     if let Ok(bytes) = std::fs::read(path.with_extension("json")) {
         let metadata: Metadata = serde_json::from_slice(&bytes)?;
-        if !metadata.starting_sequence.is_empty() {
-            sequences.push(("sidecar".into(), metadata.starting_sequence));
+        for (index, steps) in metadata.starting_sequence.into_iter().enumerate() {
+            sequences.push((format!("sidecar #{}", index + 1), steps));
         }
     }
     for duration in 0..=4 {

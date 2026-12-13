@@ -81,7 +81,7 @@ pub(crate) fn classify_world(
     blocks: &[Block],
     entities: &[nucleation::Entity],
     max_ticks: u32,
-    starting_sequence: &[crate::starting_sequence::StartingStep],
+    starting_sequence: &[Vec<crate::starting_sequence::StartingStep>],
 ) -> Result<Vec<MovementMode>> {
     let activations = crate::starting_sequence::activations(blocks, starting_sequence, max_ticks)?;
     ensure!(

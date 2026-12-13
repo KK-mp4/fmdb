@@ -91,14 +91,19 @@ per second. Machines with movement along multiple axes in a single mode are
 labeled diagonal. Dates must include a timezone. RFC 3339 is also accepted.
 SQLite stores UTC seconds.
 
-For machines that need several startup actions, add an optional `starting_sequence`
-to the same sidecar:
+For machines that need specific startup actions, add an optional `starting_sequence`
+to the same sidecar. Each inner array describes one independent startup trial.
 
 ```json
 {
   "starting_sequence": [
-    { "tick": 0, "action": "update", "pos": [3, 1, 1] },
-    { "tick": 0, "action": "update", "pos": [4, 1, 1] }
+    [
+      { "tick": 0, "action": "update", "pos": [3, 1, 1] },
+      { "tick": 0, "action": "update", "pos": [4, 1, 1] }
+    ],
+    [
+      { "tick": 0, "action": "update", "pos": [1, 1, 1] }
+    ]
   ]
 }
 ```
@@ -107,7 +112,7 @@ to the same sidecar:
 `pos` is `[x, y, z]` relative to the minimum occupied corner of the imported
 machine. This coordinate frame stays fixed while the machine moves. Steps run in
 tick order; equal-tick steps run in JSON order without advancing the simulation,
-so the example triggers both observers at tick 0. `update` delivers a neighbor
+so the first trial triggers both of its observers at tick 0. `update` delivers a neighbor
 update to an ordinary block, or a sensing-face change notification to an observer.
 
 `power` supplies external redstone power of strength 15 to the specified cell for
@@ -128,12 +133,13 @@ For example, `5bps2.litematic` starts with
 Power from the machine itself is still honored; ending an external pulse does
 not override its own redstone sources.
 
-A nonempty sequence replaces automatic single-block startup trials. Omit it or
-use an empty array to keep automatic discovery. All engines and transformation
-checks replay the same sequence, transforming its positions with the blocks.
+A nonempty list replaces automatic single-block startup trials. Omit the field or
+use an empty array to keep automatic discovery. Existing flat arrays of steps
+still specify one trial. All engines and transformation checks run each sequence
+in a fresh world, transforming its positions with the blocks.
 Acceptance still requires a complete, self-sustaining moving cycle after the
-last step and the end of every power pulse. Sequences allow at most 256 steps,
-coordinates within -1024..1024, and must finish before `--max-ticks`.
+last step and the end of every power pulse. Each sequence must have 1–256 steps,
+coordinates within -1024..1024, and finish before `--max-ticks`.
 Editing or removing a sequence recomputes simulations while preserving the ID.
 
 ```sh
@@ -207,9 +213,9 @@ Limits are 16 MiB compressed input, 64 MiB decompressed NBT, 32,768 occupied
 blocks, 1,024 blocks per horizontal axis, and 256 blocks in height. The normalized
 bounding volume must fit the 4,194,304-cell decode limit for export verification.
 Xcom accepts up to 128 occupied blocks in height to keep trials in the interior
-of the 1.12.2 world. Dryhb trials must fit inside a 192-block box with a six-block
-margin on each face. FMDB skips transformations that exceed the selected
-engine's dimensions.
+of the 1.12.2 world. Dryhb's 1.8.9 and 1.12.2 engines use a 192-block box, and
+its 1.15.2 and 26.3 engines use a 208-block box. Both sizes reserve a six-block
+margin on each face. FMDB skips transformations that exceed the selected box.
 The default simulation budget is 6,000
 game ticks per independent activation, configurable with `--max-ticks`. Budget
 exhaustion rejects the machine rather than silently clearing unknown mask bits.

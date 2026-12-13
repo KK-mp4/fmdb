@@ -37,7 +37,7 @@
 //!   the engine: its parser calls `exit()` on a missing key or unknown name, so every key is always supplied here.
 //!
 //! # Limits
-//! - The engine world is a fixed 192x192x192 grid that does not scroll; a machine that reaches the edge stops with 254.
+//! - The engine world is a fixed grid that does not scroll. A machine that reaches the edge stops with 254.
 //! - Parallel trials use isolated, reusable helper processes. Single-worker calls use the linked engine under a mutex.
 //! - Pulse activation (the upstream starting power pulse) is for pistons only: the adapter makes the piston extend as if
 //!   powered with the engine's own extend step, then checks it on real power alone after one tick.

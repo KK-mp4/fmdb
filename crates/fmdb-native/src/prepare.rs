@@ -1,6 +1,6 @@
-use crate::{export::verified_export, import::Metadata, schematic, simulation, stats};
+use crate::{export::verified_export, import::Metadata, schematic, simulation, stats, walls, weather};
 use anyhow::{ensure, Context, Result};
-use fmdb_core::{AssumedMcjeVersionSupport, Block, MovementMode, PaletteEntry};
+use fmdb_core::{AssumedMcjeVersionSupport, Behavior, Block, MovementMode, PaletteEntry};
 use nucleation::{formats::snapshot::to_snapshot, UniversalSchematic};
 use std::path::Path;
 
@@ -22,6 +22,7 @@ pub struct Prepared {
     pub verified: std::collections::BTreeMap<String, Vec<String>>,
     /// What each engine (by label) measured, with the errors of its failed activations, see `stats`.
     pub engine_results: std::collections::BTreeMap<String, fmdb_core::EngineResult>,
+    pub behavior: Behavior,
     pub ir: Vec<u8>,
     pub schematic: UniversalSchematic,
     pub viewer: Vec<u8>,
@@ -104,8 +105,8 @@ pub(crate) fn prepare_machine(
     for entity in &entities {
         schematic.add_entity(entity.clone());
     }
-    let (modes, verification) = if let Some(stats) = &metadata.manual_stats {
-        (stats.movement_modes.clone(), stats::static_verification())
+    let (modes, verification, behavior) = if let Some(stats) = &metadata.manual_stats {
+        (stats.movement_modes.clone(), stats::static_verification(), Behavior::default())
     } else {
         let modes = simulation::classify_world(
             engine,
@@ -124,7 +125,20 @@ pub(crate) fn prepare_machine(
             cached_engines,
             &metadata.starting_sequence,
         )?;
-        (modes, verification)
+        let (is_active, is_self_returning) = walls::wall_behavior(
+            engine,
+            &blocks,
+            &entities,
+            &modes,
+            max_ticks,
+            &metadata.starting_sequence,
+        );
+        let behavior = Behavior {
+            is_active,
+            is_lightning_proof: weather::lightning_proof(&blocks),
+            is_self_returning,
+        };
+        (modes, verification, behavior)
     };
     let name = fmdb_core::machine_name(&modes);
     let ir = to_snapshot(&schematic)?;
@@ -146,6 +160,7 @@ pub(crate) fn prepare_machine(
         modes,
         verified: verification.verified,
         engine_results: verification.results,
+        behavior,
         ir,
         schematic,
         viewer,

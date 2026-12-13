@@ -12,6 +12,8 @@ pub mod simulation;
 pub mod site;
 pub mod starting_sequence;
 pub mod stats;
+mod walls;
+mod weather;
 
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};

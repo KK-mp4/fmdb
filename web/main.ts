@@ -241,6 +241,7 @@ const presetRows: { name: string; options: FilterPreset[]; multiple?: boolean }[
         "minecraft:bedrock", "minecraft:orange_glazed_terracotta", "minecraft:cyan_glazed_terracotta",
         "minecraft:sand", "minecraft:sandstone", "minecraft:cyan_terracotta"
       ] } } } }`],
+      ['Minimal push limit ≤ 3', '{ minimal_push_limit: { lte: 3 } }'],
     ],
   },
 ];

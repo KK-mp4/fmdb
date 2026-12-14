@@ -420,17 +420,19 @@ test('assumed MCJE version presets include labels up to the selected version', a
 test('presets stack in the editable GraphQL filter', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
   const fixtures = [
-    ['1.12+', 1, 'piston', 6],
-    ['1.15+', 1, 'piston', 6],
-    ['1.12+', 2, 'piston', 6],
-    ['1.12+', 1, 'slime_block', 6],
-    ['1.12+', 1, 'sticky_piston', 6],
-    ['1.12+', 1, 'piston', 8],
+    ['1.12+', 1, 'piston', 6, 3],
+    ['1.15+', 1, 'piston', 6, 3],
+    ['1.12+', 2, 'piston', 6, 3],
+    ['1.12+', 1, 'slime_block', 6, 2],
+    ['1.12+', 1, 'sticky_piston', 6, 3],
+    ['1.12+', 1, 'piston', 8, 3],
+    ['1.12+', 1, 'piston', 6, 4],
+    ['1.12+', 1, 'piston', 6, null],
   ] as const;
-  const machines = fixtures.map(([version, directions, block, count], index) => ({
+  const machines = fixtures.map(([version, directions, block, count, pushLimit], index) => ({
     ...catalog.machines[0], id: index + 1, creation_date: null, block_count: count,
     assumed_mcje_version_support: version, direction_count: directions, movement_mode_count: directions,
-    block_palette: [{ block: `minecraft:${block}`, count }],
+    block_palette: [{ block: `minecraft:${block}`, count }], minimal_push_limit: pushLimit,
   }));
   await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
   await page.goto('/');
@@ -448,10 +450,12 @@ test('presets stack in the editable GraphQL filter', async ({ page, request }) =
   await panel.getByRole('button', { name: 'Apply filter' }).click();
   await panel.getByRole('button', { name: '1.12+', exact: true }).click();
   await panel.getByRole('button', { name: 'Unidirectional', exact: true }).click();
+  await panel.getByRole('group', { name: 'Categories' })
+    .getByRole('button', { name: 'Minimal push limit ≤ 3', exact: true }).click();
   await panel.getByRole('button', { name: 'Slimeless', exact: true }).click();
   await panel.getByRole('button', { name: 'Push-only', exact: true }).click();
   const combined = await input.inputValue();
-  for (const clause of [query, 'assumed_mcje_version_support', 'direction_count: { eq: 1 }', 'minecraft:slime_block', 'minecraft:sticky_piston']) {
+  for (const clause of [query, 'assumed_mcje_version_support', 'direction_count: { eq: 1 }', 'minimal_push_limit: { lte: 3 }', 'minecraft:slime_block', 'minecraft:sticky_piston']) {
     expect(combined).toContain(clause);
   }
   expect(await page.evaluate(query => window.fmdbFilterIds!(query), combined)).toEqual([1]);
@@ -467,7 +471,7 @@ test('presets stack in the editable GraphQL filter', async ({ page, request }) =
   await expectOrder([1, 4, 6]);
   await page.getByRole('link', { name: 'Timeline', exact: true }).click();
   await page.goBack();
-  await expect(panel.getByRole('button', { pressed: true })).toHaveText(['1.12+', 'Unidirectional', 'Push-only']);
+  await expect(panel.getByRole('button', { pressed: true })).toHaveText(['1.12+', 'Unidirectional', 'Push-only', 'Minimal push limit ≤ 3']);
   await expect(input).toHaveValue(edited);
   await expectOrder([1, 4, 6]);
 
@@ -481,7 +485,7 @@ test('presets stack in the editable GraphQL filter', async ({ page, request }) =
   await panel.getByRole('button', { name: 'Reset', exact: true }).click();
   await expect(panel.getByRole('button', { pressed: true })).toHaveCount(0);
   await expect(input).toHaveValue('{}');
-  await expectOrder([1, 2, 3, 4, 5, 6]);
+  await expectOrder([1, 2, 3, 4, 5, 6, 7, 8]);
 });
 
 test('speed sorting distinguishes long cycles one tick apart', async ({ page, request }) => {

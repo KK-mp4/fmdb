@@ -35,6 +35,11 @@
 .detail-sidebar .stats dt,.detail-sidebar .stats dd{padding:4px 0}
 .detail-sidebar .stats dt:nth-of-type(odd),.detail-sidebar .stats dd:nth-of-type(odd){background:transparent}
 .detail-sidebar .designer{margin-bottom:8px}
+.starting-sequence{margin-top:18px}
+.starting-sequence h2{margin-bottom:8px}
+.starting-sequence h3{margin-top:10px}
+.starting-sequence ol{margin:4px 0 0;padding-left:1.5em}
+.starting-sequence li + li{margin-top:4px}
 .detail-sidebar .movement-mode{background:rgba(0,0,0,.08);border:0;padding:10px;margin:8px 0}
 .detail-sidebar .movement-mode p{margin-bottom:4px;overflow-wrap:anywhere}
 .detail-sidebar .movement-mode details{margin-top:4px}

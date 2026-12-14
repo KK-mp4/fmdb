@@ -1,6 +1,6 @@
 import init, { filter_ids } from './pkg/fmdb_web.js';
 import defaultAvatarUrl from './default-avatar.webp?no-inline';
-import { assumedMcjeVersions, type Designer, type Catalog, type Machine, type MovementMode, type TimelineEvent } from './types';
+import { assumedMcjeVersions, type Designer, type Catalog, type Machine, type MovementMode, type StartingStep, type TimelineEvent } from './types';
 import { compareMachineSpeed, smallestPinhole, speed, volume } from './metrics';
 import { renderReadme } from './about';
 import { openProblems } from './open-problems';
@@ -120,18 +120,20 @@ const sortOptions: Record<string, SortOption> = {
   modes: { label: 'Movement mode count', key: machine => machine.movement_mode_count ?? machine.movement_modes.length },
 };
 
+function compareSortValues(a: number | null, b: number | null, direction: 1 | -1) {
+  if (a === b) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  return direction * (a - b);
+}
+
 function sortIds() {
   const option = sortOptions[sortMetric];
   if ('compare' in option) {
     return [...filteredIds].sort((a, b) => option.compare(machinesById.get(a)!, machinesById.get(b)!, sortDirection));
   }
   const entries = filteredIds.map(id => ({ id, value: option.key(machinesById.get(id)!) ?? null }));
-  entries.sort((a, b) => {
-    if (a.value === b.value) return 0;
-    if (a.value === null) return 1;
-    if (b.value === null) return -1;
-    return sortDirection * (a.value - b.value);
-  });
+  entries.sort((a, b) => compareSortValues(a.value, b.value, sortDirection));
   return entries.map(entry => entry.id);
 }
 
@@ -505,11 +507,42 @@ function renderDesignerProfile(route: string) {
   section.append(el('h2', '', 'Contributions'));
   if (contributions.length) {
     const grid = el('div', 'machine-grid');
-    for (const machine of contributions) grid.append(machineCard(machine));
+    const newestFirst = [...contributions].sort((a, b) => compareSortValues(a.creation_date, b.creation_date, -1));
+    for (const machine of newestFirst) grid.append(machineCard(machine));
     section.append(grid);
   } else {
     section.append(el('p', 'empty panel', 'No credited machines yet.'));
   }
+  return section;
+}
+
+function startingSequences(sequences: StartingStep[][]) {
+  const section = el('section', 'starting-sequence');
+  const title = el('h2', 'eyebrow', 'Starting sequence');
+  title.id = 'starting-sequence-title';
+  section.setAttribute('aria-labelledby', title.id);
+  section.append(title);
+  const multiple = sequences.length > 1;
+  const origin = 'Coordinates (x, y, z) are relative to the schematic’s minimum occupied corner.';
+  section.append(el('p', 'muted small', multiple ? `Choose one sequence. ${origin}` : origin));
+  sequences.forEach((sequence, index) => {
+    if (multiple) section.append(el('h3', 'small', `Sequence ${index + 1}`));
+    const steps = el('ol', 'small');
+    for (const step of [...sequence].sort((a, b) => a.tick - b.tick)) {
+      const position = `(${step.pos.join(', ')})`;
+      let action: string;
+      if (step.action === 'update') {
+        action = `Update block at ${position}`;
+      } else if (step.duration === 0) {
+        action = `Zero-tick power pulse at ${position}`;
+      } else {
+        const unit = step.duration === 1 ? 'game tick' : 'game ticks';
+        action = `Power ${position} for ${step.duration} ${unit}`;
+      }
+      steps.append(el('li', '', `Tick ${step.tick} · ${action}`));
+    }
+    section.append(steps);
+  });
   return section;
 }
 
@@ -608,7 +641,9 @@ function exportsPanel(machine: Machine) {
     table.append(body); choices.append(table);
     choices.append(el('p', 'muted small', 'File conversion targets. See Verification for simulated game versions.'));
   } else choices.append(el('p', 'muted', 'No lossless exports are available for this record.'));
-  section.append(choices, download('Download original file', machine.original_url, machine.original_filename, 'button')); return section;
+  section.append(choices, download('Download original file', machine.original_url, machine.original_filename, 'button'));
+  if (machine.starting_sequence?.length) section.append(startingSequences(machine.starting_sequence));
+  return section;
 }
 type TimelineEntry = { timestamp: number } & ({ machine: Machine } | { event: TimelineEvent });
 const timelineDay = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', timeZone: 'UTC' });

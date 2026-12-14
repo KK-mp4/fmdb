@@ -14,12 +14,16 @@ export interface Designer {
   avatar_url: string | null;
 }
 export interface ExportCapability { mc_version: string; data_version: number; format: string; url: string }
+export type StartingStep = { tick: number; pos: [number, number, number] } & (
+  { action: 'update' } | { action: 'power'; duration: number }
+);
 export const assumedMcjeVersions = ['Beta 1.7+', '1.5+', '1.8+', '1.11+', '1.12+', '1.13+', '1.15+'] as const;
 export type AssumedMcjeVersionSupport = typeof assumedMcjeVersions[number];
 export interface Machine {
   id: number; name: string; original_filename: string; original_format: string; original_sha256: string;
   source_data_version: number | null; creation_date: number | null; source_url: string | null;
   assumed_mcje_version_support?: AssumedMcjeVersionSupport | null;
+  starting_sequence?: StartingStep[][];
   designers: Designer[]; size_x: number; size_y: number; size_z: number; block_count: number;
   build_cost?: number | null;
   block_palette: { block: string; count: number }[]; movement_modes: MovementMode[];

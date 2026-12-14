@@ -2,6 +2,7 @@ use crate::{
     archive::{validate_thumbnail, Archive, OpenProblem, TimelineEvent},
     build_cost,
     export::{verified_export, TARGETS},
+    starting_sequence::{deserialize_sequences, StartingStep},
     write_atomic,
 };
 use anyhow::{ensure, Context, Result};
@@ -30,6 +31,14 @@ struct SiteMachine {
     #[serde(flatten)]
     machine: Machine,
     build_cost: Option<f64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    starting_sequence: Vec<Vec<StartingStep>>,
+}
+
+#[derive(serde::Deserialize)]
+struct SiteMachineMetadata {
+    #[serde(default, deserialize_with = "deserialize_sequences")]
+    starting_sequence: Vec<Vec<StartingStep>>,
 }
 
 #[derive(serde::Deserialize)]
@@ -104,6 +113,8 @@ pub fn build(archive: &Archive, output: &Path) -> Result<()> {
     let mut site_machines = Vec::with_capacity(machines.len());
     for mut machine in machines {
         let blobs = archive.blobs(machine.id)?;
+        let metadata: SiteMachineMetadata = serde_json::from_str(&blobs.metadata)
+            .with_context(|| format!("read starting sequence for machine {}", machine.id))?;
         ensure!(
             crate::sha256(&blobs.original) == machine.original_sha256,
             "original BLOB checksum mismatch for {}",
@@ -145,6 +156,7 @@ pub fn build(archive: &Archive, output: &Path) -> Result<()> {
         site_machines.push(SiteMachine {
             machine,
             build_cost,
+            starting_sequence: metadata.starting_sequence,
         });
     }
     for (id, bytes) in archive.designer_avatars()? {

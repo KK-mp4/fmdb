@@ -7,6 +7,40 @@ test('machine 863 renders its saved minecart in the production viewer', async ({
   await expectMinecart(page);
 });
 
+test('machine details show saved starting sequences and their steps', async ({ page }) => {
+  const startup = page.getByRole('region', { name: 'Starting sequence' });
+  await page.goto('/?id=1298');
+  const downloads = page.getByRole('region', { name: 'Export machine' });
+  const options = downloads.locator('.export-options');
+  await expect(options).toHaveJSProperty('open', false);
+  await expect(downloads.locator('.export-options ~ .starting-sequence')).toBeVisible();
+  await downloads.getByText('Download machine', { exact: true }).click();
+  await expect(options).toHaveJSProperty('open', true);
+  await expect(startup).toBeVisible();
+  await expect(startup.getByRole('heading', { level: 3 })).toHaveText(['Sequence 1', 'Sequence 2', 'Sequence 3', 'Sequence 4']);
+  await expect(startup.getByRole('list')).toHaveCount(4);
+  await expect(startup.getByRole('listitem')).toHaveText([
+    'Tick 0 · Power (3, 2, 2) for 1 game tick',
+    'Tick 0 · Power (4, 2, 3) for 1 game tick',
+    'Tick 0 · Power (3, 2, 4) for 1 game tick',
+    'Tick 0 · Power (2, 2, 3) for 1 game tick',
+  ]);
+
+  await page.goto('/?id=1360');
+  await expect(startup.getByRole('listitem')).toHaveText([
+    'Tick 0 · Update block at (4, 3, 4)',
+    'Tick 10 · Update block at (1, 3, 4)',
+    'Tick 20 · Update block at (0, 3, 6)',
+  ]);
+
+  await page.goto('/?id=987');
+  await expect(startup.getByRole('listitem')).toHaveText(['Tick 0 · Zero-tick power pulse at (1, 1, 0)']);
+
+  await page.goto('/?id=20');
+  await expect(page.getByRole('heading', { name: 'Machine details' })).toBeVisible();
+  await expect(startup).toHaveCount(0);
+});
+
 async function visibleGeometry(page: Page) {
   await expect(page.locator('#schematic-viewer')).toHaveAttribute('data-state', 'ready');
   await expect.poll(() => page.locator('#schematic-viewer canvas').evaluate((canvas: HTMLCanvasElement) => {
@@ -81,7 +115,10 @@ test('designer bubbles rank contributions and open profiles with account links',
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
   const designer = catalog.designers.find(entry => entry.id === 9)!;
   designer.dc_user_id = '123456789012345678';
-  const contributions = catalog.machines.filter(machine => machine.designers.some(entry => entry.id === designer.id));
+  catalog.machines.find(machine => machine.id === 48)!.creation_date = null;
+  const contributions = catalog.machines
+    .filter(machine => machine.designers.some(entry => entry.id === designer.id))
+    .sort((a, b) => (b.creation_date ?? -Infinity) - (a.creation_date ?? -Infinity));
   const counts = catalog.designers.map(entry => catalog.machines.filter(machine =>
     machine.designers.some(credit => credit.id === entry.id)).length).filter(Boolean).sort((a, b) => b - a);
   await page.route('**/catalog.json', route => route.fulfill({ json: catalog }));

@@ -1,0 +1,15 @@
+{
+  "source_url": "https://discord.com/channels/770358260905148416/1280925322853748828/1281998846758748180",
+  "creation_date": "2024-09-07 18:25:00+03:00",
+  "designers": [
+    {
+      "dc_username": "javiertozerrado"
+    }
+  ],
+  "starting_sequence": [
+    { "tick": 0, "action": "update", "pos": [0, 1, 7] },
+    { "tick": 0, "action": "update", "pos": [4, 1, 7] },
+    { "tick": 0, "action": "update", "pos": [4, 2, 7] },
+    { "tick": 0, "action": "update", "pos": [2, 1, 7] }
+  ]
+}

@@ -10,4 +10,5 @@ export const machineTrophies: ReadonlyMap<number, readonly string[]> = new Map([
   [1161, ['First minimal push limit 1 flying machine']],
   [1298, ['First quadridirectional flying machine without stations']],
   [1362, ['First flying underground flying machine']],
+  [1363, ['First flying machine that has all external blocks moving in the same game tick']],
 ]);

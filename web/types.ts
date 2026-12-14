@@ -22,6 +22,7 @@ export type AssumedMcjeVersionSupport = typeof assumedMcjeVersions[number];
 export interface Machine {
   id: number; name: string; original_filename: string; original_format: string; original_sha256: string;
   source_data_version: number | null; creation_date: number | null; source_url: string | null;
+  description?: string;
   assumed_mcje_version_support?: AssumedMcjeVersionSupport | null;
   starting_sequence?: StartingStep[][];
   designers: Designer[]; size_x: number; size_y: number; size_z: number; block_count: number;

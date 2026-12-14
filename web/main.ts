@@ -909,6 +909,7 @@ function render() {
       const sidebar = el('div', 'detail-sidebar');
       const heading = el('section', 'detail-heading glass');
       heading.append(el('p', 'eyebrow detail-id', `FM / ${String(machine.id).padStart(4, '0')}`), el('h1', 'detail-title', machine.name));
+      if (machine.description?.trim()) heading.append(el('p', 'detail-description', machine.description));
       const downloads = exportsPanel(machine); downloads.classList.add('glass');
       const stats = statistics(machine); stats.classList.add('glass');
       sidebar.append(heading, stats, downloads); root.append(stage, sidebar);

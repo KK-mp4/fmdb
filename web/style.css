@@ -28,6 +28,7 @@
 .detail-sidebar>.glass{padding:16px;pointer-events:auto}
 .detail-heading .detail-id{margin:0;white-space:nowrap}
 .detail-heading .detail-title{margin:10px 0 0;font-size:clamp(1.5rem,2.2vw,2rem)}
+.detail-description{margin:10px 0 0;color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere}
 .detail-sidebar .statistics{border:0}
 .detail-sidebar .statistics h2{margin-bottom:8px}
 .detail-sidebar .statistics h2:not(:first-child){margin-top:18px}

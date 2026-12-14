@@ -556,10 +556,14 @@ fn incremental_import_preserves_machine_data_and_tracks_sidecar_changes() -> Res
     assert_eq!(unchanged.hashes, vec![machine.original_sha256]);
     archive.prune_to(&unchanged.hashes)?;
 
-    std::fs::write(
-        &sidecar,
-        r#"{"designers":["updated.designer"],"creation_date":"2022-04-24T01:17:00Z","source_url":"https://example.com/engine"}"#,
-    )?;
+    let description = "\u{1f680}".repeat(140);
+    let mut metadata = serde_json::json!({
+        "designers": ["updated.designer"],
+        "creation_date": "2022-04-24T01:17:00Z",
+        "source_url": "https://example.com/engine",
+        "description": description,
+    });
+    std::fs::write(&sidecar, serde_json::to_vec(&metadata)?)?;
     let updated = import::import_directory(&mut archive, temp.path(), 6000)?;
     assert!(updated.failed.is_empty());
     assert_eq!((updated.imported, updated.metadata_updated), (0, 1));
@@ -581,8 +585,22 @@ fn incremental_import_preserves_machine_data_and_tracks_sidecar_changes() -> Res
         Some("https://example.com/engine")
     );
     assert_eq!(stored.movement_modes, machine.modes);
+    let stored_metadata: import::Metadata = serde_json::from_str(&archive.blobs(id)?.metadata)?;
+    assert_eq!(
+        stored_metadata.description.as_deref(),
+        Some(description.as_str())
+    );
 
     let before = archive.connection.total_changes();
+    metadata["description"] = serde_json::json!(format!("{description}x"));
+    std::fs::write(&sidecar, serde_json::to_vec(&metadata)?)?;
+    let oversized = import::import_directory(&mut archive, temp.path(), 6000)?;
+    assert_eq!(oversized.failed.len(), 1);
+    assert!(oversized.failed[0]
+        .error
+        .contains("description must be at most 140 characters"));
+    assert_eq!(archive.connection.total_changes(), before);
+
     std::fs::write(&sidecar, b"")?;
     let invalid = import::import_directory(&mut archive, temp.path(), 6000)?;
     assert_eq!(invalid.failed.len(), 1);
@@ -596,6 +614,8 @@ fn incremental_import_preserves_machine_data_and_tracks_sidecar_changes() -> Res
     assert!(stored.designers.is_empty());
     assert_eq!(stored.creation_date, None);
     assert_eq!(stored.source_url, None);
+    let stored_metadata: import::Metadata = serde_json::from_str(&archive.blobs(id)?.metadata)?;
+    assert_eq!(stored_metadata.description, None);
     Ok(())
 }
 

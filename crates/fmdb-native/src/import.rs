@@ -95,6 +95,8 @@ pub struct Metadata {
     pub designers: Vec<DesignerInput>,
     pub creation_date: Option<String>,
     pub source_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     #[serde(
         default,
         deserialize_with = "crate::starting_sequence::deserialize_sequences",
@@ -121,6 +123,13 @@ impl Metadata {
         }).transpose()
     }
     pub fn validate(&self) -> Result<()> {
+        const MAX_DESCRIPTION_LENGTH: usize = 140;
+        if let Some(description) = &self.description {
+            ensure!(
+                description.chars().count() <= MAX_DESCRIPTION_LENGTH,
+                "description must be at most {MAX_DESCRIPTION_LENGTH} characters"
+            );
+        }
         for steps in &self.starting_sequence {
             ensure!(
                 !steps.is_empty(),

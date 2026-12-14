@@ -31,12 +31,15 @@ struct SiteMachine {
     #[serde(flatten)]
     machine: Machine,
     build_cost: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     starting_sequence: Vec<Vec<StartingStep>>,
 }
 
 #[derive(serde::Deserialize)]
 struct SiteMachineMetadata {
+    description: Option<String>,
     #[serde(default, deserialize_with = "deserialize_sequences")]
     starting_sequence: Vec<Vec<StartingStep>>,
 }
@@ -114,7 +117,7 @@ pub fn build(archive: &Archive, output: &Path) -> Result<()> {
     for mut machine in machines {
         let blobs = archive.blobs(machine.id)?;
         let metadata: SiteMachineMetadata = serde_json::from_str(&blobs.metadata)
-            .with_context(|| format!("read starting sequence for machine {}", machine.id))?;
+            .with_context(|| format!("read metadata for machine {}", machine.id))?;
         ensure!(
             crate::sha256(&blobs.original) == machine.original_sha256,
             "original BLOB checksum mismatch for {}",
@@ -156,6 +159,7 @@ pub fn build(archive: &Archive, output: &Path) -> Result<()> {
         site_machines.push(SiteMachine {
             machine,
             build_cost,
+            description: metadata.description,
             starting_sequence: metadata.starting_sequence,
         });
     }

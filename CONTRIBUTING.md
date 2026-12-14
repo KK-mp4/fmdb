@@ -15,7 +15,7 @@ pnpm assets
 ## Add a flying machine
 
 1. Put the `.schematic`, `.schem`, or `.litematic` file in `catalog/!queue/`. The importer moves it and its sidecar into `catalog/<version>/<directions>/` and assigns an `FM-` ID.
-2. Add a matching JSON sidecar such as `my-engine.json` for `my-engine.litematic`. Include known designer credits (for example, `"designers": [{"dc_username": "skyepk"}]`), the original `source_url`, and a `creation_date` with a timezone.
+2. Add a matching JSON sidecar such as `my-engine.json` for `my-engine.litematic`. Include known designer credits (for example, `"designers": [{"dc_username": "skyepk"}]`), the original `source_url`, and a `creation_date` with a timezone. Add an optional `description` string of up to 140 characters to display it on the machine page.
 3. If the machine needs a specific startup, set `starting_sequence` in the sidecar. Use one array of steps per trial. Each step uses an absolute game `tick`, an `action` of `update` or `power`, and a `pos` of `[x, y, z]` relative to the minimum occupied corner. For `power`, include `duration` in game ticks (`0` gives a zero-tick pulse). The machine must keep moving after the startup ends.
 4. Import and verify the catalog.
 

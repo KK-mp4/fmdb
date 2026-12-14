@@ -7,6 +7,17 @@ test('machine 863 renders its saved minecart in the production viewer', async ({
   await expectMinecart(page);
 });
 
+test('machine pages display their saved description when present', async ({ page }) => {
+  await page.goto('/?id=21');
+  await expect(page.locator('.detail-heading .detail-description')).toHaveText(
+    'This design was found with a brute force and it is the only slimeless engine with one activation that works with just 2 pistons',
+  );
+
+  await page.goto('/?id=20');
+  await expect(page.locator('.detail-heading')).toBeVisible();
+  await expect(page.locator('.detail-description')).toHaveCount(0);
+});
+
 test('machine details show saved starting sequences and their steps', async ({ page }) => {
   const startup = page.getByRole('region', { name: 'Starting sequence' });
   await page.goto('/?id=1298');

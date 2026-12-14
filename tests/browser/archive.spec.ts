@@ -194,6 +194,36 @@ test('directionality presets use direction counts even when movement mode counts
   await expect(page.getByRole('textbox', { name: 'Filter the archive' })).toHaveValue('{ direction_count: { gte: 3 } }');
 });
 
+test('movement alignment presets match the non-zero components of individual modes', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const mode = (x: number, y: number, z: number) => ({ x, y, z, cycle_gt: 20, transformation_mask: 1 });
+  const fixtures = [
+    [mode(3, 0, 0)], [mode(0, -3, 0)], [mode(0, 0, 3)],
+    [mode(3, -2, 0)], [mode(3, 0, 2)], [mode(0, -3, 2)],
+    [mode(3, 1, 2)], [mode(1, 0, 0), mode(0, 1, 2)], [mode(0, 0, 0)], [],
+  ];
+  const machines = fixtures.map((movement_modes, index) => ({
+    ...catalog.machines[0], id: index + 1, creation_date: null, movement_modes,
+    direction_count: movement_modes.length, movement_mode_count: movement_modes.length,
+  }));
+  await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
+  await page.goto('/');
+  const presets = page.getByRole('group', { name: 'Movement alignment' });
+  const matches = [
+    ['Axial', [1, 2, 3, 8]], ['Spatial oblique', [7]], ['Planar oblique', [4, 5, 6, 8]],
+  ] as const;
+  for (const [name, ids] of matches) {
+    await presets.getByRole('button', { name, exact: true }).click();
+    await expect(presets.getByRole('button', { pressed: true })).toHaveText(name);
+    await expect.poll(() => page.evaluate(() => window.fmdbState?.visibleIds)).toEqual(ids);
+  }
+
+  await page.getByRole('button', { name: 'Bidirectional', exact: true }).click();
+  await page.reload();
+  await expect(presets.getByRole('button', { pressed: true })).toHaveText('Planar oblique');
+  await expect.poll(() => page.evaluate(() => window.fmdbState?.visibleIds)).toEqual([8]);
+});
+
 test('the directionality mismatch preset finds different counts and the details show known values', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
   const bidirectional = catalog.machines.find(machine => machine.id === 3)!;
@@ -310,7 +340,11 @@ test('presets stack in the editable GraphQL filter', async ({ page, request }) =
   await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
   await page.goto('/');
   const panel = page.getByRole('region', { name: 'Filter the archive' });
-  await expect(panel.getByRole('group', { name: /^(MCJE version|Directionality|Categories)$/ })).toHaveCount(3);
+  const groups = panel.locator('.filter-presets').getByRole('group');
+  await expect(groups).toHaveCount(4);
+  for (const [index, name] of ['MCJE version', 'Directionality', 'Movement alignment', 'Categories'].entries()) {
+    await expect(groups.nth(index)).toHaveAccessibleName(name);
+  }
   const input = panel.getByRole('textbox', { name: 'Filter the archive' });
   const cards = page.locator('.machine-card .eyebrow');
   const expectOrder = (ids: number[]) => expect(cards).toHaveText(ids.map(id => `FM / 000${id}`));

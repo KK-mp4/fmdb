@@ -26,7 +26,8 @@ test('catalog, Rust filters, thumbnails, and versioned files load from static ho
   expect(response.headers()['cross-origin-embedder-policy']).toBe('require-corp');
   const { machines } = await response.json(); expect(machines.length).toBeGreaterThanOrEqual(5);
   await page.goto('/'); await page.waitForFunction(() => window.fmdbState?.ready);
-  await expect(page.locator('.machine-card')).toHaveCount(machines.length);
+  expect(await page.evaluate(() => window.fmdbState!.visibleIds)).toHaveLength(machines.length);
+  await expect(page.locator('.machine-card').first()).toBeVisible();
   const ids = await page.evaluate(() => window.fmdbFilterIds!('{ movement_modes: { some: { cycle_gt: { lte: 12 } } } }'));
   expect(ids.length).toBeGreaterThanOrEqual(3);
   const narrowVertical = await page.evaluate(() => window.fmdbFilterIds!(
@@ -194,6 +195,36 @@ test('directionality presets use direction counts even when movement mode counts
   await expect(page.getByRole('textbox', { name: 'Filter the archive' })).toHaveValue('{ direction_count: { gte: 3 } }');
 });
 
+test('movement alignment presets match the non-zero components of individual modes', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const mode = (x: number, y: number, z: number) => ({ x, y, z, cycle_gt: 20, transformation_mask: 1 });
+  const fixtures = [
+    [mode(3, 0, 0)], [mode(0, -3, 0)], [mode(0, 0, 3)],
+    [mode(3, -2, 0)], [mode(3, 0, 2)], [mode(0, -3, 2)],
+    [mode(3, 1, 2)], [mode(1, 0, 0), mode(0, 1, 2)], [mode(0, 0, 0)], [],
+  ];
+  const machines = fixtures.map((movement_modes, index) => ({
+    ...catalog.machines[0], id: index + 1, creation_date: null, movement_modes,
+    direction_count: movement_modes.length, movement_mode_count: movement_modes.length,
+  }));
+  await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
+  await page.goto('/');
+  const presets = page.getByRole('group', { name: 'Movement alignment' });
+  const matches = [
+    ['Axial', [1, 2, 3, 8]], ['Spatial oblique', [7]], ['Planar oblique', [4, 5, 6, 8]],
+  ] as const;
+  for (const [name, ids] of matches) {
+    await presets.getByRole('button', { name, exact: true }).click();
+    await expect(presets.getByRole('button', { pressed: true })).toHaveText(name);
+    await expect.poll(() => page.evaluate(() => window.fmdbState?.visibleIds)).toEqual(ids);
+  }
+
+  await page.getByRole('button', { name: 'Bidirectional', exact: true }).click();
+  await page.reload();
+  await expect(presets.getByRole('button', { pressed: true })).toHaveText('Planar oblique');
+  await expect.poll(() => page.evaluate(() => window.fmdbState?.visibleIds)).toEqual([8]);
+});
+
 test('the directionality mismatch preset finds different counts and the details show known values', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
   const bidirectional = catalog.machines.find(machine => machine.id === 3)!;
@@ -310,7 +341,11 @@ test('presets stack in the editable GraphQL filter', async ({ page, request }) =
   await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
   await page.goto('/');
   const panel = page.getByRole('region', { name: 'Filter the archive' });
-  await expect(panel.getByRole('group', { name: /^(MCJE version|Directionality|Categories)$/ })).toHaveCount(3);
+  const groups = panel.locator('.filter-presets').getByRole('group');
+  await expect(groups).toHaveCount(4);
+  for (const [index, name] of ['MCJE version', 'Directionality', 'Movement alignment', 'Categories'].entries()) {
+    await expect(groups.nth(index)).toHaveAccessibleName(name);
+  }
   const input = panel.getByRole('textbox', { name: 'Filter the archive' });
   const cards = page.locator('.machine-card .eyebrow');
   const expectOrder = (ids: number[]) => expect(cards).toHaveText(ids.map(id => `FM / 000${id}`));
@@ -814,12 +849,32 @@ test('timeline interleaves milestones and dated machines, with working thumbnail
   await expect(card).toBeVisible();
 });
 
-test('the configured theme background also colors the schematic renderer', async ({ page, request }) => {
+test('the theme colors transparent thumbnails and the schematic viewer', async ({ page, request }) => {
   await page.goto('/'); await page.waitForFunction(() => window.fmdbState?.ready);
   const icon = await page.locator('link[rel="icon"]').getAttribute('href');
   expect((await request.get(icon!)).headers()['content-type']).toContain('image/x-icon');
   await expect(page.locator('.brand-mark')).toHaveJSProperty('naturalWidth', 512);
+
+  const thumbnail = page.locator('.thumbnail-link').first();
+  const preview = await thumbnail.locator('img').evaluate(async (image: HTMLImageElement) => {
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext('2d')!;
+    context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    let visible = 0;
+    for (let i = 3; i < pixels.length; i += 4) {
+      if (pixels[i] > 0) visible++;
+    }
+    return { cornerAlpha: pixels[3], visible };
+  });
+  expect(preview.cornerAlpha).toBe(0);
+  expect(preview.visible).toBeGreaterThan(100);
+
   await page.addStyleTag({ content: ':root { --background: #30241a; }' });
+  await expect(thumbnail).toHaveCSS('background-color', 'rgb(48, 36, 26)');
   await page.locator('.card-open').first().click(); await visibleGeometry(page);
   const colors = await page.locator('#schematic-viewer canvas').evaluate((canvas: HTMLCanvasElement) => {
     const copy = document.createElement('canvas'); copy.width = canvas.width; copy.height = canvas.height;

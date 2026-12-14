@@ -73,7 +73,6 @@ pub fn pipeline_revision() -> String {
         include_bytes!("../../../web/renderer.ts").as_slice(),
         include_bytes!("../../../web/render.ts").as_slice(),
         include_bytes!("../../../web/render.html").as_slice(),
-        include_bytes!("../../../web/theme.css").as_slice(),
         include_bytes!("../../../scripts/render.mjs").as_slice(),
         include_bytes!("../../../vendor/engines/xcom-1.12.2/upstream.lock.json").as_slice(),
     ] {
@@ -87,7 +86,7 @@ pub fn pipeline_revision() -> String {
         content.extend_from_slice(engine.revision().as_bytes());
     }
     content.extend_from_slice(
-        b"fmdb-schema2/nucleation0.14.1/renderer1.6.1/chromium-playwright1.57/isometric640x480-v1",
+        b"fmdb-schema2/nucleation0.14.1/renderer1.6.1/chromium-playwright1.57/isometric640x480-v2",
     );
     if let Ok(lock) = std::fs::read(crate::project_root().join("assets.lock.json")) {
         content.extend(lock);
@@ -115,6 +114,11 @@ pub fn pipeline_revision() -> String {
     // Existing unlocked machines still take the same simulation and rendering paths.
     if revision == "517837a2b0bbc6e76e33408a95b9a0a3c6d344aeb41e43422bbb459eaaca08d4" {
         return "2beb5c3652c392e04c2ed71fae846fab0141fd9d4df139da540c73bf7de49fc4".into();
+    }
+    // Rotated trials that time out now leave their mode unconfirmed. They previously
+    // rejected the import, so existing imports still have the same verified masks.
+    if revision == "0f09eebf17e79e6854aca3ee397fb73989c2ace1689ac512f5e4e4b90fc852fb" {
+        return "242ba5242bef4d80bf2c0da14c323d44de6b032c0f24521295c6a2546f2c8bce".into();
     }
     revision
 }

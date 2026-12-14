@@ -154,6 +154,15 @@ function savePreference(key: string, value: object) {
 
 type FilterPreset = [name: string, predicate: string, savedId?: string];
 
+function movementAlignmentPredicate(...movingAxes: string[]) {
+  const modes = movingAxes.map(axes => {
+    const components = ['x', 'y', 'z'].map(axis => `${axis}: { ${axes.includes(axis) ? 'ne' : 'eq'}: 0 }`);
+    return `{ ${components.join(', ')} }`;
+  });
+  const predicate = modes.length === 1 ? modes[0] : `{ or: [${modes.join(', ')}] }`;
+  return `{ movement_modes: { some: ${predicate} } }`;
+}
+
 const presetRows: { name: string; options: FilterPreset[]; multiple?: boolean }[] = [
   {
     name: 'MCJE version',
@@ -167,6 +176,14 @@ const presetRows: { name: string; options: FilterPreset[]; multiple?: boolean }[
       ['Unidirectional', '{ direction_count: { eq: 1 } }'],
       ['Bidirectional', '{ direction_count: { eq: 2 } }'],
       ['Multidirectional (3+)', '{ direction_count: { gte: 3 } }'],
+    ],
+  },
+  {
+    name: 'Movement alignment',
+    options: [
+      ['Axial', movementAlignmentPredicate('x', 'y', 'z')],
+      ['Planar oblique', movementAlignmentPredicate('xy', 'xz', 'yz')],
+      ['Spatial oblique', movementAlignmentPredicate('xyz')],
     ],
   },
   {

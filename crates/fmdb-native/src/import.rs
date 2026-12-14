@@ -129,7 +129,6 @@ impl Metadata {
             crate::starting_sequence::validate(steps)?;
         }
         if let Some(stats) = &self.manual_stats {
-            ensure!(self.starting_sequence.is_empty(), "manual stats cannot be combined with a starting sequence");
             ensure!(!stats.movement_modes.is_empty(), "manual stats require a movement mode");
             ensure!(
                 fmdb_core::movement_mode_count(&stats.movement_modes) == stats.movement_modes.len(),
@@ -684,12 +683,13 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
             path.display()
         );
         if render {
-            let regenerated = crate::site::render_thumbnail(&prepared.viewer, prepared.blocks.len())?;
+            let regenerated =
+                crate::site::render_thumbnail(&prepared.viewer, prepared.blocks.len())?;
             let old =
                 image::load_from_memory_with_format(&blobs.isometric, image::ImageFormat::WebP)?
-                    .to_rgb8();
+                    .to_rgba8();
             let new = image::load_from_memory_with_format(&regenerated, image::ImageFormat::WebP)?
-                .to_rgb8();
+                .to_rgba8();
             let difference: f64 = old
                 .as_raw()
                 .iter()

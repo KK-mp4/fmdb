@@ -241,14 +241,17 @@ fn run(
         let message = unsafe { CStr::from_ptr(output.error.as_ptr()) }.to_string_lossy();
         bail!("simulator error: {message}");
     }
-    ensure!(
-        output.status != 2,
-        "tick budget exhausted after {} ticks at activation {},{},{}",
-        max_ticks,
-        trigger.x,
-        trigger.y,
-        trigger.z
-    );
+    if output.status == 2 {
+        if events.is_empty() {
+            bail!(
+                "tick budget exhausted after {max_ticks} ticks at activation {},{},{}",
+                trigger.x,
+                trigger.y,
+                trigger.z
+            );
+        }
+        bail!("tick budget exhausted after {max_ticks} ticks without a repeated state");
+    }
     Ok(Trial {
         status: output.status,
         ticks: output.ticks,

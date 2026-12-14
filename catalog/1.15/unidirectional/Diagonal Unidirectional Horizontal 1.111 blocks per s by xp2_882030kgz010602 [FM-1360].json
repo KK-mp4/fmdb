@@ -1,0 +1,16 @@
+{
+  "source_url": "https://discord.com/channels/770358260905148416/1467609517842894985/1468370354664640614",
+  "creation_date": "2026-02-04 01:19:00+03:00",
+  "authors": [
+    {
+      "dc_username": "xp2_882030kgz010602"
+    }
+  ],
+  "starting_sequence": [
+    [
+      { "tick": 0, "action": "update", "pos": [4, 3, 4] },
+      { "tick": 10, "action": "update", "pos": [1, 3, 4] },
+      { "tick": 20, "action": "update", "pos": [0, 3, 6] }
+    ]
+  ]
+}

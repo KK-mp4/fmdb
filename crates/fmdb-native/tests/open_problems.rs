@@ -6,7 +6,11 @@ fn problem_metadata_migrates_and_preserves_edits_on_reopen() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("archive.sqlite3");
     let archive = Archive::open(&path)?;
-    // Recreate the previous schema to exercise an upgrade of an existing archive.
+    let current_schema_version =
+        archive
+            .connection
+            .pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))?;
+    // Recreate the schema before open problem metadata was added.
     archive.connection.execute_batch(
         "DROP TABLE open_problems;
          ALTER TABLE flying_machines DROP COLUMN reimport_locked;
@@ -55,8 +59,8 @@ fn problem_metadata_migrates_and_preserves_edits_on_reopen() -> Result<()> {
     assert_eq!(
         archive
             .connection
-            .query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0))?,
-        12
+            .pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))?,
+        current_schema_version
     );
     Ok(())
 }

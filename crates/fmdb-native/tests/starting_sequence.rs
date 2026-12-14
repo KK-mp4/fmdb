@@ -1,5 +1,5 @@
 use anyhow::Result;
-use fmdb_core::{Block, Pos};
+use fmdb_core::{Block, CycleTicks, Pos};
 use fmdb_native::{
     archive::Archive, engine::Engine, import, schematic, starting_sequence::StartingStep,
 };
@@ -195,6 +195,46 @@ fn sequence_transforms_match_between_serial_and_parallel_preparation() -> Result
     assert_eq!(serial.engine_results, parallel.engine_results);
     assert_eq!(serial.modes[0].transformation_mask, 584400799761);
     assert_eq!(serial.modes[0].pinhole_size, Some(56));
+    Ok(())
+}
+
+#[test]
+fn transformed_timeout_leaves_the_saved_orientation_verified() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("engine.litematic");
+    std::fs::write(
+        &path,
+        include_bytes!("../../../catalog/1.11/bidirectional/Bidirectional Horizontal 2 blocks per s by Dryhb [FM-49].litematic"),
+    )?;
+    let sequence = [StartingStep::Power {
+        tick: 0,
+        pos: [2, 1, 1],
+        duration: 0,
+    }];
+    std::fs::write(
+        path.with_extension("json"),
+        serde_json::to_vec(&serde_json::json!({"starting_sequence": sequence}))?,
+    )?;
+
+    // The saved orientation finds its cycle at tick 15. Transformation 1 has yet to repeat.
+    let prepared = import::prepare(&path, temp.path(), 15)?;
+    assert_eq!(prepared.modes.len(), 1);
+    let mode = &prepared.modes[0];
+    assert_eq!((mode.x, mode.y, mode.z), (1, 0, 0));
+    assert_eq!(mode.cycle_gt, CycleTicks::Simulated(10));
+    assert_eq!(mode.transformation_mask & 0b11, 0b01);
+    assert!(mode.transformation_mask.count_ones() > 1);
+
+    let error = import::prepare(&path, temp.path(), 14).err().unwrap();
+    let message = format!("{error:#}");
+    assert!(
+        message.contains("transformation 0: starting_sequence"),
+        "{message}"
+    );
+    assert!(
+        message.contains("tick budget exhausted after 14 ticks without a repeated state"),
+        "{message}"
+    );
     Ok(())
 }
 

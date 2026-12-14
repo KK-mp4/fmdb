@@ -95,7 +95,9 @@ export function createViewerLayout(instance: SchematicRenderer) {
 
 export async function createViewer(canvas: HTMLCanvasElement, bytes: ArrayBuffer, interactive: boolean, blockCount: number): Promise<SchematicRenderer> {
   const large = blockCount >= 16_384;
-  const backgroundColor = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
+  const backgroundColor = interactive
+    ? getComputedStyle(document.documentElement).getPropertyValue('--background').trim()
+    : 0;
   let initialized!: (renderer: SchematicRenderer) => void;
   const ready = new Promise<SchematicRenderer>(accept => { initialized = accept; });
   let rendered!: () => void;
@@ -174,8 +176,11 @@ export async function createViewer(canvas: HTMLCanvasElement, bytes: ArrayBuffer
       controls.minPolarAngle = 0; controls.maxPolarAngle = Math.PI;
       controls.enablePan = false;
       controls.update();
+      instance.setBackgroundColor(backgroundColor);
+    } else {
+      instance.sceneManager.scene.background = null;
+      instance.renderManager.renderer.setClearColor(0, 0);
     }
-    instance.setBackgroundColor(backgroundColor);
     instance.invalidate();
     await new Promise<void>(accept => requestAnimationFrame(() => requestAnimationFrame(() => accept())));
     instance.renderManager?.render();

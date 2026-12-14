@@ -117,15 +117,20 @@ pub(crate) fn classify_world(
             match result {
                 Ok(result) if result.status == 1 => moving.push(result),
                 Ok(_) => {}
-                Err(error)
-                    if engine == Engine::Upstream
-                        || error.is::<crate::engine::Unavailable>()
-                        || format!("{error:#}").contains("tick budget exhausted") =>
-                {
-                    return Err(error)
-                }
                 Err(error) => {
                     let message = format!("{error:#}");
+                    let timed_out = message.contains("tick budget exhausted");
+                    // A transformed trial can only confirm a mode already found in the saved
+                    // orientation. Keep checking the other activations when a trial is inconclusive.
+                    if index != 0 && timed_out {
+                        continue;
+                    }
+                    if engine == Engine::Upstream
+                        || error.is::<crate::engine::Unavailable>()
+                        || timed_out
+                    {
+                        return Err(error);
+                    }
                     if errors.len() < 8 && !errors.contains(&message) {
                         errors.push(message);
                     }

@@ -1,0 +1,15 @@
+{
+  "source_url": "https://youtu.be/MnppZ2pRxYI",
+  "creation_date": "2017-07-18 11:53:00+03:00",
+  "authors": [
+    {
+      "youtube_username": "firewolfquasar4230"
+    }
+  ],
+  "starting_sequence": [
+    [{ "tick": 0, "action": "power", "pos": [3, 2, 2], "duration": 1 }],
+    [{ "tick": 0, "action": "power", "pos": [4, 2, 3], "duration": 1 }],
+    [{ "tick": 0, "action": "power", "pos": [3, 2, 4], "duration": 1 }],
+    [{ "tick": 0, "action": "power", "pos": [2, 2, 3], "duration": 1 }]
+  ]
+}

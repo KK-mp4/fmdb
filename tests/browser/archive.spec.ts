@@ -81,6 +81,52 @@ test('catalog, Rust filters, thumbnails, and versioned files load from static ho
   await expect(page.locator('dt:has-text("Assumed MCJE version support") + dd')).toHaveText('1.11+');
 });
 
+test('catalog scrolling appends batches and restores them when returning from a machine', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const machines = Array.from({ length: 55 }, (_, index) => ({
+    ...catalog.machines[0], id: index + 1, name: `Machine ${index + 1}`,
+    creation_date: 1_600_000_000 + index * 86_400, block_count: 100 - index,
+  }));
+  await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
+  await page.goto('/');
+
+  const cards = page.locator('.machine-card h3');
+  const names = machines.map(machine => machine.name);
+  const latestFirst = names.toReversed();
+  await expect(page.locator('#archive-status')).toHaveText('55 machines');
+  await expect(cards).toHaveText(latestFirst.slice(0, 24));
+  await cards.last().scrollIntoViewIfNeeded();
+  await expect(cards).toHaveText(latestFirst.slice(0, 48));
+  await cards.last().scrollIntoViewIfNeeded();
+  await expect(cards).toHaveText(latestFirst);
+
+  const lastMachine = cards.getByRole('link', { name: 'Machine 1', exact: true });
+  await lastMachine.click();
+  await expect(page.getByRole('heading', { name: 'Machine 1', level: 1 })).toBeVisible();
+  await page.goBack();
+  await expect(cards).toHaveText(latestFirst);
+  await expect(lastMachine).toBeInViewport();
+
+  const sort = page.getByRole('combobox', { name: 'Sort by' });
+  await sort.scrollIntoViewIfNeeded();
+  await sort.selectOption('blocks');
+  await expect(cards).toHaveText(names.slice(0, 24));
+  await cards.last().scrollIntoViewIfNeeded();
+  await expect(cards).toHaveText(names.slice(0, 48));
+
+  const input = page.getByRole('textbox', { name: 'Filter the archive' });
+  await input.fill('{ unknown_field: { eq: 1 } }');
+  await input.press('ControlOrMeta+Enter');
+  await expect(page.locator('#filter-error')).toContainText('unknown filter field');
+  await expect(cards).toHaveText(names.slice(0, 48));
+  await input.fill('{ block_count: { lte: 75 } }');
+  await input.press('ControlOrMeta+Enter');
+  const matching = names.slice(-30);
+  await expect(cards).toHaveText(matching.slice(0, 24));
+  await cards.last().scrollIntoViewIfNeeded();
+  await expect(cards).toHaveText(matching);
+});
+
 test('designer names follow profile priority and detail avatars use custom and default WebPs', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
   const machine = catalog.machines.find(entry => entry.id === 21)!;
@@ -858,7 +904,15 @@ test('timeline interleaves milestones and dated machines, with working thumbnail
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/?page=timeline');
   await expect(page).toHaveTitle('Timeline | Flying Machine DB');
-  await expect(page.locator('.timeline-entry h3')).toHaveText(entries.map(entry => entry.title));
+  const titles = page.locator('.timeline-entry h3');
+  await expect(titles).toHaveText(entries.slice(0, 24).map(entry => entry.title));
+  for (let loaded = 24; loaded < entries.length; loaded += 24) {
+    await titles.last().scrollIntoViewIfNeeded();
+    await expect(titles).toHaveCount(Math.min(loaded + 24, entries.length));
+  }
+  await expect(titles).toHaveText(entries.map(entry => entry.title));
+  const years = new Set(entries.map(entry => String(new Date(entry.timestamp * 1000).getUTCFullYear())));
+  await expect(page.locator('.timeline-year h2')).toHaveText([...years]);
   expect(await page.locator('.timeline-machine img').evaluateAll(images => images.map(image => image.getAttribute('src'))))
     .toEqual(datedMachines.map(machine => machine.thumbnail_url));
   await expect(page.locator('time[datetime="2009-05-13T17:36Z"]')).toContainText('17:36 UTC');
@@ -875,7 +929,7 @@ test('timeline interleaves milestones and dated machines, with working thumbnail
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 
-  const machine = datedMachines[0];
+  const machine = datedMachines.at(-1)!;
   const card = page.locator(`.timeline-machine[href="/?id=${machine.id}"]`);
   await card.scrollIntoViewIfNeeded();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
@@ -883,7 +937,7 @@ test('timeline interleaves milestones and dated machines, with working thumbnail
   await card.click();
   await expect(page.getByRole('heading', { name: machine.name, level: 1 })).toBeVisible();
   await page.goBack();
-  await expect(card).toBeVisible();
+  await expect(card).toBeInViewport();
 });
 
 test('the theme colors transparent thumbnails and the schematic viewer', async ({ page, request }) => {

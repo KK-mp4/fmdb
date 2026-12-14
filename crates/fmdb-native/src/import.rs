@@ -129,7 +129,6 @@ impl Metadata {
             crate::starting_sequence::validate(steps)?;
         }
         if let Some(stats) = &self.manual_stats {
-            ensure!(self.starting_sequence.is_empty(), "manual stats cannot be combined with a starting sequence");
             ensure!(!stats.movement_modes.is_empty(), "manual stats require a movement mode");
             ensure!(
                 fmdb_core::movement_mode_count(&stats.movement_modes) == stats.movement_modes.len(),

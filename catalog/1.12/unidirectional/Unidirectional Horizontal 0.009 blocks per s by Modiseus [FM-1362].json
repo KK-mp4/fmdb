@@ -1,0 +1,26 @@
+{
+  "source_url": "https://youtu.be/q2ykxLVciDM",
+  "creation_date": "2019-08-10 20:07:00+03:00",
+  "designers": [
+    { "dc_username": "modiseus" }
+  ],
+  "starting_sequence": [
+    [
+      { "tick": 0, "action": "power", "pos": [125, 3, 1], "duration": 20 }
+    ]
+  ],
+  "manual_stats": {
+    "assumed_mcje_version_support": "1.12+",
+    "movement_modes": [
+      {
+        "x": 1,
+        "y": 0,
+        "z": 0,
+        "cycle_gt": 2194,
+        "transformation_mask": 1,
+        "pinhole_size": 64,
+        "minimal_push_limit": null
+      }
+    ]
+  }
+}

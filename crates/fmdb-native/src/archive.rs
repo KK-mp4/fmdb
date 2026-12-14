@@ -73,7 +73,6 @@ pub fn pipeline_revision() -> String {
         include_bytes!("../../../web/renderer.ts").as_slice(),
         include_bytes!("../../../web/render.ts").as_slice(),
         include_bytes!("../../../web/render.html").as_slice(),
-        include_bytes!("../../../web/theme.css").as_slice(),
         include_bytes!("../../../scripts/render.mjs").as_slice(),
         include_bytes!("../../../vendor/engines/xcom-1.12.2/upstream.lock.json").as_slice(),
     ] {
@@ -87,7 +86,7 @@ pub fn pipeline_revision() -> String {
         content.extend_from_slice(engine.revision().as_bytes());
     }
     content.extend_from_slice(
-        b"fmdb-schema2/nucleation0.14.1/renderer1.6.1/chromium-playwright1.57/isometric640x480-v1",
+        b"fmdb-schema2/nucleation0.14.1/renderer1.6.1/chromium-playwright1.57/isometric640x480-v2",
     );
     if let Ok(lock) = std::fs::read(crate::project_root().join("assets.lock.json")) {
         content.extend(lock);

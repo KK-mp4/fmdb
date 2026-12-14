@@ -26,7 +26,8 @@ test('catalog, Rust filters, thumbnails, and versioned files load from static ho
   expect(response.headers()['cross-origin-embedder-policy']).toBe('require-corp');
   const { machines } = await response.json(); expect(machines.length).toBeGreaterThanOrEqual(5);
   await page.goto('/'); await page.waitForFunction(() => window.fmdbState?.ready);
-  await expect(page.locator('.machine-card')).toHaveCount(machines.length);
+  expect(await page.evaluate(() => window.fmdbState!.visibleIds)).toHaveLength(machines.length);
+  await expect(page.locator('.machine-card').first()).toBeVisible();
   const ids = await page.evaluate(() => window.fmdbFilterIds!('{ movement_modes: { some: { cycle_gt: { lte: 12 } } } }'));
   expect(ids.length).toBeGreaterThanOrEqual(3);
   const narrowVertical = await page.evaluate(() => window.fmdbFilterIds!(
@@ -848,12 +849,32 @@ test('timeline interleaves milestones and dated machines, with working thumbnail
   await expect(card).toBeVisible();
 });
 
-test('the configured theme background also colors the schematic renderer', async ({ page, request }) => {
+test('the theme colors transparent thumbnails and the schematic viewer', async ({ page, request }) => {
   await page.goto('/'); await page.waitForFunction(() => window.fmdbState?.ready);
   const icon = await page.locator('link[rel="icon"]').getAttribute('href');
   expect((await request.get(icon!)).headers()['content-type']).toContain('image/x-icon');
   await expect(page.locator('.brand-mark')).toHaveJSProperty('naturalWidth', 512);
+
+  const thumbnail = page.locator('.thumbnail-link').first();
+  const preview = await thumbnail.locator('img').evaluate(async (image: HTMLImageElement) => {
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext('2d')!;
+    context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    let visible = 0;
+    for (let i = 3; i < pixels.length; i += 4) {
+      if (pixels[i] > 0) visible++;
+    }
+    return { cornerAlpha: pixels[3], visible };
+  });
+  expect(preview.cornerAlpha).toBe(0);
+  expect(preview.visible).toBeGreaterThan(100);
+
   await page.addStyleTag({ content: ':root { --background: #30241a; }' });
+  await expect(thumbnail).toHaveCSS('background-color', 'rgb(48, 36, 26)');
   await page.locator('.card-open').first().click(); await visibleGeometry(page);
   const colors = await page.locator('#schematic-viewer canvas').evaluate((canvas: HTMLCanvasElement) => {
     const copy = document.createElement('canvas'); copy.width = canvas.width; copy.height = canvas.height;

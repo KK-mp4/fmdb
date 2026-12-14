@@ -684,12 +684,13 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
             path.display()
         );
         if render {
-            let regenerated = crate::site::render_thumbnail(&prepared.viewer, prepared.blocks.len())?;
+            let regenerated =
+                crate::site::render_thumbnail(&prepared.viewer, prepared.blocks.len())?;
             let old =
                 image::load_from_memory_with_format(&blobs.isometric, image::ImageFormat::WebP)?
-                    .to_rgb8();
+                    .to_rgba8();
             let new = image::load_from_memory_with_format(&regenerated, image::ImageFormat::WebP)?
-                .to_rgb8();
+                .to_rgba8();
             let difference: f64 = old
                 .as_raw()
                 .iter()

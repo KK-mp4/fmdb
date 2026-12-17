@@ -21,6 +21,7 @@ export const assumedMcjeVersions = ['Beta 1.7+', '1.5+', '1.8+', '1.11+', '1.12+
 export type AssumedMcjeVersionSupport = typeof assumedMcjeVersions[number];
 export interface Machine {
   id: number; name: string; original_filename: string; original_format: string; original_sha256: string;
+  catalog_filename: string;
   source_data_version: number | null; creation_date: number | null; source_url: string | null;
   description?: string;
   assumed_mcje_version_support?: AssumedMcjeVersionSupport | null;

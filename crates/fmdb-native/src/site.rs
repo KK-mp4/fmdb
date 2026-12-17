@@ -1,12 +1,13 @@
+mod exports;
+
 use crate::{
     archive::{validate_thumbnail, Archive, OpenProblem, TimelineEvent},
     build_cost,
-    export::{verified_export, TARGETS},
     starting_sequence::{deserialize_sequences, StartingStep},
     write_atomic,
 };
 use anyhow::{ensure, Context, Result};
-use fmdb_core::{Catalog, Designer, ExportCapability, Machine, StatInfo};
+use fmdb_core::{Catalog, Designer, Machine, StatInfo};
 use nucleation::formats::snapshot::from_snapshot;
 use std::{
     collections::BTreeSet,
@@ -30,6 +31,7 @@ struct SiteCatalog {
 struct SiteMachine {
     #[serde(flatten)]
     machine: Machine,
+    catalog_filename: String,
     build_cost: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
@@ -102,9 +104,9 @@ pub fn build(archive: &Archive, output: &Path) -> Result<()> {
         designers,
         stats,
     } = archive.catalog()?;
-    let pack_path = crate::project_root().join(".cache/assets/vanilla-1.20.4.zip");
-    let pack =
-        std::fs::read(&pack_path).context("missing pinned vanilla assets; run pnpm assets")?;
+    let cache_dir = crate::project_root().join(".cache");
+    let pack = std::fs::read(cache_dir.join("assets/vanilla-1.20.4.zip"))
+        .context("missing pinned vanilla assets; run pnpm assets")?;
     let lock: serde_json::Value = serde_json::from_slice(&std::fs::read(
         crate::project_root().join("assets.lock.json"),
     )?)?;
@@ -113,9 +115,16 @@ pub fn build(archive: &Archive, output: &Path) -> Result<()> {
         "resource pack checksum mismatch"
     );
     write_atomic(&output.join("assets/vanilla-1.20.4.zip"), &pack)?;
+    let mut export_cache = exports::ExportCache::open(&cache_dir.join("site-exports.sqlite3"))
+        .context("open site export cache")?;
     let mut site_machines = Vec::with_capacity(machines.len());
     for mut machine in machines {
         let blobs = archive.blobs(machine.id)?;
+        let catalog_filename = Path::new(&blobs.source_path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .with_context(|| format!("missing catalog filename for machine {}", machine.id))?
+            .to_owned();
         let metadata: SiteMachineMetadata = serde_json::from_str(&blobs.metadata)
             .with_context(|| format!("read metadata for machine {}", machine.id))?;
         ensure!(
@@ -133,31 +142,12 @@ pub fn build(archive: &Archive, output: &Path) -> Result<()> {
         )?;
         let schematic = from_snapshot(&blobs.ir)?;
         let build_cost = build_cost::points(&machine.block_palette, &schematic);
-        for &(version, data_version) in TARGETS {
-            for format in ["litematic", "schem"] {
-                if format == "schem" && data_version < 1631 {
-                    continue;
-                }
-                match verified_export(&schematic, version, format) {
-                    Ok(bytes) => {
-                        let filename = format!("{version}.{format}");
-                        write_atomic(&folder.join("exports").join(&filename), &bytes)?;
-                        machine.exports.push(ExportCapability {
-                            mc_version: version.into(),
-                            data_version,
-                            format: format.into(),
-                            url: format!("/files/{}/exports/{filename}", machine.id),
-                        });
-                    }
-                    Err(error) => eprintln!(
-                        "export unavailable: {} {version}/{format}: {error:#}",
-                        machine.name
-                    ),
-                }
-            }
-        }
+        machine.exports = export_cache
+            .publish(&machine, &blobs.ir, &schematic, &folder.join("exports"))
+            .with_context(|| format!("publish exports for machine {}", machine.id))?;
         site_machines.push(SiteMachine {
             machine,
+            catalog_filename,
             build_cost,
             description: metadata.description,
             starting_sequence: metadata.starting_sequence,

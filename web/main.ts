@@ -672,7 +672,7 @@ function exportsPanel(machine: Machine) {
     table.append(body); choices.append(table);
     choices.append(el('p', 'muted small', 'File conversion targets. See Verification for simulated game versions.'));
   } else choices.append(el('p', 'muted', 'No lossless exports are available for this record.'));
-  section.append(choices, download('Download original file', machine.original_url, machine.original_filename, 'button'));
+  section.append(choices, download('Download original file', machine.original_url, machine.catalog_filename, 'button'));
   if (machine.starting_sequence?.length) section.append(startingSequences(machine.starting_sequence));
   return section;
 }

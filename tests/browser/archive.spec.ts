@@ -1011,7 +1011,7 @@ test('a missing preview has an actionable retry and leaves downloads available',
   await page.route('**/viewer.litematic', route => fail ? route.fulfill({ status: 404, body: 'Missing' }) : route.continue());
   await page.goto('/?id=3'); await expect(page.locator('#viewer-message')).toContainText('3D preview is unavailable');
   const original = page.waitForEvent('download'); await page.getByRole('link', { name: 'Download original file', exact: true }).click();
-  expect((await original).suggestedFilename()).toBe('test_engine_2.schematic');
+  expect((await original).suggestedFilename()).toBe('Bidirectional Horizontal 2 blocks per s by JL2579 [FM-3].schematic');
   fail = false; await page.getByRole('button', { name: 'Retry preview' }).click(); await visibleGeometry(page);
 });
 
@@ -1104,13 +1104,15 @@ test('download matrix offers supported version-format pairs and starts real down
 
 test('records without conversion targets still offer the original file', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
-  const machine = catalog.machines.find(machine => machine.id === 3)!; machine.exports = [];
+  const machine = catalog.machines.find(machine => machine.id === 47)!; machine.exports = [];
   await page.route('**/catalog.json', route => route.fulfill({ json: catalog }));
-  await page.goto('/?id=3'); await page.getByText('Download machine', { exact: true }).click();
+  await page.goto('/?id=47'); await page.getByText('Download machine', { exact: true }).click();
   await expect(page.locator('.exports')).toContainText('No lossless exports are available');
   await expect(page.locator('.export-matrix')).toHaveCount(0);
   const original = page.waitForEvent('download'); await page.getByRole('link', { name: 'Download original file', exact: true }).click();
-  expect((await original).suggestedFilename()).toBe(machine.original_filename);
+  expect((await original).suggestedFilename()).toBe(
+    'Diagonal Unidirectional Horizontal 4.444 blocks per s by samnrad, MythicalPingu [FM-47].litematic',
+  );
 });
 
 test('high-DPI previews orbit below the horizon while the machine stays on the right', async ({ browser }) => {

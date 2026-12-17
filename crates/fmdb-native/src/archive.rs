@@ -80,6 +80,7 @@ pub fn pipeline_revision() -> String {
     }
     // The selected Dryhb engine can supply admission, modes and transformation masks.
     for engine in [
+        crate::engine::Engine::Mc18CoreTnt,
         crate::engine::Engine::Mc112CoreTnt,
         crate::engine::Engine::Mc263CoreTnt,
     ] {
@@ -119,6 +120,15 @@ pub fn pipeline_revision() -> String {
     // rejected the import, so existing imports still have the same verified masks.
     if revision == "0f09eebf17e79e6854aca3ee397fb73989c2ace1689ac512f5e4e4b90fc852fb" {
         return "242ba5242bef4d80bf2c0da14c323d44de6b032c0f24521295c6a2546f2c8bce".into();
+    }
+    // The 1.8.9 fallback only runs for machines that previously failed admission.
+    // Setting an explicit engine invalidates the import through the sidecar metadata.
+    if matches!(
+        revision.as_str(),
+        "1b98b30b28c9c1d31e2f2810f1fe71c572360c687401b91299cea1fea6a1dcf7"
+            | "9d58eaf4c53e4a5dd449c42d49ad3f650d2e2fc3478b4122b3b509db32f8b020"
+    ) {
+        return "f9f8b5397c5d6954a0eeb386cd8612bb3d6e9e4d3229492ab5f9d235cf2554fc".into();
     }
     revision
 }

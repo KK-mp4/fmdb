@@ -1,5 +1,6 @@
 use crate::{
     archive::{pipeline_revision, Archive},
+    engine::Engine,
     prepare::prepare_machine,
     sha256,
 };
@@ -97,6 +98,8 @@ pub struct Metadata {
     pub source_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub simulation_engine: Option<String>,
     #[serde(
         default,
         deserialize_with = "crate::starting_sequence::deserialize_sequences",
@@ -114,6 +117,14 @@ pub struct ManualStats {
 }
 
 impl Metadata {
+    pub(crate) fn selected_engine(&self) -> Result<Option<Engine>> {
+        self.simulation_engine
+            .as_deref()
+            .map(str::parse)
+            .transpose()
+            .context("invalid simulation_engine")
+    }
+
     pub fn timestamp(&self) -> Result<Option<i64>> {
         self.creation_date.as_ref().map(|s| {
             let legacy=format_description!("[year]-[month]-[day] [hour]:[minute]:[second][offset_hour sign:mandatory]:[offset_minute]");
@@ -124,6 +135,7 @@ impl Metadata {
     }
     pub fn validate(&self) -> Result<()> {
         const MAX_DESCRIPTION_LENGTH: usize = 140;
+        let selected_engine = self.selected_engine()?;
         if let Some(description) = &self.description {
             ensure!(
                 description.chars().count() <= MAX_DESCRIPTION_LENGTH,
@@ -138,6 +150,10 @@ impl Metadata {
             crate::starting_sequence::validate(steps)?;
         }
         if let Some(stats) = &self.manual_stats {
+            ensure!(
+                selected_engine.is_none(),
+                "manual stats cannot specify a simulation engine"
+            );
             ensure!(!stats.movement_modes.is_empty(), "manual stats require a movement mode");
             ensure!(
                 fmdb_core::movement_mode_count(&stats.movement_modes) == stats.movement_modes.len(),
@@ -381,6 +397,7 @@ fn run_directory(
                             && record.metadata.manual_stats.is_none()
                             && metadata.manual_stats.is_none()
                             && record.metadata.starting_sequence == metadata.starting_sequence
+                            && record.metadata.simulation_engine == metadata.simulation_engine
                             && !crate::stats::stale(&record.engine_results)
                             && record.max_ticks == max_ticks)
                 });
@@ -409,6 +426,8 @@ fn run_directory(
                                 && record.max_ticks == max_ticks
                                 && record.metadata.starting_sequence
                                     == work.metadata.starting_sequence
+                                && record.metadata.simulation_engine
+                                    == work.metadata.simulation_engine
                         })
                         .map(|record| record.engine_results.clone())
                         .unwrap_or_default();
@@ -450,6 +469,11 @@ fn run_directory(
                     ensure!(
                         existing.metadata.manual_stats == work.metadata.manual_stats,
                         "unlock machine #{} before changing its manual stats",
+                        existing.id
+                    );
+                    ensure!(
+                        existing.metadata.simulation_engine == work.metadata.simulation_engine,
+                        "unlock machine #{} before changing its simulation engine",
                         existing.id
                     );
                     let changed = archive.update_metadata(

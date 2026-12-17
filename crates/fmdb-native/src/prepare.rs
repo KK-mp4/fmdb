@@ -107,8 +107,10 @@ pub(crate) fn prepare_machine(
     let (modes, verification) = if let Some(stats) = &metadata.manual_stats {
         (stats.movement_modes.clone(), stats::static_verification())
     } else {
-        let modes = simulation::classify_world(
+        let (engine, modes) = simulation::classify_machine(
+            assumed_mcje_version_support,
             engine,
+            metadata.selected_engine()?,
             &blocks,
             &entities,
             max_ticks,

@@ -273,6 +273,29 @@ test('sunlight transparency only includes known version support through 1.12', a
   await expect(page.locator('.machine-card .eyebrow')).toHaveText([1, 2, 3, 4, 5].map(id => `FM / 000${id}`));
 });
 
+test('the Fast category matches machines with any mode at or above 2.222 blocks per second', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const mode = (x: number, y: number, z: number, cycle_gt: number | string) => ({ x, y, z, cycle_gt, transformation_mask: 1 });
+  const fixtures = [
+    [mode(1111, 0, 0, 10000)],
+    [mode(1111, 0, 0, 10001)],
+    [mode(1, 0, 0, 10), mode(0, -1, 1, 18)],
+    [mode(1, 0, 0, '4294967296')],
+    [],
+  ];
+  const machines = fixtures.map((movement_modes, index) => ({
+    ...catalog.machines[0], id: index + 1, creation_date: null, movement_modes,
+  }));
+  await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
+  await page.goto('/');
+  const fast = page.getByRole('group', { name: 'Categories' }).getByRole('button', { name: 'Fast', exact: true });
+  await fast.click();
+  await expect.poll(() => page.evaluate(() => window.fmdbState?.visibleIds)).toEqual([1, 3]);
+  await page.reload();
+  await expect(fast).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => page.evaluate(() => window.fmdbState?.visibleIds)).toEqual([1, 3]);
+});
+
 test('directionality presets use direction counts even when movement mode counts differ', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
   const machines = [1, 2, 3, 4, 0].map((directions, index) => ({

@@ -228,6 +228,7 @@ const presetRows: { name: string; options: FilterPreset[]; multiple?: boolean }[
     name: 'Categories',
     multiple: true,
     options: [
+      ['Fast', '{ movement_modes: { some: { speed: { gte: 3.333 } } } }'],
       ['Slimeless', '{ block_palette: { none: { block: { in: ["minecraft:slime_block", "minecraft:honey_block"] } } } }'],
       ['Push-only', '{ block_palette: { none: { block: { eq: "minecraft:sticky_piston" } } } }'],
       ['Slimeball-less', '{ block_palette: { none: { block: { in: ["minecraft:sticky_piston", "minecraft:slime_block"] } } } }'],
@@ -385,6 +386,7 @@ function filterPanel() {
   help.append(el('p', 'muted', 'Combine fields with and, or, and not. Numbers: eq, ne, in, lt, lte, gt, gte. Text also supports contains and starts_with. Unknown values: is_null.'));
   help.append(el('p', 'muted', 'Use ne_field to match records where two number fields differ.'));
   help.append(el('p', 'muted', 'Designers, movement_modes, and block_palette accept some, none, and every. Transformation masks accept has_all and has_any. Ctrl+Enter applies your filter.'));
+  help.append(el('p', 'muted', 'Use speed within movement_modes to compare blocks per second at 20 TPS.'));
   panel.append(label, input, actions, presets, error, help); return panel;
 }
 

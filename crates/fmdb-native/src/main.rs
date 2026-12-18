@@ -51,6 +51,9 @@ enum Commands {
     /// Export a normalized record, rejecting lossy or unverified conversions.
     Export {
         id: i64,
+        /// Export the optimized variant and print its startup instructions.
+        #[arg(long)]
+        optimized: bool,
         #[arg(long)]
         mc_version: String,
         #[arg(long)]
@@ -259,6 +262,7 @@ fn run_command(cli: Cli) -> Result<()> {
                             "direction_count": fmdb_core::direction_count(&p.modes),
                             "movement_mode_count": fmdb_core::movement_mode_count(&p.modes),
                             "movement_modes": p.modes,
+                            "optimization": p.optimization.map(|result| result.report),
                         })
                     ),
                     Err(error) => {
@@ -277,12 +281,31 @@ fn run_command(cli: Cli) -> Result<()> {
         }
         Commands::Export {
             id,
+            optimized,
             mc_version,
             format,
             output,
         } => {
             let archive = existing(&cli.db)?;
-            let source = nucleation::formats::snapshot::from_snapshot(&archive.blobs(id)?.ir)?;
+            let blobs = archive.blobs(id)?;
+            let (ir, details) = if optimized {
+                let ir = blobs
+                    .optimized_ir
+                    .as_deref()
+                    .context("no verified optimized variant for this machine")?;
+                let report = blobs.optimization.context("missing optimization report")?;
+                let variant = report
+                    .variant
+                    .context("missing optimized startup instructions")?;
+                let details = serde_json::to_string_pretty(&serde_json::json!({
+                    "simulation_engine": report.simulation_engine,
+                    "variant": variant,
+                }))?;
+                (ir, Some(details))
+            } else {
+                (blobs.ir.as_slice(), None)
+            };
+            let source = nucleation::formats::snapshot::from_snapshot(ir)?;
             fmdb_native::write_atomic(
                 &output,
                 &export::verified_export(&source, &mc_version, &format)?,
@@ -291,6 +314,9 @@ fn run_command(cli: Cli) -> Result<()> {
                 "Exported #{id} for Minecraft {mc_version} to {}",
                 output.display()
             );
+            if let Some(details) = details {
+                println!("{details}");
+            }
             Ok(())
         }
         Commands::BuildSite { out } => site::build(&existing(&cli.db)?, &out),

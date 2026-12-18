@@ -33,6 +33,7 @@ struct SiteMachine {
     machine: Machine,
     catalog_filename: String,
     build_cost: Option<f64>,
+    optimized: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -42,6 +43,7 @@ struct SiteMachine {
 #[derive(serde::Deserialize)]
 struct SiteMachineMetadata {
     description: Option<String>,
+    optimize: Option<bool>,
     #[serde(default, deserialize_with = "deserialize_sequences")]
     starting_sequence: Vec<Vec<StartingStep>>,
 }
@@ -132,25 +134,59 @@ pub fn build(archive: &Archive, output: &Path) -> Result<()> {
             "original BLOB checksum mismatch for {}",
             machine.id
         );
-        validate_thumbnail(&blobs.isometric)?;
         let folder = output.join("files").join(machine.id.to_string());
-        write_atomic(&folder.join("thumbnail.webp"), &blobs.isometric)?;
-        write_atomic(&folder.join("viewer.litematic"), &blobs.viewer)?;
+        let report = blobs.optimization.as_ref();
+        let variant = report.and_then(|report| report.variant.as_ref())
+            .filter(|_| metadata.optimize != Some(false));
+        let optimized = variant.is_some();
+        let (assets, url, ir, viewer, isometric, starting_sequence) = if let Some(variant) = variant {
+            let publication = archive.optimized_publication(machine.id)?
+                .with_context(|| format!("missing optimized assets for machine {}; run sync", machine.id))?;
+            [machine.size_x, machine.size_y, machine.size_z] = variant.dimensions;
+            machine.block_count = variant.block_count.try_into()?;
+            machine.block_palette = publication.stats.palette;
+            machine.movement_modes = publication.stats.modes;
+            machine.direction_count = fmdb_core::direction_count(&machine.movement_modes);
+            machine.movement_mode_count = fmdb_core::movement_mode_count(&machine.movement_modes);
+            machine.minimal_push_limit = fmdb_core::minimal_push_limit(&machine.movement_modes);
+            machine.verified = publication.stats.verified;
+            machine.engine_results = publication.stats.engine_results;
+            (folder.join("optimized"), format!("/files/{}/optimized", machine.id),
+                blobs.optimized_ir.as_deref().context("missing optimized snapshot")?,
+                publication.viewer, publication.isometric, variant.starting_sequence.clone())
+        } else {
+            let starting_sequence = if metadata.starting_sequence.is_empty() {
+                report.map(|report| report.starting_sequence.clone()).unwrap_or_default()
+            } else {
+                metadata.starting_sequence
+            };
+            (folder.clone(), format!("/files/{}", machine.id), blobs.ir.as_slice(),
+                blobs.viewer, blobs.isometric, starting_sequence)
+        };
+        validate_thumbnail(&isometric)?;
+        machine.thumbnail_url = format!("{url}/thumbnail.webp");
+        machine.viewer_url = format!("{url}/viewer.litematic");
+        write_atomic(&assets.join("thumbnail.webp"), &isometric)?;
+        write_atomic(&assets.join("viewer.litematic"), &viewer)?;
         write_atomic(
             &folder.join(format!("original.{}", machine.original_format)),
             &blobs.original,
         )?;
-        let schematic = from_snapshot(&blobs.ir)?;
-        let build_cost = build_cost::points(&machine.block_palette, &schematic);
+        let schematic = from_snapshot(ir)?;
+        let build_cost = match variant {
+            Some(variant) => variant.build_cost,
+            None => build_cost::points(&machine.block_palette, &schematic),
+        };
         machine.exports = export_cache
-            .publish(&machine, &blobs.ir, &schematic, &folder.join("exports"))
+            .publish(&machine, ir, &schematic, &assets.join("exports"), &format!("{url}/exports"))
             .with_context(|| format!("publish exports for machine {}", machine.id))?;
         site_machines.push(SiteMachine {
             machine,
             catalog_filename,
             build_cost,
+            optimized,
             description: metadata.description,
-            starting_sequence: metadata.starting_sequence,
+            starting_sequence,
         });
     }
     for (id, bytes) in archive.designer_avatars()? {

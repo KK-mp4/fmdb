@@ -1,7 +1,7 @@
 //! Engine-independent geometry and classification policy.
 pub use crate::engine::xcom::legacy_state;
-use crate::engine::Engine;
 pub use crate::engine::Trial;
+use crate::{engine::Engine, starting_sequence::StartingStep};
 use anyhow::{ensure, Context, Result};
 use fmdb_core::{
     transform::{direction, transform_block, transformations, Transform},
@@ -95,8 +95,15 @@ pub fn pinhole_size(blocks: &[Block], shift: Pos) -> Result<u32> {
 pub fn classify(blocks: &[Block], max_ticks: u32) -> Result<Vec<MovementMode>> {
     let version = crate::schematic::assumed_mcje_version_support(blocks);
     let engine = Engine::for_machine(version, blocks, false);
-    let (_, modes) = classify_machine(version, engine, None, blocks, &[], max_ticks, &[])?;
-    Ok(modes)
+    let (_, classification) = classify_machine(version, engine, None, blocks, &[], max_ticks, &[])?;
+    Ok(classification.modes)
+}
+
+pub(crate) struct Classification {
+    pub modes: Vec<MovementMode>,
+    /// Fastest successful startup for each stored mode, in the same order.
+    pub starting_sequence: Vec<Vec<StartingStep>>,
+    pub startup_ticks: Vec<u32>,
 }
 
 pub(crate) fn classify_machine(
@@ -107,7 +114,7 @@ pub(crate) fn classify_machine(
     entities: &[nucleation::Entity],
     max_ticks: u32,
     starting_sequence: &[Vec<crate::starting_sequence::StartingStep>],
-) -> Result<(Engine, Vec<MovementMode>)> {
+) -> Result<(Engine, Classification)> {
     let classify = |engine| classify_world(engine, blocks, entities, max_ticks, starting_sequence);
     if let Some(selected) = selected {
         if let Some(reason) = selected.skip_reason(version, engine) {
@@ -137,7 +144,7 @@ fn classify_world(
     entities: &[nucleation::Entity],
     max_ticks: u32,
     starting_sequence: &[Vec<crate::starting_sequence::StartingStep>],
-) -> Result<Vec<MovementMode>> {
+) -> Result<Classification> {
     let activations = crate::starting_sequence::activations(blocks, starting_sequence, max_ticks)?;
     ensure!(
         !activations.is_empty(),
@@ -150,7 +157,7 @@ fn classify_world(
                transformed_entities: &[nucleation::Entity],
                transform: Transform,
                index: usize|
-     -> Result<(Vec<Trial>, Vec<String>)> {
+     -> Result<(Vec<(usize, Trial)>, Vec<String>)> {
         let results: Vec<_> = activations
             .par_iter()
             .map(|activation| {
@@ -168,9 +175,9 @@ fn classify_world(
             .collect();
         let mut moving = Vec::new();
         let mut errors = Vec::new();
-        for result in results {
+        for (activation, result) in results.into_iter().enumerate() {
             match result {
-                Ok(result) if result.status == 1 => moving.push(result),
+                Ok(result) if result.status == 1 => moving.push((activation, result)),
                 Ok(_) => {}
                 Err(error) => {
                     let message = format!("{error:#}");
@@ -200,19 +207,21 @@ fn classify_world(
         return Err(NoMovingCycle { engine, errors }.into());
     }
     let mut modes = BTreeMap::<_, MovementMode>::new();
-    for result in identity {
+    let mut fastest = BTreeMap::new();
+    for (activation, result) in identity {
         let shift = result.shift;
-        let mode = modes
-            .entry((shift.x, shift.y, shift.z, result.period))
-            .or_insert(MovementMode {
-                x: shift.x,
-                y: shift.y,
-                z: shift.z,
-                cycle_gt: result.period.into(),
-                transformation_mask: 1,
-                pinhole_size: None,
-                minimal_push_limit: Some(result.minimal_push_limit),
-            });
+        let key = (shift.x, shift.y, shift.z, result.period);
+        let best = fastest.entry(key).or_insert((result.ticks, activation));
+        *best = (*best).min((result.ticks, activation));
+        let mode = modes.entry(key).or_insert(MovementMode {
+            x: shift.x,
+            y: shift.y,
+            z: shift.z,
+            cycle_gt: result.period.into(),
+            transformation_mask: 1,
+            pinhole_size: None,
+            minimal_push_limit: Some(result.minimal_push_limit),
+        });
         mode.minimal_push_limit = mode.minimal_push_limit.max(Some(result.minimal_push_limit));
     }
     let transformed: Vec<Result<_>> = transformations()
@@ -244,7 +253,7 @@ fn classify_world(
         let Some((index, transform, trials)) = result? else {
             continue;
         };
-        for result in trials {
+        for (_, result) in trials {
             let shift = transform.inverse().apply(result.shift);
             if let Some(mode) = modes.get_mut(&(shift.x, shift.y, shift.z, result.period)) {
                 mode.transformation_mask |= 1_u64 << index;
@@ -254,7 +263,19 @@ fn classify_world(
     for mode in modes.values_mut() {
         mode.pinhole_size = Some(pinhole_size(blocks, Pos::new(mode.x, mode.y, mode.z))?);
     }
-    Ok(modes.into_values().collect())
+    Ok(Classification {
+        modes: modes.into_values().collect(),
+        startup_ticks: fastest.values().map(|(ticks, _)| *ticks).collect(),
+        starting_sequence: fastest
+            .into_values()
+            .map(|(_, index)| {
+                starting_sequence
+                    .get(index)
+                    .cloned()
+                    .unwrap_or_else(|| activations[index].automatic_sequence())
+            })
+            .collect(),
+    })
 }
 
 #[cfg(test)]

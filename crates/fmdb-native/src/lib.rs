@@ -4,6 +4,8 @@ pub mod engine;
 mod entities;
 pub mod export;
 pub mod import;
+pub mod optimization;
+mod optimized_publication;
 mod limits;
 mod organize;
 mod prepare;

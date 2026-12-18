@@ -15,7 +15,7 @@ export interface Designer {
 }
 export interface ExportCapability { mc_version: string; data_version: number; format: string; url: string }
 export type StartingStep = { tick: number; pos: [number, number, number] } & (
-  { action: 'update' } | { action: 'power'; duration: number }
+  { action: 'update' } | { action: 'power'; duration: number } | { action: 'activate'; pulse: boolean }
 );
 export const assumedMcjeVersions = ['Beta 1.7+', '1.5+', '1.8+', '1.11+', '1.12+', '1.13+', '1.15+'] as const;
 export type AssumedMcjeVersionSupport = typeof assumedMcjeVersions[number];
@@ -24,6 +24,7 @@ export interface Machine {
   catalog_filename: string;
   source_data_version: number | null; creation_date: number | null; source_url: string | null;
   description?: string;
+  optimized?: boolean;
   assumed_mcje_version_support?: AssumedMcjeVersionSupport | null;
   starting_sequence?: StartingStep[][];
   designers: Designer[]; size_x: number; size_y: number; size_z: number; block_count: number;

@@ -17,7 +17,8 @@ export function mountViewer(panel: HTMLElement, focus: HTMLElement, machine: Mac
     observer?.disconnect(); request?.abort(); viewer?.dispose(); viewer = undefined;
     panel.replaceChildren(message);
     const canvas = document.createElement('canvas'); canvas.tabIndex = 0;
-    canvas.setAttribute('aria-label', 'Interactive normalized schematic; drag to orbit above, beside, or below the machine and scroll to zoom');
+    const schematicLabel = machine.optimized ? 'optimized' : 'normalized';
+    canvas.setAttribute('aria-label', `Interactive ${schematicLabel} schematic. Drag to orbit above, beside, or below the machine and scroll to zoom`);
     canvas.addEventListener('webglcontextlost', () => {
       if (!disposed) status('The graphics context was lost. Retry the preview to reload it.', true);
     });

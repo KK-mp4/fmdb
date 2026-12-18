@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { createHash } from 'node:crypto';
 import type { AssumedMcjeVersionSupport, Designer, Catalog } from '../../web/types';
 import { expectProgrammerArtTextures, expectVanillaTweaksModels } from './resource-pack';
 import { expectMinecart } from './entities';
@@ -10,7 +11,7 @@ test('machine 863 renders its saved minecart in the production viewer', async ({
 test('machine pages display their saved description when present', async ({ page }) => {
   await page.goto('/?id=21');
   await expect(page.locator('.detail-heading .detail-description')).toHaveText(
-    'This design was found with a brute force and it is the only slimeless engine with one activation that works with just 2 pistons',
+    'This design was found with a brute force search and it is the only slimeless engine with one activation that works with just 2 pistons',
   );
 
   await page.goto('/?id=20');
@@ -47,9 +48,52 @@ test('machine details show saved starting sequences and their steps', async ({ p
   await page.goto('/?id=987');
   await expect(startup.getByRole('listitem')).toHaveText(['Tick 0 · Zero-tick power pulse at (1, 1, 0)']);
 
-  await page.goto('/?id=20');
-  await expect(page.getByRole('heading', { name: 'Machine details' })).toBeVisible();
-  await expect(startup).toHaveCount(0);
+  await page.goto('/?id=1509');
+  await expect(startup.getByRole('listitem')).toHaveText(['Tick 0 · Update block at (0, 1, 2)']);
+});
+
+test('previews, stats, and exports use the active build and the original download preserves the submitted file', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const optimized = catalog.machines.find(machine => machine.id === 1509)!;
+  expect(optimized.optimized).toBe(true);
+  expect(optimized.thumbnail_url).toBe('/files/1509/optimized/thumbnail.webp');
+  const preview = page.waitForResponse(response => new URL(response.url()).pathname === optimized.viewer_url && response.ok());
+  await page.goto('/?id=1509');
+  await preview;
+  await expect(page.locator('#schematic-viewer')).toHaveAttribute('data-state', 'ready');
+  await expect(page.locator('.viewer-caption')).toContainText('Optimized schematic');
+  await expect(page.getByText('Pinhole size · 19 blocks', { exact: true })).toBeVisible();
+  await page.getByText('Download machine', { exact: true }).click();
+  const versioned = page.getByRole('link', { name: 'Download Java 1.20.4 .litematic', exact: true });
+  await expect(versioned).toHaveAttribute('href', '/files/1509/optimized/exports/1.20.4.litematic');
+  const original = page.getByRole('link', { name: 'Download original file', exact: true });
+  await expect(original).toHaveAttribute('href', '/files/1509/original.schematic');
+  const bytes = await (await request.get(optimized.original_url)).body();
+  expect(createHash('sha256').update(bytes).digest('hex')).toBe(optimized.original_sha256);
+
+  for (const id of [48, 49, 1343, 1363, 1364, 1365, 1366, 1372]) {
+    const machine = catalog.machines.find(machine => machine.id === id)!;
+    expect(machine.optimized).toBe(false);
+    expect(machine.viewer_url).toBe(`/files/${id}/viewer.litematic`);
+    expect(machine.starting_sequence?.length).toBeGreaterThan(0);
+    expect(machine.exports.find(entry => entry.mc_version === '1.20.4' && entry.format === 'litematic')?.url)
+      .toBe(`/files/${id}/exports/1.20.4.litematic`);
+  }
+  for (const [id, count] of [[48, 13], [49, 20], [1343, 21]] as const) {
+    expect(catalog.machines.find(machine => machine.id === id)?.block_count).toBe(count);
+    expect((await request.get(`/files/${id}/optimized/viewer.litematic`)).status()).toBe(404);
+  }
+  await page.goto('/?id=1363');
+  await expect(page.locator('dt:text-is("Blocks") + dd')).toHaveText('583');
+  await expect(page.locator('.viewer-caption')).toContainText('Normalized schematic');
+  await page.goto('/?id=1372');
+  await expect(page.locator('dt:text-is("Blocks") + dd')).toHaveText('275');
+  await expect(page.locator('dt:text-is("Direction count") + dd')).toHaveText('3');
+  expect((await request.get('/files/1372/optimized/viewer.litematic')).status()).toBe(404);
+  await page.goto('/');
+  await page.waitForFunction(() => window.fmdbState?.ready);
+  const ids = await page.evaluate(() => window.fmdbFilterIds!('{ id: { eq: 1371 }, block_count: { eq: 498 } }'));
+  expect(ids).toEqual([1371]);
 });
 
 async function visibleGeometry(page: Page) {
@@ -273,13 +317,13 @@ test('sunlight transparency only includes known version support through 1.12', a
   await expect(page.locator('.machine-card .eyebrow')).toHaveText([1, 2, 3, 4, 5].map(id => `FM / 000${id}`));
 });
 
-test('the Fast category matches machines with any mode at or above 2.222 blocks per second', async ({ page, request }) => {
+test('the Fast category matches machines with any mode at or above 3.333 blocks per second', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
   const mode = (x: number, y: number, z: number, cycle_gt: number | string) => ({ x, y, z, cycle_gt, transformation_mask: 1 });
   const fixtures = [
-    [mode(1111, 0, 0, 10000)],
-    [mode(1111, 0, 0, 10001)],
-    [mode(1, 0, 0, 10), mode(0, -1, 1, 18)],
+    [mode(3333, 0, 0, 20000)],
+    [mode(3333, 0, 0, 20001)],
+    [mode(1, 0, 0, 10), mode(0, -1, 1, 12)],
     [mode(1, 0, 0, '4294967296')],
     [],
   ];
@@ -401,7 +445,7 @@ test('the directionality mismatch preset finds different counts and the details 
 
 test('verification distinguishes skipped engines from failed checks', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
-  const machine = catalog.machines[0];
+  const machine = catalog.machines.find(machine => machine.id === 1509)!;
   const legacy = catalog.models.filter(model => model.game_version === '1.12.2').map(model => model.label);
   expect(legacy).toHaveLength(2);
   for (const engine of legacy) {
@@ -915,8 +959,11 @@ test('models page lists the engines, compares the selected ones and tabulates ca
   const machine = catalog.machines[0];
   const stat = stats[0];
   for (const [j, model] of models.slice(0, 2).entries()) {
+    const skipped = machine.engine_results[model.label]?.errors.some(error => error.startsWith('Skipped:'));
     const ok = machine.verified[stat.id]?.includes(model.label) ?? false;
-    await expect(rows.first().locator('td').nth(2 + j)).toHaveClass(new RegExp(`\\b${ok ? 'verified' : 'failed'}\\b`));
+    const cell = rows.first().locator('td').nth(2 + j);
+    if (skipped) await expect(cell).toHaveText('Skipped');
+    else await expect(cell).toHaveClass(new RegExp(`\\b${ok ? 'verified' : 'failed'}\\b`));
   }
 
   await page.locator('#models-disagree-only').check();

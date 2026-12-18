@@ -28,6 +28,12 @@ pnpm assets
 
 Use `cargo run --locked -p fmdb-native -- sync catalog` after intentionally removing a source. If the generated database conflicts with `develop`, regenerate it from the current `develop` database with both sets of catalog changes. Use `--jobs 4` to limit CPU and memory use during import or verification.
 
+Import saves the fastest successful startup for each movement mode. An automatically discovered startup uses `{"tick":0,"action":"activate","pos":[x,y,z],"pulse":false}` for a block update or `"pulse":true` for the simulator's built-in piston pulse. The importer replays these starts while trying removals, stone and glass substitutions, and sideways piston rotations. Each trial gets up to one extra cycle beyond the original proof tick, capped by `--max-ticks`. The final variant replays with the full tick budget and retains every original movement vector and cycle period in the source orientation. Set `"optimize": false` in the sidecar to keep the original layout and its saved startup instructions. Manually measured and reimport-locked records follow their existing import rules.
+
+Run `fmdb analyze <source>` to inspect the startup and optimization results. Run `fmdb export <id> --optimized --mc-version 1.20.4 --format litematic --output optimized.litematic` to export the improved variant and print its rebased startup coordinates.
+
+The website shows and exports the optimized build when one is available. The **Download original file** link serves the submitted schematic. When import reports an optimized machine with multiple flight directions, download its optimized export and test stopping and turning during flight in Minecraft.
+
 ## Submit a Lean proof
 
 Pick a problem from [Open Problems](web/open-problems/) and follow [the Lean instructions](web/join.txt). Work in `ai/lean` with the upstream project's pinned Lean toolchain and run `lake build UM.Speed.Final` and a build of your changed module. Open the PR in [Dryhb's Lean MineCraft Model repository](https://github.com/Dryhb/Lean-MineCraft-Model/pulls). Include the FMDB problem ID and URL, theorem names and hypotheses, model version, and build results.

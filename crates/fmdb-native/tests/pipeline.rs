@@ -102,6 +102,32 @@ fn self_returning_engine_has_a_nineteen_cell_opening_in_both_directions() -> Res
 }
 
 #[test]
+fn optimized_catalog_variant_replays_with_a_smaller_pinhole() -> Result<()> {
+    let root = fmdb_native::project_root().join("catalog");
+    let prepared = import::prepare(&catalog_source(1509), &root, 6000)?;
+    let optimization = prepared
+        .optimization
+        .context("missing optimization report")?;
+    let variant = optimization
+        .report
+        .variant
+        .context("missing optimized variant")?;
+    let snapshot = optimization.ir.context("missing optimized snapshot")?;
+    let schematic = nucleation::formats::snapshot::from_snapshot(&snapshot)?;
+    let blocks = schematic::extract(&schematic)?;
+    let engine: fmdb_native::engine::Engine = optimization.report.simulation_engine.parse()?;
+    let mode = &prepared.modes[0];
+    let trial =
+        engine.trial_starting_sequence(&blocks, &[], &variant.starting_sequence[0], 6000)?;
+    assert_eq!(trial.status, 1);
+    assert_eq!(trial.shift.components(), [mode.x, mode.y, mode.z]);
+    assert_eq!(Some(trial.period), mode.cycle_gt.as_u32());
+    assert_eq!(variant.pinhole_sizes, [trial.pinhole_size]);
+    assert!(Some(trial.pinhole_size) < mode.pinhole_size);
+    Ok(())
+}
+
+#[test]
 fn vertical_catalog_engines_start_from_independent_piston_pulses() -> Result<()> {
     for (id, name, period, count) in [
         (20, "cool_mann_vertical", 11, 5),

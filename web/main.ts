@@ -566,6 +566,8 @@ function startingSequences(sequences: StartingStep[][]) {
       let action: string;
       if (step.action === 'update') {
         action = `Update block at ${position}`;
+      } else if (step.action === 'activate') {
+        action = step.pulse ? `Pulse piston at ${position}` : `Update block at ${position}`;
       } else if (step.duration === 0) {
         action = `Zero-tick power pulse at ${position}`;
       } else {
@@ -649,7 +651,7 @@ function exportsPanel(machine: Machine) {
   const choices = el('details', 'export-options'); choices.append(el('summary', '', 'Download machine'));
   if (machine.exports.length) {
     const formats = [...new Set(machine.exports.map(e => e.format))];
-    const table = el('table', 'export-matrix'); table.append(el('caption', 'muted small', 'Supported downloads'));
+    const table = el('table', 'export-matrix'); table.append(el('caption', 'muted small', machine.optimized ? 'Supported optimized downloads' : 'Supported downloads'));
     const head = el('thead'), header = el('tr');
     for (const label of ['Java version', ...formats.map(format => `.${format}`)]) {
       const cell = el('th', '', label); cell.scope = 'col'; header.append(cell);
@@ -907,7 +909,7 @@ function render() {
       const stage = el('div', 'preview-stage');
       const panel = el('div', 'schematic-viewer'); panel.id = 'schematic-viewer'; panel.setAttribute('aria-label', 'Schematic viewer');
       const focus = el('div', 'viewer-focus-region'); focus.setAttribute('aria-hidden', 'true');
-      const caption = el('p', 'viewer-caption glass'); caption.append(el('span', 'eyebrow', 'Normalized schematic'), el('span', 'muted small', 'Drag for a full orbit · scroll to zoom'));
+      const caption = el('p', 'viewer-caption glass'); caption.append(el('span', 'eyebrow', machine.optimized ? 'Optimized schematic' : 'Normalized schematic'), el('span', 'muted small', 'Drag for a full orbit · scroll to zoom'));
       stage.append(panel, focus, caption);
       const sidebar = el('div', 'detail-sidebar');
       const heading = el('section', 'detail-heading glass');

@@ -385,17 +385,8 @@ impl Engine {
         sequence: &[crate::starting_sequence::StartingStep],
         max_ticks: u32,
     ) -> Result<Trial> {
-        anyhow::ensure!(
-            !sequence.is_empty(),
-            "starting_sequence must contain at least one step"
-        );
-        self.trial_events(
-            blocks,
-            entities,
-            &crate::starting_sequence::compile(sequence, max_ticks)?,
-            max_ticks,
-            true,
-        )
+        crate::starting_sequence::Activation::from_sequence(sequence, max_ticks)?
+            .run(self, blocks, entities, max_ticks, true)
     }
 
     pub(crate) fn trial_events(

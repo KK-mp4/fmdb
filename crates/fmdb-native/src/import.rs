@@ -107,6 +107,8 @@ pub struct Metadata {
     )]
     pub starting_sequence: Vec<Vec<crate::starting_sequence::StartingStep>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optimize: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manual_stats: Option<ManualStats>,
 }
 
@@ -117,6 +119,10 @@ pub struct ManualStats {
 }
 
 impl Metadata {
+    pub(crate) fn optimization_enabled(&self) -> bool {
+        self.optimize.unwrap_or(true)
+    }
+
     pub(crate) fn selected_engine(&self) -> Result<Option<Engine>> {
         self.simulation_engine
             .as_deref()
@@ -306,7 +312,7 @@ pub struct ImportFailure {
 }
 
 enum ImportOutcome {
-    Imported,
+    Imported { optimized: bool },
     MetadataUpdated,
     Unchanged,
 }
@@ -322,6 +328,7 @@ struct SourceWork {
     cached: Option<crate::archive::ImportState>,
     current: bool,
     prepared: Option<Prepared>,
+    publication: Option<crate::optimized_publication::Publication>,
 }
 
 pub fn import_directory(
@@ -377,7 +384,7 @@ fn run_directory(
     }
     // Bound the number of fully prepared machines retained in memory.
     for batch in paths.chunks(rayon::current_num_threads().max(1)) {
-        let inputs: Vec<Result<SourceWork>> = batch
+        let inputs: Vec<Result<_>> = batch
             .iter()
             .map(|path| {
                 let original = read_schematic(path)?;
@@ -398,10 +405,21 @@ fn run_directory(
                             && metadata.manual_stats.is_none()
                             && record.metadata.starting_sequence == metadata.starting_sequence
                             && record.metadata.simulation_engine == metadata.simulation_engine
+                            && record.metadata.optimization_enabled() == metadata.optimization_enabled()
                             && !crate::stats::stale(&record.engine_results)
                             && record.max_ticks == max_ticks)
                 });
-                Ok(SourceWork {
+                let existing_variant = if let Some(record) = cached.as_ref().filter(|record| {
+                    current && metadata.optimization_enabled() && record.needs_optimized_publication
+                }) {
+                    let blobs = archive.blobs(record.id)?;
+                    let machine = archive.catalog()?.machines.into_iter().find(|m| m.id == record.id)
+                        .context("missing machine for optimized publication")?;
+                    Some((blobs, machine))
+                } else {
+                    None
+                };
+                Ok((SourceWork {
                     path: path.clone(),
                     original,
                     hash,
@@ -410,13 +428,14 @@ fn run_directory(
                     cached,
                     current,
                     prepared: None,
-                })
+                    publication: None,
+                }, existing_variant))
             })
             .collect();
         let prepared: Vec<Result<SourceWork>> = inputs
             .into_par_iter()
             .map(|input| {
-                let mut work = input?;
+                let (mut work, existing_variant) = input?;
                 if !work.current {
                     let reusable = work
                         .cached
@@ -431,7 +450,7 @@ fn run_directory(
                         })
                         .map(|record| record.engine_results.clone())
                         .unwrap_or_default();
-                    work.prepared = Some(prepare_machine(
+                    let prepared = prepare_machine(
                         work.cached
                             .as_ref()
                             .map(|record| Path::new(&record.original_filename))
@@ -442,6 +461,19 @@ fn run_directory(
                         work.metadata.clone(),
                         max_ticks,
                         &reusable,
+                    )?;
+                    work.publication = crate::optimized_publication::render_prepared(&prepared, max_ticks)?;
+                    work.prepared = Some(prepared);
+                } else if let Some((blobs, machine)) = existing_variant {
+                    let report = blobs.optimization.context("missing saved optimization report")?;
+                    let variant = report.variant.context("missing saved optimized variant")?;
+                    work.publication = Some(crate::optimized_publication::render(
+                        blobs.optimized_ir.as_deref().context("missing saved optimized snapshot")?,
+                        &variant,
+                        report.simulation_engine.parse()?,
+                        machine.assumed_mcje_version_support.context("missing machine version support")?,
+                        &machine.movement_modes,
+                        blobs.max_ticks,
                     )?);
                 }
                 Ok(work)
@@ -476,13 +508,21 @@ fn run_directory(
                         "unlock machine #{} before changing its simulation engine",
                         existing.id
                     );
+                    ensure!(
+                        existing.metadata.optimization_enabled() == work.metadata.optimization_enabled(),
+                        "unlock machine #{} before changing its optimize flag",
+                        existing.id
+                    );
                     let changed = archive.update_metadata(
                         existing.id,
                         &existing.source_path,
                         &work.metadata,
                         &metadata_sha256,
                     )?;
-                    let outcome = if changed {
+                    let outcome = if let Some(publication) = &work.publication {
+                        archive.put_optimized_publication(existing.id, publication)?;
+                        ImportOutcome::Imported { optimized: true }
+                    } else if changed {
                         eprintln!("updated metadata #{}: {}", existing.id, path.display());
                         ImportOutcome::MetadataUpdated
                     } else {
@@ -508,8 +548,13 @@ fn run_directory(
                     max_ticks,
                     &revision,
                     Some(&metadata_sha256),
+                    work.publication.as_ref(),
                 )?;
-                Ok((hash, ImportOutcome::Imported, id))
+                Ok((
+                    hash,
+                    ImportOutcome::Imported { optimized: work.publication.is_some() },
+                    id,
+                ))
             })()
             .and_then(|(hash, outcome, id)| {
                 let machine = archive
@@ -538,7 +583,7 @@ fn run_directory(
                         destination.display()
                     );
                 }
-                if matches!(outcome, ImportOutcome::Imported) {
+                if let ImportOutcome::Imported { optimized } = outcome {
                     eprintln!(
                         "imported #{id}: {} ({} blocks, {} movement modes, verified: {})",
                         destination.display(),
@@ -546,6 +591,12 @@ fn run_directory(
                         machine.movement_modes.len(),
                         crate::stats::summary(&machine.verified)
                     );
+                    if optimized && machine.direction_count > 1 {
+                        eprintln!(
+                            "optimized #{id} has {} flight directions. Download the optimized export and test stopping and turning during flight in Minecraft.",
+                            machine.direction_count
+                        );
+                    }
                 }
                 Ok((hash, outcome, relocated))
             });
@@ -559,7 +610,7 @@ fn run_directory(
                     seen.insert(hash.clone());
                     report.relocated += usize::from(relocated);
                     match outcome {
-                        ImportOutcome::Imported => report.imported += 1,
+                        ImportOutcome::Imported { .. } => report.imported += 1,
                         ImportOutcome::MetadataUpdated => report.metadata_updated += 1,
                         ImportOutcome::Unchanged => report.unchanged += 1,
                     }
@@ -710,27 +761,42 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
             "intermediate snapshot mismatch for {}",
             path.display()
         );
+        let optimization = prepared.optimization.as_ref();
+        ensure!(
+            blobs.optimization.as_ref() == optimization.map(|result| &result.report),
+            "stored starting sequences or optimization statistics differ"
+        );
+        let optimized_ir = optimization.and_then(|result| result.ir.as_deref());
+        let optimized_matches = match (blobs.optimized_ir.as_deref(), optimized_ir) {
+            (Some(stored), Some(prepared)) => snapshots_match(stored, prepared)?,
+            (None, None) => true,
+            _ => false,
+        };
+        ensure!(optimized_matches, "optimized intermediate snapshot mismatch");
+        let publication = archive.optimized_publication(machine.id)?;
+        if let (Some(ir), Some(report)) = (optimized_ir, optimization.map(|result| &result.report)) {
+            let variant = report.variant.as_ref().context("missing optimized variant report")?;
+            let publication = publication.context("missing optimized publication; run sync")?;
+            let (stats, viewer) = crate::optimized_publication::prepare(
+                ir, variant, report.simulation_engine.parse()?, prepared.assumed_mcje_version_support,
+                &prepared.modes, blobs.max_ticks,
+            )?;
+            ensure!(stats == publication.stats && viewer == publication.viewer, "optimized publication differs from regenerated data");
+            crate::archive::validate_thumbnail(&publication.isometric)?;
+            if render {
+                verify_thumbnail(&publication.isometric, &viewer, variant.block_count)
+                    .context("verify optimized thumbnail")?;
+            }
+        } else {
+            ensure!(publication.is_none(), "unexpected optimized publication");
+        }
         ensure!(
             blobs.viewer == prepared.viewer,
             "viewer data mismatch for {}",
             path.display()
         );
         if render {
-            let regenerated =
-                crate::site::render_thumbnail(&prepared.viewer, prepared.blocks.len())?;
-            let old =
-                image::load_from_memory_with_format(&blobs.isometric, image::ImageFormat::WebP)?
-                    .to_rgba8();
-            let new = image::load_from_memory_with_format(&regenerated, image::ImageFormat::WebP)?
-                .to_rgba8();
-            let difference: f64 = old
-                .as_raw()
-                .iter()
-                .zip(new.as_raw())
-                .map(|(&a, &b)| f64::from(a.abs_diff(b)))
-                .sum::<f64>()
-                / old.as_raw().len() as f64;
-            ensure!(difference<=1.0,"thumbnail pixels differ from regenerated image (mean channel error {difference:.3})");
+            verify_thumbnail(&blobs.isometric, &prepared.viewer, prepared.blocks.len())?;
         }
     }
     ensure!(
@@ -742,6 +808,16 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
         .query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
     ensure!(integrity == "ok", "SQLite integrity check: {integrity}");
     println!("Verified {} archive records against sources", matched.len());
+    Ok(())
+}
+
+fn verify_thumbnail(stored: &[u8], viewer: &[u8], block_count: usize) -> Result<()> {
+    let regenerated = crate::site::render_thumbnail(viewer, block_count)?;
+    let old = image::load_from_memory_with_format(stored, image::ImageFormat::WebP)?.to_rgba8();
+    let new = image::load_from_memory_with_format(&regenerated, image::ImageFormat::WebP)?.to_rgba8();
+    let difference = old.as_raw().iter().zip(new.as_raw())
+        .map(|(&a, &b)| f64::from(a.abs_diff(b))).sum::<f64>() / old.as_raw().len() as f64;
+    ensure!(difference <= 1.0, "thumbnail pixels differ from regenerated image (mean channel error {difference:.3})");
     Ok(())
 }
 

@@ -49,6 +49,7 @@ impl ExportCache {
         snapshot: &[u8],
         schematic: &UniversalSchematic,
         output: &Path,
+        url_directory: &str,
     ) -> Result<Vec<ExportCapability>> {
         let snapshot_sha256 = sha256(snapshot);
         let mut lookup = self.connection.prepare_cached(
@@ -83,7 +84,7 @@ impl ExportCache {
                     mc_version: version.into(),
                     data_version,
                     format: format.into(),
-                    url: format!("/files/{}/exports/{filename}", machine.id),
+                    url: format!("{url_directory}/{filename}"),
                 });
             }
             if cache_miss {

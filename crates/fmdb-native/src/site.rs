@@ -1,11 +1,14 @@
+mod exports;
+
 use crate::{
     archive::{validate_thumbnail, Archive, OpenProblem, TimelineEvent},
     build_cost,
-    export::{verified_export, TARGETS},
+    counts,
+    starting_sequence::{deserialize_sequences, StartingStep},
     write_atomic,
 };
 use anyhow::{ensure, Context, Result};
-use fmdb_core::{Catalog, Designer, ExportCapability, Machine, StatInfo};
+use fmdb_core::{Catalog, Designer, Machine, StatInfo};
 use nucleation::formats::snapshot::from_snapshot;
 use std::{
     collections::BTreeSet,
@@ -29,7 +32,21 @@ struct SiteCatalog {
 struct SiteMachine {
     #[serde(flatten)]
     machine: Machine,
+    catalog_filename: String,
     build_cost: Option<f64>,
+    optimized: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    starting_sequence: Vec<Vec<StartingStep>>,
+}
+
+#[derive(serde::Deserialize)]
+struct SiteMachineMetadata {
+    description: Option<String>,
+    optimize: Option<bool>,
+    #[serde(default, deserialize_with = "deserialize_sequences")]
+    starting_sequence: Vec<Vec<StartingStep>>,
 }
 
 #[derive(serde::Deserialize)]
@@ -90,9 +107,9 @@ pub fn build(archive: &Archive, output: &Path) -> Result<()> {
         designers,
         stats,
     } = archive.catalog()?;
-    let pack_path = crate::project_root().join(".cache/assets/vanilla-1.20.4.zip");
-    let pack =
-        std::fs::read(&pack_path).context("missing pinned vanilla assets; run pnpm assets")?;
+    let cache_dir = crate::project_root().join(".cache");
+    let pack = std::fs::read(cache_dir.join("assets/vanilla-1.20.4.zip"))
+        .context("missing pinned vanilla assets; run pnpm assets")?;
     let lock: serde_json::Value = serde_json::from_slice(&std::fs::read(
         crate::project_root().join("assets.lock.json"),
     )?)?;
@@ -101,50 +118,79 @@ pub fn build(archive: &Archive, output: &Path) -> Result<()> {
         "resource pack checksum mismatch"
     );
     write_atomic(&output.join("assets/vanilla-1.20.4.zip"), &pack)?;
+    let mut export_cache = exports::ExportCache::open(&cache_dir.join("site-exports.sqlite3"))
+        .context("open site export cache")?;
     let mut site_machines = Vec::with_capacity(machines.len());
     for mut machine in machines {
         let blobs = archive.blobs(machine.id)?;
+        let catalog_filename = Path::new(&blobs.source_path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .with_context(|| format!("missing catalog filename for machine {}", machine.id))?
+            .to_owned();
+        let metadata: SiteMachineMetadata = serde_json::from_str(&blobs.metadata)
+            .with_context(|| format!("read metadata for machine {}", machine.id))?;
         ensure!(
             crate::sha256(&blobs.original) == machine.original_sha256,
             "original BLOB checksum mismatch for {}",
             machine.id
         );
-        validate_thumbnail(&blobs.isometric)?;
         let folder = output.join("files").join(machine.id.to_string());
-        write_atomic(&folder.join("thumbnail.webp"), &blobs.isometric)?;
-        write_atomic(&folder.join("viewer.litematic"), &blobs.viewer)?;
-        write_atomic(
+        let report = blobs.optimization.as_ref();
+        let variant = report.and_then(|report| report.variant.as_ref())
+            .filter(|_| metadata.optimize != Some(false));
+        let optimized = variant.is_some();
+        let (assets, url, ir, viewer, isometric, starting_sequence) = if let Some(variant) = variant {
+            let publication = archive.optimized_publication(machine.id)?
+                .with_context(|| format!("missing optimized assets for machine {}; run sync", machine.id))?;
+            [machine.size_x, machine.size_y, machine.size_z] = variant.dimensions;
+            machine.block_palette = publication.stats.palette;
+            machine.block_count = counts::block_count(&machine.block_palette);
+            machine.movement_modes = publication.stats.modes;
+            machine.direction_count = fmdb_core::direction_count(&machine.movement_modes);
+            machine.movement_mode_count = fmdb_core::movement_mode_count(&machine.movement_modes);
+            machine.minimal_push_limit = fmdb_core::minimal_push_limit(&machine.movement_modes);
+            machine.verified = publication.stats.verified;
+            machine.engine_results = publication.stats.engine_results;
+            (folder.join("optimized"), format!("/files/{}/optimized", machine.id),
+                blobs.optimized_ir.as_deref().context("missing optimized snapshot")?,
+                publication.viewer, publication.isometric, variant.starting_sequence.clone())
+        } else {
+            let starting_sequence = if metadata.starting_sequence.is_empty() {
+                report.map(|report| report.starting_sequence.clone()).unwrap_or_default()
+            } else {
+                metadata.starting_sequence
+            };
+            (folder.clone(), format!("/files/{}", machine.id), blobs.ir.as_slice(),
+                blobs.viewer, blobs.isometric, starting_sequence)
+        };
+        validate_thumbnail(&isometric)?;
+        machine.thumbnail_url = format!("{url}/thumbnail.webp");
+        machine.viewer_url = format!("{url}/viewer.litematic");
+        exports::publish_file(&assets.join("thumbnail.webp"), &isometric)?;
+        exports::publish_file(&assets.join("viewer.litematic"), &viewer)?;
+        exports::publish_file(
             &folder.join(format!("original.{}", machine.original_format)),
             &blobs.original,
         )?;
-        let schematic = from_snapshot(&blobs.ir)?;
-        let build_cost = build_cost::points(&machine.block_palette, &schematic);
-        for &(version, data_version) in TARGETS {
-            for format in ["litematic", "schem"] {
-                if format == "schem" && data_version < 1631 {
-                    continue;
-                }
-                match verified_export(&schematic, version, format) {
-                    Ok(bytes) => {
-                        let filename = format!("{version}.{format}");
-                        write_atomic(&folder.join("exports").join(&filename), &bytes)?;
-                        machine.exports.push(ExportCapability {
-                            mc_version: version.into(),
-                            data_version,
-                            format: format.into(),
-                            url: format!("/files/{}/exports/{filename}", machine.id),
-                        });
-                    }
-                    Err(error) => eprintln!(
-                        "export unavailable: {} {version}/{format}: {error:#}",
-                        machine.name
-                    ),
-                }
-            }
+        let schematic = from_snapshot(ir)?;
+        if optimized {
+            machine.entity_count = Some(counts::entity_count(&schematic));
         }
+        let build_cost = match variant {
+            Some(variant) => variant.build_cost,
+            None => build_cost::points(&machine.block_palette, &schematic),
+        };
+        machine.exports = export_cache
+            .publish(&machine, ir, &schematic, &assets.join("exports"), &format!("{url}/exports"))
+            .with_context(|| format!("publish exports for machine {}", machine.id))?;
         site_machines.push(SiteMachine {
             machine,
+            catalog_filename,
             build_cost,
+            optimized,
+            description: metadata.description,
+            starting_sequence,
         });
     }
     for (id, bytes) in archive.designer_avatars()? {

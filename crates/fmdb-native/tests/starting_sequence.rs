@@ -193,6 +193,10 @@ fn sequence_transforms_match_between_serial_and_parallel_preparation() -> Result
     let parallel = prepare(4)?;
     assert_eq!(serial.modes, parallel.modes);
     assert_eq!(serial.engine_results, parallel.engine_results);
+    let serial_optimization = serial.optimization.unwrap();
+    let parallel_optimization = parallel.optimization.unwrap();
+    assert_eq!(serial_optimization.report, parallel_optimization.report);
+    assert_eq!(serial_optimization.ir, parallel_optimization.ir);
     assert_eq!(serial.modes[0].transformation_mask, 584400799761);
     assert_eq!(serial.modes[0].pinhole_size, Some(56));
     Ok(())
@@ -276,7 +280,9 @@ fn independent_sequences_find_both_directions() -> Result<()> {
     assert_eq!(both.modes[0], single.modes[0]);
     assert_eq!(both.modes[1].x, 1);
     assert_eq!(
-        both.engine_results[Engine::Mc263CoreTnt.label()].modes.len(),
+        both.engine_results[Engine::Mc263CoreTnt.label()]
+            .modes
+            .len(),
         2
     );
     Ok(())
@@ -350,6 +356,55 @@ fn image() -> Result<Vec<u8>> {
 }
 
 #[test]
+fn optimization_flag_removes_and_regenerates_the_variant_without_losing_startup() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("engine.schematic");
+    let original = include_bytes!("../../../catalog/1.8/unidirectional/Unidirectional Horizontal 4.444 blocks per s by ilmango, MythicalPingu [FM-1509].schematic");
+    std::fs::write(&path, original)?;
+    let mut archive = Archive::memory()?;
+    let prepared = import::prepare(&path, temp.path(), 600)?;
+    let id = archive.put(&prepared, &image()?, 600)?;
+    let initial = archive.blobs(id)?;
+    assert!(initial.optimized_ir.is_some());
+    let has_publication = |archive: &Archive| -> Result<bool> {
+        Ok(archive.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM optimized_publication WHERE machine_id=?1)",
+            [id],
+            |row| row.get(0),
+        )?)
+    };
+    assert!(has_publication(&archive)?);
+
+    std::fs::write(path.with_extension("json"), br#"{"optimize":false}"#)?;
+    let report = import::import_directory(&mut archive, temp.path(), 600)?;
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    let disabled = archive.blobs(id)?;
+    assert!(disabled.optimized_ir.is_none());
+    assert!(!has_publication(&archive)?);
+    assert_eq!(disabled.original, original);
+    assert_eq!(
+        disabled.optimization.unwrap().starting_sequence,
+        initial.optimization.unwrap().starting_sequence
+    );
+
+    let sidecar = temp
+        .path()
+        .join(disabled.source_path)
+        .with_extension("json");
+    std::fs::write(sidecar, br#"{"optimize":true}"#)?;
+    let report = import::import_directory(&mut archive, temp.path(), 600)?;
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    assert_eq!(archive.blobs(id)?.optimized_ir, initial.optimized_ir);
+    assert!(has_publication(&archive)?);
+    assert_eq!(
+        import::import_directory(&mut archive, temp.path(), 600)?.unchanged,
+        1
+    );
+    import::verify(&archive, temp.path(), false)?;
+    Ok(())
+}
+
+#[test]
 fn recipe_edits_recompute_modes_preserve_ids_and_roll_back_failed_changes() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("engine.schematic");
@@ -361,6 +416,19 @@ fn recipe_edits_recompute_modes_preserve_ids_and_roll_back_failed_changes() -> R
     let prepared = import::prepare(&path, temp.path(), 600)?;
     let id = archive.put(&prepared, &image()?, 600)?;
     assert_eq!(prepared.modes.len(), 2);
+    let stored = archive.blobs(id)?.optimization.unwrap();
+    let engine: Engine = stored.simulation_engine.parse()?;
+    assert_eq!(stored.starting_sequence.len(), prepared.modes.len());
+    for (steps, mode) in stored.starting_sequence.iter().zip(&prepared.modes) {
+        assert!(matches!(
+            steps.as_slice(),
+            [StartingStep::Activate { tick: 0, .. }]
+        ));
+        let trial = engine.trial_starting_sequence(&prepared.blocks, &[], steps, 600)?;
+        assert_eq!(trial.status, 1);
+        assert_eq!(trial.shift.components(), [mode.x, mode.y, mode.z]);
+        assert_eq!(Some(trial.period), mode.cycle_gt.as_u32());
+    }
     let observer = prepared
         .blocks
         .iter()
@@ -380,6 +448,10 @@ fn recipe_edits_recompute_modes_preserve_ids_and_roll_back_failed_changes() -> R
     let machine = &archive.catalog()?.machines[0];
     assert_eq!(machine.id, id);
     assert_eq!(machine.movement_modes.len(), 1);
+    assert_eq!(
+        archive.blobs(id)?.optimization.unwrap().starting_sequence,
+        [sequence.to_vec()]
+    );
     let sidecar = temp
         .path()
         .join(archive.blobs(id)?.source_path)

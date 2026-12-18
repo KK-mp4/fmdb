@@ -6,6 +6,12 @@ use serde::{Deserialize, Deserializer, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum StartingStep {
+    /// The engine's automatic startup, recorded so it can be replayed exactly.
+    Activate {
+        tick: u32,
+        pos: [i32; 3],
+        pulse: bool,
+    },
     Update {
         tick: u32,
         pos: [i32; 3],
@@ -52,6 +58,13 @@ pub fn validate(steps: &[StartingStep]) -> Result<()> {
     ensure!(steps.len() <= 256, "starting_sequence exceeds 256 steps");
     for step in steps {
         let (tick, pos, duration) = match *step {
+            StartingStep::Activate { tick, pos, .. } => {
+                ensure!(
+                    tick == 0 && steps.len() == 1,
+                    "activate must be the only starting_sequence step and run at tick 0"
+                );
+                (tick, pos, 0)
+            }
             StartingStep::Update { tick, pos } => (tick, pos, 0),
             StartingStep::Power {
                 tick,
@@ -72,11 +85,13 @@ pub fn validate(steps: &[StartingStep]) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn compile(steps: &[StartingStep], max_ticks: u32) -> Result<Vec<Event>> {
-    validate(steps)?;
+fn compile(steps: &[StartingStep], max_ticks: u32) -> Result<Vec<Event>> {
     let mut events = Vec::new();
     for step in steps {
         let (tick, [x, y, z], duration) = match *step {
+            StartingStep::Activate { .. } => {
+                unreachable!("automatic activation is handled separately")
+            }
             StartingStep::Update { tick, pos } => (tick, pos, None),
             StartingStep::Power {
                 tick,
@@ -126,7 +141,7 @@ pub(crate) fn activations(
     if !sequences.is_empty() {
         return sequences
             .iter()
-            .map(|steps| compile(steps, max_ticks).map(Activation::Sequence))
+            .map(|steps| Activation::from_sequence(steps, max_ticks))
             .collect();
     }
     Ok(blocks
@@ -147,6 +162,34 @@ pub(crate) fn activations(
 }
 
 impl Activation {
+    pub(crate) fn from_sequence(steps: &[StartingStep], max_ticks: u32) -> Result<Self> {
+        ensure!(
+            !steps.is_empty(),
+            "starting_sequence must contain at least one step"
+        );
+        validate(steps)?;
+        if let [StartingStep::Activate {
+            pos: [x, y, z],
+            pulse,
+            ..
+        }] = steps
+        {
+            return Ok(Self::Automatic(Pos::new(*x, *y, *z), *pulse));
+        }
+        Ok(Self::Sequence(compile(steps, max_ticks)?))
+    }
+
+    pub(crate) fn automatic_sequence(&self) -> Vec<StartingStep> {
+        let Self::Automatic(pos, pulse) = self else {
+            unreachable!("explicit steps come from the input sidecar");
+        };
+        vec![StartingStep::Activate {
+            tick: 0,
+            pos: pos.components(),
+            pulse: *pulse,
+        }]
+    }
+
     pub(crate) fn transformed(&self, transform: Transform) -> Self {
         match self {
             Self::Automatic(pos, pulse) => Self::Automatic(transform.apply(*pos), *pulse),
@@ -183,6 +226,17 @@ impl Activation {
             Self::Sequence(events) => engine
                 .trial_events(blocks, entities, events, max_ticks, measure)
                 .context("starting_sequence"),
+        }
+    }
+}
+
+impl StartingStep {
+    pub(crate) fn rebase(&mut self, origin: Pos) {
+        let pos = match self {
+            Self::Activate { pos, .. } | Self::Update { pos, .. } | Self::Power { pos, .. } => pos,
+        };
+        for (coordinate, offset) in pos.iter_mut().zip(origin.components()) {
+            *coordinate -= offset;
         }
     }
 }

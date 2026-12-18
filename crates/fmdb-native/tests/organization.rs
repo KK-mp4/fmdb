@@ -32,6 +32,28 @@ fn seed(archive: &mut Archive, root: &Path, path: &Path) -> Result<i64> {
 }
 
 #[test]
+fn optimized_multidirectional_import_asks_for_an_in_game_turning_test() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let catalog = temp.path().join("catalog");
+    fs::create_dir(&catalog)?;
+    fs::copy(
+        fmdb_native::project_root().join("catalog/1.11/bidirectional/Bidirectional Horizontal 2 blocks per s by Dryhb [FM-48].litematic"),
+        catalog.join("engine.litematic"),
+    )?;
+    let database = temp.path().join("archive.sqlite3");
+    let output = Command::new(env!("CARGO_BIN_EXE_fmdb"))
+        .arg("--db")
+        .arg(&database)
+        .args(["--jobs", "2", "import"])
+        .arg(&catalog)
+        .output()?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("2 flight directions. Download the optimized export and test stopping and turning during flight in Minecraft."), "{stderr}");
+    Ok(())
+}
+
+#[test]
 fn new_import_moves_source_and_sidecar_after_preparation_and_remains_stable() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let source = write_source(temp.path())?;

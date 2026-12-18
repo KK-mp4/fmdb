@@ -127,6 +127,10 @@ pub fn movement_mode_count(modes: &[MovementMode]) -> usize {
         .len()
 }
 
+pub(crate) fn blocks_per_second(displacement: [f64; 3], cycle_gt: f64) -> f64 {
+    20.0 * displacement.into_iter().map(f64::abs).sum::<f64>() / cycle_gt
+}
+
 pub fn machine_name(modes: &[MovementMode]) -> String {
     let directionality = match direction_count(modes) {
         0 => return "Unknown movement".into(),
@@ -150,10 +154,7 @@ pub fn machine_name(modes: &[MovementMode]) -> String {
         .any(|m| [m.x, m.y, m.z].iter().filter(|&&v| v != 0).count() > 1);
     let speed = modes
         .iter()
-        .map(|m| {
-            20.0 * (i64::from(m.x).abs() + i64::from(m.y).abs() + i64::from(m.z).abs()) as f64
-                / m.cycle_gt.as_f64()
-        })
+        .map(|m| blocks_per_second([m.x, m.y, m.z].map(f64::from), m.cycle_gt.as_f64()))
         .fold(0.0, f64::max);
     let fixed = format!("{speed:.3}");
     let formatted = if speed > 0.0 && fixed == "0.000" {
@@ -245,6 +246,8 @@ pub struct Machine {
     pub size_y: u32,
     pub size_z: u32,
     pub block_count: u32,
+    #[serde(default)]
+    pub entity_count: Option<usize>,
     #[serde(default)]
     pub minimal_push_limit: Option<u32>,
     pub block_palette: Vec<PaletteEntry>,

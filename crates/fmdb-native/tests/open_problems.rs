@@ -13,6 +13,9 @@ fn problem_metadata_migrates_and_preserves_edits_on_reopen() -> Result<()> {
     // Recreate the schema before open problem metadata was added.
     archive.connection.execute_batch(
         "DROP TABLE open_problems;
+         DROP TABLE optimized_publication;
+         ALTER TABLE flying_machines DROP COLUMN optimized_ir;
+         ALTER TABLE flying_machines DROP COLUMN optimization_json;
          ALTER TABLE flying_machines DROP COLUMN reimport_locked;
          UPDATE archive_meta SET value = '10' WHERE key = 'schema_version';
          PRAGMA user_version = 10;

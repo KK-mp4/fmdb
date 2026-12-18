@@ -1,10 +1,124 @@
 import { test, expect, type Page } from '@playwright/test';
+import { createHash } from 'node:crypto';
 import type { AssumedMcjeVersionSupport, Designer, Catalog } from '../../web/types';
 import { expectProgrammerArtTextures, expectVanillaTweaksModels } from './resource-pack';
 import { expectMinecart } from './entities';
 
 test('machine 863 renders its saved minecart in the production viewer', async ({ page }) => {
   await expectMinecart(page);
+});
+
+test('machine pages display their saved description when present', async ({ page }) => {
+  await page.goto('/?id=21');
+  await expect(page.locator('.detail-heading .detail-description')).toHaveText(
+    'This design was found with a brute force search and it is the only slimeless engine with one activation that works with just 2 pistons',
+  );
+
+  await page.goto('/?id=20');
+  await expect(page.locator('.detail-heading')).toBeVisible();
+  await expect(page.locator('.detail-description')).toHaveCount(0);
+});
+
+test('machine details show saved starting sequences and their steps', async ({ page }) => {
+  const startup = page.getByRole('region', { name: 'Starting sequence' });
+  await page.goto('/?id=1298');
+  const downloads = page.getByRole('region', { name: 'Export machine' });
+  const options = downloads.locator('.export-options');
+  await expect(options).toHaveJSProperty('open', false);
+  await expect(downloads.locator('.export-options ~ .starting-sequence')).toBeVisible();
+  await downloads.getByText('Download machine', { exact: true }).click();
+  await expect(options).toHaveJSProperty('open', true);
+  await expect(startup).toBeVisible();
+  await expect(startup.getByRole('heading', { level: 3 })).toHaveText(['Sequence 1', 'Sequence 2', 'Sequence 3', 'Sequence 4']);
+  await expect(startup.getByRole('list')).toHaveCount(4);
+  await expect(startup.getByRole('listitem')).toHaveText([
+    'Tick 0 · Power (3, 2, 2) for 1 game tick',
+    'Tick 0 · Power (4, 2, 3) for 1 game tick',
+    'Tick 0 · Power (3, 2, 4) for 1 game tick',
+    'Tick 0 · Power (2, 2, 3) for 1 game tick',
+  ]);
+
+  await page.goto('/?id=1360');
+  await expect(startup.getByRole('listitem')).toHaveText([
+    'Tick 0 · Update block at (4, 3, 4)',
+    'Tick 10 · Update block at (1, 3, 4)',
+    'Tick 20 · Update block at (0, 3, 6)',
+  ]);
+
+  await page.goto('/?id=987');
+  await expect(startup.getByRole('listitem')).toHaveText(['Tick 0 · Zero-tick power pulse at (1, 1, 0)']);
+
+  await page.goto('/?id=1509');
+  await expect(startup.getByRole('listitem')).toHaveText(['Tick 0 · Update block at (0, 1, 2)']);
+});
+
+test('previews, stats, and exports use the active build and the original download preserves the submitted file', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const optimized = catalog.machines.find(machine => machine.id === 1509)!;
+  expect(optimized.optimized).toBe(true);
+  expect(optimized.thumbnail_url).toBe('/files/1509/optimized/thumbnail.webp');
+  const preview = page.waitForResponse(response => new URL(response.url()).pathname === optimized.viewer_url && response.ok());
+  await page.goto('/?id=1509');
+  await preview;
+  await expect(page.locator('#schematic-viewer')).toHaveAttribute('data-state', 'ready');
+  await expect(page.locator('.viewer-caption')).toContainText('Optimized schematic');
+  await expect(page.getByText('Pinhole size · 19 blocks', { exact: true })).toBeVisible();
+  await page.getByText('Download machine', { exact: true }).click();
+  const versioned = page.getByRole('link', { name: 'Download Java 1.20.4 .litematic', exact: true });
+  await expect(versioned).toHaveAttribute('href', '/files/1509/optimized/exports/1.20.4.litematic');
+  const original = page.getByRole('link', { name: 'Download original file', exact: true });
+  await expect(original).toHaveAttribute('href', '/files/1509/original.schematic');
+  const bytes = await (await request.get(optimized.original_url)).body();
+  expect(createHash('sha256').update(bytes).digest('hex')).toBe(optimized.original_sha256);
+
+  for (const id of [48, 49, 1343, 1363, 1364, 1365, 1366, 1372]) {
+    const machine = catalog.machines.find(machine => machine.id === id)!;
+    expect(machine.optimized).toBe(false);
+    expect(machine.viewer_url).toBe(`/files/${id}/viewer.litematic`);
+    expect(machine.starting_sequence?.length).toBeGreaterThan(0);
+    expect(machine.exports.find(entry => entry.mc_version === '1.20.4' && entry.format === 'litematic')?.url)
+      .toBe(`/files/${id}/exports/1.20.4.litematic`);
+  }
+  for (const [id, count] of [[48, 13], [49, 20], [1343, 21]] as const) {
+    expect(catalog.machines.find(machine => machine.id === id)?.block_count).toBe(count);
+    expect((await request.get(`/files/${id}/optimized/viewer.litematic`)).status()).toBe(404);
+  }
+  await page.goto('/?id=1363');
+  await expect(page.locator('dt:text-is("Blocks") + dd')).toHaveText('550');
+  await expect(page.locator('.viewer-caption')).toContainText('Normalized schematic');
+  await page.goto('/?id=1372');
+  await expect(page.locator('dt:text-is("Blocks") + dd')).toHaveText('275');
+  await expect(page.locator('dt:text-is("Direction count") + dd')).toHaveText('3');
+  expect((await request.get('/files/1372/optimized/viewer.litematic')).status()).toBe(404);
+  await page.goto('/');
+  await page.waitForFunction(() => window.fmdbState?.ready);
+  const ids = await page.evaluate(() => window.fmdbFilterIds!('{ id: { eq: 1371 }, block_count: { eq: 498 } }'));
+  expect(ids).toEqual([1371]);
+});
+
+test('machine details exclude piston heads and the No entities category matches empty builds', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const empty = catalog.machines.find(machine => machine.id === 1166)!;
+  const withEntities = catalog.machines.find(machine => machine.id === 863)!;
+  expect(empty.block_count).toBe(13);
+  expect(empty.entity_count).toBe(0);
+  expect(withEntities.entity_count).toBe(1);
+
+  await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines: [empty, withEntities] } }));
+  await page.goto('/?id=1166');
+  await expect(page.locator('dt:text-is("Blocks") + dd')).toHaveText('13');
+  await expect(page.locator('dt:text-is("Entities") + dd')).toHaveText('0');
+  await page.goto(`/?id=${withEntities.id}`);
+  await expect(page.locator('dt:text-is("Entities") + dd')).toHaveText('1');
+
+  await page.goto('/');
+  await expect(page.locator('.machine-card')).toHaveCount(2);
+  const filter = page.getByRole('group', { name: 'Categories' }).getByRole('button', { name: 'No entities', exact: true });
+  await filter.click();
+  await expect(filter).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.machine-card .card-open')).toHaveAttribute('href', '/?id=1166');
+  await filter.click();
+  await expect(page.locator('.machine-card')).toHaveCount(2);
 });
 
 async function visibleGeometry(page: Page) {
@@ -47,6 +161,52 @@ test('catalog, Rust filters, thumbnails, and versioned files load from static ho
   await expect(page.locator('dt:has-text("Assumed MCJE version support") + dd')).toHaveText('1.11+');
 });
 
+test('catalog scrolling appends batches and restores them when returning from a machine', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const machines = Array.from({ length: 55 }, (_, index) => ({
+    ...catalog.machines[0], id: index + 1, name: `Machine ${index + 1}`,
+    creation_date: 1_600_000_000 + index * 86_400, block_count: 100 - index,
+  }));
+  await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
+  await page.goto('/');
+
+  const cards = page.locator('.machine-card h3');
+  const names = machines.map(machine => machine.name);
+  const latestFirst = names.toReversed();
+  await expect(page.locator('#archive-status')).toHaveText('55 machines');
+  await expect(cards).toHaveText(latestFirst.slice(0, 24));
+  await cards.last().scrollIntoViewIfNeeded();
+  await expect(cards).toHaveText(latestFirst.slice(0, 48));
+  await cards.last().scrollIntoViewIfNeeded();
+  await expect(cards).toHaveText(latestFirst);
+
+  const lastMachine = cards.getByRole('link', { name: 'Machine 1', exact: true });
+  await lastMachine.click();
+  await expect(page.getByRole('heading', { name: 'Machine 1', level: 1 })).toBeVisible();
+  await page.goBack();
+  await expect(cards).toHaveText(latestFirst);
+  await expect(lastMachine).toBeInViewport();
+
+  const sort = page.getByRole('combobox', { name: 'Sort by' });
+  await sort.scrollIntoViewIfNeeded();
+  await sort.selectOption('blocks');
+  await expect(cards).toHaveText(names.slice(0, 24));
+  await cards.last().scrollIntoViewIfNeeded();
+  await expect(cards).toHaveText(names.slice(0, 48));
+
+  const input = page.getByRole('textbox', { name: 'Filter the archive' });
+  await input.fill('{ unknown_field: { eq: 1 } }');
+  await input.press('ControlOrMeta+Enter');
+  await expect(page.locator('#filter-error')).toContainText('unknown filter field');
+  await expect(cards).toHaveText(names.slice(0, 48));
+  await input.fill('{ block_count: { lte: 75 } }');
+  await input.press('ControlOrMeta+Enter');
+  const matching = names.slice(-30);
+  await expect(cards).toHaveText(matching.slice(0, 24));
+  await cards.last().scrollIntoViewIfNeeded();
+  await expect(cards).toHaveText(matching);
+});
+
 test('designer names follow profile priority and detail avatars use custom and default WebPs', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
   const machine = catalog.machines.find(entry => entry.id === 21)!;
@@ -81,7 +241,10 @@ test('designer bubbles rank contributions and open profiles with account links',
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
   const designer = catalog.designers.find(entry => entry.id === 9)!;
   designer.dc_user_id = '123456789012345678';
-  const contributions = catalog.machines.filter(machine => machine.designers.some(entry => entry.id === designer.id));
+  catalog.machines.find(machine => machine.id === 48)!.creation_date = null;
+  const contributions = catalog.machines
+    .filter(machine => machine.designers.some(entry => entry.id === designer.id))
+    .sort((a, b) => (b.creation_date ?? -Infinity) - (a.creation_date ?? -Infinity));
   const counts = catalog.designers.map(entry => catalog.machines.filter(machine =>
     machine.designers.some(credit => credit.id === entry.id)).length).filter(Boolean).sort((a, b) => b - a);
   await page.route('**/catalog.json', route => route.fulfill({ json: catalog }));
@@ -179,6 +342,29 @@ test('sunlight transparency only includes known version support through 1.12', a
   await expect(page.locator('.machine-card .eyebrow')).toHaveText([1, 2, 3, 4, 5].map(id => `FM / 000${id}`));
 });
 
+test('the Fast category matches machines with any mode at or above 3.333 blocks per second', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const mode = (x: number, y: number, z: number, cycle_gt: number | string) => ({ x, y, z, cycle_gt, transformation_mask: 1 });
+  const fixtures = [
+    [mode(3333, 0, 0, 20000)],
+    [mode(3333, 0, 0, 20001)],
+    [mode(1, 0, 0, 10), mode(0, -1, 1, 12)],
+    [mode(1, 0, 0, '4294967296')],
+    [],
+  ];
+  const machines = fixtures.map((movement_modes, index) => ({
+    ...catalog.machines[0], id: index + 1, creation_date: null, movement_modes,
+  }));
+  await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
+  await page.goto('/');
+  const fast = page.getByRole('group', { name: 'Categories' }).getByRole('button', { name: 'Fast', exact: true });
+  await fast.click();
+  await expect.poll(() => page.evaluate(() => window.fmdbState?.visibleIds)).toEqual([1, 3]);
+  await page.reload();
+  await expect(fast).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => page.evaluate(() => window.fmdbState?.visibleIds)).toEqual([1, 3]);
+});
+
 test('directionality presets use direction counts even when movement mode counts differ', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
   const machines = [1, 2, 3, 4, 0].map((directions, index) => ({
@@ -254,7 +440,7 @@ test('the directionality mismatch preset finds different counts and the details 
   await page.locator('.machine-card .card-open').click();
 
   const stats = page.locator('.statistics .stats');
-  await expect(stats.locator('dt')).toHaveText(['Blocks', 'Build cost', 'Dimensions', 'Direction count', 'Movement mode count']);
+  await expect(stats.locator('dt')).toHaveText(['Blocks', 'Entities', 'Build cost', 'Dimensions', 'Direction count', 'Movement mode count']);
   await expect(stats.locator('dt:has-text("Build cost") + dd')).toHaveText('509.17 points');
   await expect(stats.locator('dt:has-text("Direction count") + dd')).toHaveText('1');
   await expect(stats.locator('dt:has-text("Movement mode count") + dd')).toHaveText('2');
@@ -284,7 +470,7 @@ test('the directionality mismatch preset finds different counts and the details 
 
 test('verification distinguishes skipped engines from failed checks', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
-  const machine = catalog.machines[0];
+  const machine = catalog.machines.find(machine => machine.id === 1509)!;
   const legacy = catalog.models.filter(model => model.game_version === '1.12.2').map(model => model.label);
   expect(legacy).toHaveLength(2);
   for (const engine of legacy) {
@@ -326,17 +512,19 @@ test('assumed MCJE version presets include labels up to the selected version', a
 test('presets stack in the editable GraphQL filter', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
   const fixtures = [
-    ['1.12+', 1, 'piston', 6],
-    ['1.15+', 1, 'piston', 6],
-    ['1.12+', 2, 'piston', 6],
-    ['1.12+', 1, 'slime_block', 6],
-    ['1.12+', 1, 'sticky_piston', 6],
-    ['1.12+', 1, 'piston', 8],
+    ['1.12+', 1, 'piston', 6, 3],
+    ['1.15+', 1, 'piston', 6, 3],
+    ['1.12+', 2, 'piston', 6, 3],
+    ['1.12+', 1, 'slime_block', 6, 2],
+    ['1.12+', 1, 'sticky_piston', 6, 3],
+    ['1.12+', 1, 'piston', 8, 3],
+    ['1.12+', 1, 'piston', 6, 4],
+    ['1.12+', 1, 'piston', 6, null],
   ] as const;
-  const machines = fixtures.map(([version, directions, block, count], index) => ({
+  const machines = fixtures.map(([version, directions, block, count, pushLimit], index) => ({
     ...catalog.machines[0], id: index + 1, creation_date: null, block_count: count,
     assumed_mcje_version_support: version, direction_count: directions, movement_mode_count: directions,
-    block_palette: [{ block: `minecraft:${block}`, count }],
+    block_palette: [{ block: `minecraft:${block}`, count }], minimal_push_limit: pushLimit,
   }));
   await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
   await page.goto('/');
@@ -354,10 +542,12 @@ test('presets stack in the editable GraphQL filter', async ({ page, request }) =
   await panel.getByRole('button', { name: 'Apply filter' }).click();
   await panel.getByRole('button', { name: '1.12+', exact: true }).click();
   await panel.getByRole('button', { name: 'Unidirectional', exact: true }).click();
+  await panel.getByRole('group', { name: 'Categories' })
+    .getByRole('button', { name: 'Minimal push limit ≤ 3', exact: true }).click();
   await panel.getByRole('button', { name: 'Slimeless', exact: true }).click();
   await panel.getByRole('button', { name: 'Push-only', exact: true }).click();
   const combined = await input.inputValue();
-  for (const clause of [query, 'assumed_mcje_version_support', 'direction_count: { eq: 1 }', 'minecraft:slime_block', 'minecraft:sticky_piston']) {
+  for (const clause of [query, 'assumed_mcje_version_support', 'direction_count: { eq: 1 }', 'minimal_push_limit: { lte: 3 }', 'minecraft:slime_block', 'minecraft:sticky_piston']) {
     expect(combined).toContain(clause);
   }
   expect(await page.evaluate(query => window.fmdbFilterIds!(query), combined)).toEqual([1]);
@@ -373,7 +563,7 @@ test('presets stack in the editable GraphQL filter', async ({ page, request }) =
   await expectOrder([1, 4, 6]);
   await page.getByRole('link', { name: 'Timeline', exact: true }).click();
   await page.goBack();
-  await expect(panel.getByRole('button', { pressed: true })).toHaveText(['1.12+', 'Unidirectional', 'Push-only']);
+  await expect(panel.getByRole('button', { pressed: true })).toHaveText(['1.12+', 'Unidirectional', 'Push-only', 'Minimal push limit ≤ 3']);
   await expect(input).toHaveValue(edited);
   await expectOrder([1, 4, 6]);
 
@@ -387,7 +577,7 @@ test('presets stack in the editable GraphQL filter', async ({ page, request }) =
   await panel.getByRole('button', { name: 'Reset', exact: true }).click();
   await expect(panel.getByRole('button', { pressed: true })).toHaveCount(0);
   await expect(input).toHaveValue('{}');
-  await expectOrder([1, 2, 3, 4, 5, 6]);
+  await expectOrder([1, 2, 3, 4, 5, 6, 7, 8]);
 });
 
 test('speed sorting distinguishes long cycles one tick apart', async ({ page, request }) => {
@@ -794,8 +984,11 @@ test('models page lists the engines, compares the selected ones and tabulates ca
   const machine = catalog.machines[0];
   const stat = stats[0];
   for (const [j, model] of models.slice(0, 2).entries()) {
+    const skipped = machine.engine_results[model.label]?.errors.some(error => error.startsWith('Skipped:'));
     const ok = machine.verified[stat.id]?.includes(model.label) ?? false;
-    await expect(rows.first().locator('td').nth(2 + j)).toHaveClass(new RegExp(`\\b${ok ? 'verified' : 'failed'}\\b`));
+    const cell = rows.first().locator('td').nth(2 + j);
+    if (skipped) await expect(cell).toHaveText('Skipped');
+    else await expect(cell).toHaveClass(new RegExp(`\\b${ok ? 'verified' : 'failed'}\\b`));
   }
 
   await page.locator('#models-disagree-only').check();
@@ -821,7 +1014,15 @@ test('timeline interleaves milestones and dated machines, with working thumbnail
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/?page=timeline');
   await expect(page).toHaveTitle('Timeline | Flying Machine DB');
-  await expect(page.locator('.timeline-entry h3')).toHaveText(entries.map(entry => entry.title));
+  const titles = page.locator('.timeline-entry h3');
+  await expect(titles).toHaveText(entries.slice(0, 24).map(entry => entry.title));
+  for (let loaded = 24; loaded < entries.length; loaded += 24) {
+    await titles.last().scrollIntoViewIfNeeded();
+    await expect(titles).toHaveCount(Math.min(loaded + 24, entries.length));
+  }
+  await expect(titles).toHaveText(entries.map(entry => entry.title));
+  const years = new Set(entries.map(entry => String(new Date(entry.timestamp * 1000).getUTCFullYear())));
+  await expect(page.locator('.timeline-year h2')).toHaveText([...years]);
   expect(await page.locator('.timeline-machine img').evaluateAll(images => images.map(image => image.getAttribute('src'))))
     .toEqual(datedMachines.map(machine => machine.thumbnail_url));
   await expect(page.locator('time[datetime="2009-05-13T17:36Z"]')).toContainText('17:36 UTC');
@@ -838,7 +1039,7 @@ test('timeline interleaves milestones and dated machines, with working thumbnail
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 
-  const machine = datedMachines[0];
+  const machine = datedMachines.at(-1)!;
   const card = page.locator(`.timeline-machine[href="/?id=${machine.id}"]`);
   await card.scrollIntoViewIfNeeded();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
@@ -846,7 +1047,7 @@ test('timeline interleaves milestones and dated machines, with working thumbnail
   await card.click();
   await expect(page.getByRole('heading', { name: machine.name, level: 1 })).toBeVisible();
   await page.goBack();
-  await expect(card).toBeVisible();
+  await expect(card).toBeInViewport();
 });
 
 test('the theme colors transparent thumbnails and the schematic viewer', async ({ page, request }) => {
@@ -905,7 +1106,7 @@ test('a missing preview has an actionable retry and leaves downloads available',
   await page.route('**/viewer.litematic', route => fail ? route.fulfill({ status: 404, body: 'Missing' }) : route.continue());
   await page.goto('/?id=3'); await expect(page.locator('#viewer-message')).toContainText('3D preview is unavailable');
   const original = page.waitForEvent('download'); await page.getByRole('link', { name: 'Download original file', exact: true }).click();
-  expect((await original).suggestedFilename()).toBe('test_engine_2.schematic');
+  expect((await original).suggestedFilename()).toBe('Bidirectional Horizontal 2 blocks per s by JL2579 [FM-3].schematic');
   fail = false; await page.getByRole('button', { name: 'Retry preview' }).click(); await visibleGeometry(page);
 });
 
@@ -998,13 +1199,15 @@ test('download matrix offers supported version-format pairs and starts real down
 
 test('records without conversion targets still offer the original file', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
-  const machine = catalog.machines.find(machine => machine.id === 3)!; machine.exports = [];
+  const machine = catalog.machines.find(machine => machine.id === 47)!; machine.exports = [];
   await page.route('**/catalog.json', route => route.fulfill({ json: catalog }));
-  await page.goto('/?id=3'); await page.getByText('Download machine', { exact: true }).click();
+  await page.goto('/?id=47'); await page.getByText('Download machine', { exact: true }).click();
   await expect(page.locator('.exports')).toContainText('No lossless exports are available');
   await expect(page.locator('.export-matrix')).toHaveCount(0);
   const original = page.waitForEvent('download'); await page.getByRole('link', { name: 'Download original file', exact: true }).click();
-  expect((await original).suggestedFilename()).toBe(machine.original_filename);
+  expect((await original).suggestedFilename()).toBe(
+    'Diagonal Unidirectional Horizontal 4.444 blocks per s by samnrad, MythicalPingu [FM-47].litematic',
+  );
 });
 
 test('high-DPI previews orbit below the horizon while the machine stays on the right', async ({ browser }) => {

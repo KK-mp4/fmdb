@@ -22,6 +22,7 @@ pub struct Prepared {
     pub verified: std::collections::BTreeMap<String, Vec<String>>,
     /// What each engine (by label) measured, with the errors of its failed activations, see `stats`.
     pub engine_results: std::collections::BTreeMap<String, fmdb_core::EngineResult>,
+    pub optimization: Option<crate::optimization::Optimization>,
     pub ir: Vec<u8>,
     pub schematic: UniversalSchematic,
     pub viewer: Vec<u8>,
@@ -104,11 +105,17 @@ pub(crate) fn prepare_machine(
     for entity in &entities {
         schematic.add_entity(entity.clone());
     }
-    let (modes, verification) = if let Some(stats) = &metadata.manual_stats {
-        (stats.movement_modes.clone(), stats::static_verification())
+    let (modes, verification, optimization) = if let Some(stats) = &metadata.manual_stats {
+        (
+            stats.movement_modes.clone(),
+            stats::static_verification(),
+            None,
+        )
     } else {
-        let modes = simulation::classify_world(
+        let (engine, classification) = simulation::classify_machine(
+            assumed_mcje_version_support,
             engine,
+            metadata.selected_engine()?,
             &blocks,
             &entities,
             max_ticks,
@@ -119,12 +126,21 @@ pub(crate) fn prepare_machine(
             engine,
             &blocks,
             &entities,
-            &modes,
+            &classification.modes,
             max_ticks,
             cached_engines,
             &metadata.starting_sequence,
         )?;
-        (modes, verification)
+        let optimization = crate::optimization::optimize(
+            engine,
+            &classification,
+            &blocks,
+            &entities,
+            max_ticks,
+            &fmdb_core::machine_name(&classification.modes),
+            metadata.optimization_enabled(),
+        )?;
+        (classification.modes, verification, Some(optimization))
     };
     let name = fmdb_core::machine_name(&modes);
     let ir = to_snapshot(&schematic)?;
@@ -146,6 +162,7 @@ pub(crate) fn prepare_machine(
         modes,
         verified: verification.verified,
         engine_results: verification.results,
+        optimization,
         ir,
         schematic,
         viewer,

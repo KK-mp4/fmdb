@@ -1,10 +1,16 @@
-use crate::import::{DesignerProfile, Metadata, Prepared};
+use crate::{
+    counts,
+    import::{DesignerProfile, Metadata, Prepared},
+    optimized_publication::Publication,
+    stats,
+};
 use anyhow::{ensure, Context, Result};
 use fmdb_core::{Catalog, Designer, Machine};
+use nucleation::formats::snapshot::from_snapshot;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::{collections::BTreeMap, path::Path};
 
-const SCHEMA_VERSION: i32 = 14;
+const SCHEMA_VERSION: i32 = 16;
 
 pub struct Archive {
     pub connection: Connection,
@@ -20,6 +26,8 @@ pub struct Blobs {
     pub pipeline_revision: String,
     pub max_ticks: u32,
     pub reimport_locked: bool,
+    pub optimization: Option<crate::optimization::Report>,
+    pub optimized_ir: Option<Vec<u8>>,
 }
 
 pub(crate) struct ImportState {
@@ -32,6 +40,7 @@ pub(crate) struct ImportState {
     pub max_ticks: u32,
     pub metadata: crate::import::Metadata,
     pub reimport_locked: bool,
+    pub needs_optimized_publication: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -61,6 +70,9 @@ pub fn pipeline_revision() -> String {
         include_bytes!("../../fmdb-core/src/transform.rs").as_slice(),
         include_bytes!("../../fmdb-core/src/model.rs").as_slice(),
         include_bytes!("prepare.rs").as_slice(),
+        include_bytes!("optimization.rs").as_slice(),
+        include_bytes!("optimized_publication.rs").as_slice(),
+        include_bytes!("build_cost.rs").as_slice(),
         include_bytes!("entities.rs").as_slice(),
         include_bytes!("engine/mod.rs").as_slice(),
         include_bytes!("../../../Cargo.lock").as_slice(),
@@ -80,6 +92,7 @@ pub fn pipeline_revision() -> String {
     }
     // The selected Dryhb engine can supply admission, modes and transformation masks.
     for engine in [
+        crate::engine::Engine::Mc18CoreTnt,
         crate::engine::Engine::Mc112CoreTnt,
         crate::engine::Engine::Mc263CoreTnt,
     ] {
@@ -119,6 +132,24 @@ pub fn pipeline_revision() -> String {
     // rejected the import, so existing imports still have the same verified masks.
     if revision == "0f09eebf17e79e6854aca3ee397fb73989c2ace1689ac512f5e4e4b90fc852fb" {
         return "242ba5242bef4d80bf2c0da14c323d44de6b032c0f24521295c6a2546f2c8bce".into();
+    }
+    // The 1.8.9 fallback only runs for machines that previously failed admission.
+    // Setting an explicit engine invalidates the import through the sidecar metadata.
+    if matches!(
+        revision.as_str(),
+        "1b98b30b28c9c1d31e2f2810f1fe71c572360c687401b91299cea1fea6a1dcf7"
+            | "9d58eaf4c53e4a5dd449c42d49ad3f650d2e2fc3478b4122b3b509db32f8b020"
+    ) {
+        return "f9f8b5397c5d6954a0eeb386cd8612bb3d6e9e4d3229492ab5f9d235cf2554fc".into();
+    }
+    // Existing builds and optimizer results remain valid. Import checks the
+    // sidecar's optimize flag and generates missing publication assets separately.
+    if revision == "b64721164d3171e2f8f5b415b36e4359a31efae35a058b862c28f3f38423d00c" {
+        return "f2540621732707c13edce149b79b1a99436cbda2a5b89bcb9ba9c01ff2ca19de".into();
+    }
+    // Entity counts are projected from existing snapshots in the catalog.
+    if revision == "f18c42a9eae5599789cfa96821fb16732bb020dff6683fa7a397edb2bf413096" {
+        return "119f73bcc03c181ee73c71a22d9fff9154ddcdfed1423b0b8d8abb6d65def86e".into();
     }
     revision
 }
@@ -229,6 +260,12 @@ impl Archive {
         if version == 13 {
             tx.execute_batch(include_str!("../../../migrations/014_restore_version_support.sql"))?;
         }
+        if version < 15 {
+            tx.execute_batch(include_str!("../../../migrations/015_machine_optimization.sql"))?;
+        }
+        if version < 16 {
+            tx.execute_batch(include_str!("../../../migrations/016_optimized_publication.sql"))?;
+        }
         if version < SCHEMA_VERSION {
             tx.execute("UPDATE archive_meta SET value = ?1 WHERE key = 'schema_version'", [SCHEMA_VERSION.to_string()])?;
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -254,7 +291,8 @@ impl Archive {
         Ok(self
             .connection
             .query_row(
-                "SELECT id, source_path, pipeline_revision, COALESCE(engine_results, '{}'), max_ticks, original_filename, metadata_json, reimport_locked
+                "SELECT id, source_path, pipeline_revision, COALESCE(engine_results, '{}'), max_ticks, original_filename, metadata_json, reimport_locked,
+                        optimized_ir IS NOT NULL AND NOT EXISTS (SELECT 1 FROM optimized_publication WHERE machine_id=flying_machines.id)
                  FROM flying_machines WHERE original_sha256=?1",
                 [hash],
                 |row| {
@@ -267,6 +305,7 @@ impl Archive {
                         max_ticks: row.get(4)?,
                         metadata: serde_json::from_str(&row.get::<_, String>(6)?).map_err(|error| rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(error)))?,
                         reimport_locked: row.get(7)?,
+                        needs_optimized_publication: row.get(8)?,
                     })
                 },
             )
@@ -337,7 +376,8 @@ impl Archive {
     }
 
     pub fn put(&mut self, p: &Prepared, webp: &[u8], max_ticks: u32) -> Result<i64> {
-        self.put_imported(p, webp, max_ticks, &pipeline_revision(), None)
+        let publication = crate::optimized_publication::render_prepared(p, max_ticks)?;
+        self.put_imported(p, webp, max_ticks, &pipeline_revision(), None, publication.as_ref())
     }
 
     pub(crate) fn put_imported(
@@ -347,18 +387,29 @@ impl Archive {
         max_ticks: u32,
         revision: &str,
         metadata_sha256: Option<&str>,
+        publication: Option<&Publication>,
     ) -> Result<i64> {
         validate_thumbnail(webp)?;
         ensure!(
             !p.modes.is_empty(),
             "cannot store a machine without movement modes"
         );
+        let optimization_json = p
+            .optimization
+            .as_ref()
+            .map(|optimization| serde_json::to_string(&optimization.report))
+            .transpose()?;
+        let optimized_ir = p
+            .optimization
+            .as_ref()
+            .and_then(|optimization| optimization.ir.as_deref());
+        ensure!(optimized_ir.is_some() == publication.is_some(), "optimized publication and snapshot must be stored together");
         let tx = self.connection.savepoint()?;
         let changed = tx.execute("INSERT INTO flying_machines(name,original_filename,original_format,original_sha256,source_path,source_data_version,
             original_file,ir,isometric,viewer,designers,creation_date,source_url,block_palette,movement_modes,size_x,size_y,size_z,
             block_count,metadata_json,pipeline_revision,max_ticks,assumed_mcje_version_support,metadata_sha256,
-            verified,engine_results,reimport_locked)
-            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,jsonb(?11),?12,?13,jsonb(?14),jsonb(?15),?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27)
+            verified,engine_results,reimport_locked,optimization_json,optimized_ir)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,jsonb(?11),?12,?13,jsonb(?14),jsonb(?15),?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29)
             ON CONFLICT(original_sha256) DO UPDATE SET name=excluded.name,original_filename=excluded.original_filename,
             original_format=excluded.original_format,source_path=excluded.source_path,source_data_version=excluded.source_data_version,
             original_file=excluded.original_file,ir=excluded.ir,isometric=excluded.isometric,viewer=excluded.viewer,designers=excluded.designers,
@@ -366,24 +417,58 @@ impl Archive {
             movement_modes=excluded.movement_modes,size_x=excluded.size_x,size_y=excluded.size_y,size_z=excluded.size_z,
             block_count=excluded.block_count,metadata_json=excluded.metadata_json,pipeline_revision=excluded.pipeline_revision,max_ticks=excluded.max_ticks,
             assumed_mcje_version_support=excluded.assumed_mcje_version_support,metadata_sha256=excluded.metadata_sha256,
-            verified=excluded.verified,engine_results=excluded.engine_results,reimport_locked=excluded.reimport_locked
+            verified=excluded.verified,engine_results=excluded.engine_results,reimport_locked=excluded.reimport_locked,
+            optimization_json=excluded.optimization_json,optimized_ir=excluded.optimized_ir
             WHERE flying_machines.reimport_locked=0",
             params![p.name,p.original_filename,p.original_format,p.original_sha256,p.source_path,p.source_data_version,p.original,p.ir,webp,p.viewer,
                 store_designer_ids(&tx, &p.metadata)?,p.metadata.timestamp()?,p.metadata.source_url,serde_json::to_string(&p.palette)?,
                 serde_json::to_string(&p.modes)?,p.dimensions[0],p.dimensions[1],p.dimensions[2],p.blocks.len() as u32,
                 serde_json::to_string(&p.metadata)?,revision,max_ticks,p.assumed_mcje_version_support.as_str(),metadata_sha256,
-                serde_json::to_string(&p.verified)?,serde_json::to_string(&p.engine_results)?,p.metadata.manual_stats.is_some()])?;
+                serde_json::to_string(&p.verified)?,serde_json::to_string(&p.engine_results)?,p.metadata.manual_stats.is_some(),optimization_json,optimized_ir])?;
         ensure!(changed == 1, "machine is locked against reimport");
         let id = tx.query_row(
             "SELECT id FROM flying_machines WHERE original_sha256=?1",
             [&p.original_sha256],
             |r| r.get(0),
         )?;
+        match publication {
+            Some(publication) => store_optimized_publication(&tx, id, publication)?,
+            None => { tx.execute("DELETE FROM optimized_publication WHERE machine_id=?1", [id])?; }
+        }
         tx.commit()?;
         Ok(id)
     }
 
+    pub(crate) fn put_optimized_publication(&self, id: i64, publication: &Publication) -> Result<()> {
+        store_optimized_publication(&self.connection, id, publication)
+    }
+
+    pub(crate) fn optimized_publication(&self, id: i64) -> Result<Option<Publication>> {
+        if self.schema_version < 16 {
+            return Ok(None);
+        }
+        let row = self.connection.query_row(
+            "SELECT stats_json, viewer, isometric FROM optimized_publication WHERE machine_id=?1",
+            [id],
+            |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)),
+        ).optional()?;
+        row.map(|(stats, viewer, isometric)| Ok(Publication {
+            stats: serde_json::from_str(&stats)?, viewer, isometric,
+        })).transpose()
+    }
+
     pub fn catalog(&self) -> Result<Catalog> {
+        self.catalog_for(None)
+    }
+
+    pub(crate) fn machine(&self, id: i64) -> Result<Machine> {
+        self.catalog_for(Some(id))?
+            .machines
+            .pop()
+            .with_context(|| format!("unknown machine id {id}"))
+    }
+
+    fn catalog_for(&self, id: Option<i64>) -> Result<Catalog> {
         let version_support = if self.schema_version >= 2 {
             "assumed_mcje_version_support"
         } else {
@@ -406,17 +491,25 @@ impl Archive {
             'creation_date',creation_date,'source_url',source_url,'designers',json('[]'),
             'size_x',size_x,'size_y',size_y,'size_z',size_z,'block_count',block_count,
             'block_palette',json(block_palette),'movement_modes',json(movement_modes),
-            'thumbnail_url','','viewer_url','','original_url','','exports',json('[]'),'verified',json({verified}),'engine_results',json({engine_results})),json({designer_column})
-            FROM flying_machines ORDER BY id"))?;
+            'thumbnail_url','','viewer_url','','original_url','','exports',json('[]'),'verified',json({verified}),'engine_results',json({engine_results})),
+            json({designer_column}),ir FROM flying_machines WHERE id=COALESCE(?1,id) ORDER BY id"))?;
         let mut catalog = Catalog {
             designers: self.designers()?,
-            stats: crate::stats::stat_infos(),
+            stats: stats::stat_infos(),
             ..Catalog::default()
         };
         let designers: BTreeMap<_, _> = catalog.designers.iter().map(|d| (d.id, d)).collect();
-        let mut rows = statement.query([])?;
+        let mut rows = statement.query([id])?;
         while let Some(row) = rows.next()? {
             let mut machine: Machine = serde_json::from_str(&row.get::<_, String>(0)?)?;
+            let schematic = from_snapshot(row.get_ref(2)?.as_blob()?)
+                .with_context(|| format!("decode snapshot for machine {}", machine.id))?;
+            ensure!(
+                machine.block_count == machine.block_palette.iter().map(|entry| entry.count).sum::<u32>(),
+                "occupied block count differs from the palette for machine {}", machine.id
+            );
+            machine.block_count = counts::block_count(&machine.block_palette);
+            machine.entity_count = Some(counts::entity_count(&schematic));
             machine.direction_count = fmdb_core::direction_count(&machine.movement_modes);
             machine.movement_mode_count = fmdb_core::movement_mode_count(&machine.movement_modes);
             machine.minimal_push_limit = fmdb_core::minimal_push_limit(&machine.movement_modes);
@@ -521,11 +614,16 @@ impl Archive {
         } else {
             "0"
         };
+        let optimization = if self.schema_version >= 15 {
+            "optimization_json, optimized_ir"
+        } else {
+            "NULL, NULL"
+        };
         self.connection
             .query_row(
                 &format!(
                     "SELECT original_file, ir, isometric, viewer, metadata_json, source_path,
-                            pipeline_revision, max_ticks, {reimport_locked}
+                            pipeline_revision, max_ticks, {reimport_locked}, {optimization}
                      FROM flying_machines WHERE id=?1"
                 ),
                 [id],
@@ -540,6 +638,10 @@ impl Archive {
                         pipeline_revision: row.get(6)?,
                         max_ticks: row.get(7)?,
                         reimport_locked: row.get(8)?,
+                        optimization: row.get::<_, Option<String>>(9)?
+                            .map(|json| serde_json::from_str(&json)).transpose()
+                            .map_err(|error| rusqlite::Error::FromSqlConversionFailure(9, rusqlite::types::Type::Text, Box::new(error)))?,
+                        optimized_ir: row.get(10)?,
                     })
                 },
             )
@@ -661,6 +763,16 @@ fn store_designer_ids(tx: &Connection, metadata: &Metadata) -> Result<String> {
         }
     }
     Ok(serde_json::to_string(&ids)?)
+}
+
+fn store_optimized_publication(connection: &Connection, id: i64, publication: &Publication) -> Result<()> {
+    validate_thumbnail(&publication.isometric)?;
+    connection.execute(
+        "INSERT INTO optimized_publication(machine_id, stats_json, viewer, isometric) VALUES(?1,?2,?3,?4)
+         ON CONFLICT(machine_id) DO UPDATE SET stats_json=excluded.stats_json, viewer=excluded.viewer, isometric=excluded.isometric",
+        params![id, serde_json::to_string(&publication.stats)?, publication.viewer, publication.isometric],
+    )?;
+    Ok(())
 }
 
 pub fn validate_thumbnail(bytes: &[u8]) -> Result<()> {

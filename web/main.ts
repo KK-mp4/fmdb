@@ -1,6 +1,6 @@
 import init, { filter_ids } from './pkg/fmdb_web.js';
 import defaultAvatarUrl from './default-avatar.webp?no-inline';
-import { assumedMcjeVersions, type Designer, type Catalog, type Machine, type MovementMode, type TimelineEvent } from './types';
+import { assumedMcjeVersions, type Designer, type Catalog, type Machine, type MovementMode, type StartingStep, type TimelineEvent } from './types';
 import { compareMachineSpeed, smallestPinhole, speed, volume } from './metrics';
 import { renderReadme } from './about';
 import { openProblems } from './open-problems';
@@ -22,9 +22,9 @@ const designerProfiles = new Map<string, { designer: Designer; contributions: Ma
 let filteredIds: number[] = [], visibleIds: number[] = [];
 let sortMetric = 'date', sortDirection: 1 | -1 = -1;
 let filterQuery = '{}', customFilter = '{}', appliedQuery = '{}';
-let filterError = '', pageNumber = 0, viewerStatus = '';
+let filterError = '', viewerStatus = '';
 let disposePage: (() => void) | undefined;
-const pageSize = 24;
+const resultBatchSize = 24;
 const filterStorageKey = 'fmdb.catalog.filter';
 const sortStorageKey = 'fmdb.catalog.sort';
 const routeId = () => new URLSearchParams(location.search).get('id') ?? '';
@@ -42,6 +42,42 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text?
 }
 function button(text: string, action: () => void, className = '') {
   const node = el('button', className, text); node.type = 'button'; node.addEventListener('click', action); return node;
+}
+function appendOnScroll<T>(
+  container: HTMLElement, items: readonly T[], append: (batch: T[]) => void, key: string, restore: boolean,
+) {
+  let rendered = 0;
+  function appendBatch(size: number) {
+    const batch = items.slice(rendered, rendered + size);
+    append(batch);
+    rendered += batch.length;
+    history.replaceState({ ...history.state, listProgress: { key, count: rendered } }, '');
+  }
+
+  const progress = restore ? history.state?.listProgress : undefined;
+  appendBatch(progress?.key === key ? progress.count : resultBatchSize);
+  if (rendered === items.length) return;
+
+  const sentinel = el('div', 'scroll-sentinel');
+  sentinel.setAttribute('aria-hidden', 'true');
+  const observer = new IntersectionObserver(entries => {
+    if (!sentinel.isConnected || !entries.some(entry => entry.isIntersecting)) return;
+    appendBatch(resultBatchSize);
+    if (rendered === items.length) {
+      dispose();
+    } else {
+      // Check again if the new batch still leaves the sentinel near the viewport.
+      observer.unobserve(sentinel);
+      observer.observe(sentinel);
+    }
+  }, { rootMargin: '0px 0px 400px' });
+  function dispose() {
+    observer.disconnect();
+    sentinel.remove();
+  }
+  container.append(sentinel);
+  observer.observe(sentinel);
+  return dispose;
 }
 function link(text: string, url: string, className = '') {
   const node = el('a', className, text); node.href = url; return node;
@@ -120,18 +156,20 @@ const sortOptions: Record<string, SortOption> = {
   modes: { label: 'Movement mode count', key: machine => machine.movement_mode_count ?? machine.movement_modes.length },
 };
 
+function compareSortValues(a: number | null, b: number | null, direction: 1 | -1) {
+  if (a === b) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  return direction * (a - b);
+}
+
 function sortIds() {
   const option = sortOptions[sortMetric];
   if ('compare' in option) {
     return [...filteredIds].sort((a, b) => option.compare(machinesById.get(a)!, machinesById.get(b)!, sortDirection));
   }
   const entries = filteredIds.map(id => ({ id, value: option.key(machinesById.get(id)!) ?? null }));
-  entries.sort((a, b) => {
-    if (a.value === b.value) return 0;
-    if (a.value === null) return 1;
-    if (b.value === null) return -1;
-    return sortDirection * (a.value - b.value);
-  });
+  entries.sort((a, b) => compareSortValues(a.value, b.value, sortDirection));
   return entries.map(entry => entry.id);
 }
 
@@ -190,10 +228,12 @@ const presetRows: { name: string; options: FilterPreset[]; multiple?: boolean }[
     name: 'Categories',
     multiple: true,
     options: [
+      ['Fast', '{ movement_modes: { some: { speed: { gte: 3.333 } } } }'],
       ['Slimeless', '{ block_palette: { none: { block: { in: ["minecraft:slime_block", "minecraft:honey_block"] } } } }'],
       ['Push-only', '{ block_palette: { none: { block: { eq: "minecraft:sticky_piston" } } } }'],
       ['Slimeball-less', '{ block_palette: { none: { block: { in: ["minecraft:sticky_piston", "minecraft:slime_block"] } } } }'],
       ['No redstone blocks', '{ block_palette: { none: { block: { eq: "minecraft:redstone_block" } } } }'],
+      ['No entities', '{ entity_count: { eq: 0 } }'],
       ['Directonality ≠ movement modes', '{ movement_mode_count: { ne_field: "direction_count" } }', 'What?'],
       ['Sunlight transparent', `{
         assumed_mcje_version_support: { in: ["Beta 1.7+", "1.5+", "1.8+", "1.11+", "1.12+"] },
@@ -203,6 +243,7 @@ const presetRows: { name: string; options: FilterPreset[]; multiple?: boolean }[
         "minecraft:bedrock", "minecraft:orange_glazed_terracotta", "minecraft:cyan_glazed_terracotta",
         "minecraft:sand", "minecraft:sandstone", "minecraft:cyan_terracotta"
       ] } } } }`],
+      ['Minimal push limit ≤ 3', '{ minimal_push_limit: { lte: 3 } }'],
     ],
   },
 ];
@@ -295,12 +336,12 @@ function filterPanel() {
       applyCatalogFilter(input.value);
       visibleIds = sortIds();
       filterError = '';
-      pageNumber = 0;
       savePreference(filterStorageKey, { query: appliedQuery, presets: Array.from(activePresets, ([name, , id]) => id ?? name) });
     }
     catch (e) { filterError = String(e); }
     error.textContent = filterError; error.hidden = !filterError; input.setAttribute('aria-invalid', String(!!filterError));
-    renderGrid(); publish();
+    if (!filterError) renderGrid();
+    publish();
   }
   input.addEventListener('keydown', event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); apply(); } });
   const actions = el('div', 'actions');
@@ -346,6 +387,7 @@ function filterPanel() {
   help.append(el('p', 'muted', 'Combine fields with and, or, and not. Numbers: eq, ne, in, lt, lte, gt, gte. Text also supports contains and starts_with. Unknown values: is_null.'));
   help.append(el('p', 'muted', 'Use ne_field to match records where two number fields differ.'));
   help.append(el('p', 'muted', 'Designers, movement_modes, and block_palette accept some, none, and every. Transformation masks accept has_all and has_any. Ctrl+Enter applies your filter.'));
+  help.append(el('p', 'muted', 'Use speed within movement_modes to compare blocks per second at 20 TPS.'));
   panel.append(label, input, actions, presets, error, help); return panel;
 }
 
@@ -381,7 +423,6 @@ function resultsSection() {
 
   function applySort() {
     visibleIds = sortIds();
-    pageNumber = 0;
     savePreference(sortStorageKey, { metric: sortMetric, direction: sortDirection });
     renderGrid();
     publish();
@@ -396,23 +437,18 @@ function resultsSection() {
   return section;
 }
 
-function renderGrid() {
-  const section = document.querySelector('#results-content')!; section.replaceChildren();
+function renderGrid(restore = false) {
+  disposePage?.(); disposePage = undefined;
+  const section = document.getElementById('results-content')!; section.replaceChildren();
   const count = document.querySelector('#archive-status')!;
   count.textContent = machineCount(visibleIds.length);
   if (!visibleIds.length) { section.append(el('div', 'empty panel', catalog.machines.length ? 'No machines match this filter. Reset it or broaden its conditions.' : 'The archive is ready for its first machine.')); return; }
   const grid = el('div', 'machine-grid');
-  for (const id of visibleIds.slice(pageNumber * pageSize, (pageNumber + 1) * pageSize)) {
-    grid.append(machineCard(machinesById.get(id)!));
-  }
   section.append(grid);
-  const pages = Math.ceil(visibleIds.length / pageSize);
-  if (pages > 1) {
-    const pagination = el('nav', 'actions pagination'); pagination.setAttribute('aria-label', 'Catalog pages');
-    const previous = button('Previous', () => { pageNumber--; renderGrid(); }); previous.disabled = pageNumber === 0;
-    const next = button('Next', () => { pageNumber++; renderGrid(); }); next.disabled = pageNumber + 1 === pages;
-    pagination.append(previous, el('span', 'muted', `Page ${pageNumber + 1} of ${pages}`), next); section.append(pagination);
-  }
+  const key = JSON.stringify(['catalog', appliedQuery, sortMetric, sortDirection]);
+  disposePage = appendOnScroll(section, visibleIds, ids => {
+    for (const id of ids) grid.append(machineCard(machinesById.get(id)!));
+  }, key, restore);
 }
 function trophyList(machines: readonly Machine[], linkToMachine = false) {
   const list = el('ul', 'trophy-list');
@@ -505,11 +541,44 @@ function renderDesignerProfile(route: string) {
   section.append(el('h2', '', 'Contributions'));
   if (contributions.length) {
     const grid = el('div', 'machine-grid');
-    for (const machine of contributions) grid.append(machineCard(machine));
+    const newestFirst = [...contributions].sort((a, b) => compareSortValues(a.creation_date, b.creation_date, -1));
+    for (const machine of newestFirst) grid.append(machineCard(machine));
     section.append(grid);
   } else {
     section.append(el('p', 'empty panel', 'No credited machines yet.'));
   }
+  return section;
+}
+
+function startingSequences(sequences: StartingStep[][]) {
+  const section = el('section', 'starting-sequence');
+  const title = el('h2', 'eyebrow', 'Starting sequence');
+  title.id = 'starting-sequence-title';
+  section.setAttribute('aria-labelledby', title.id);
+  section.append(title);
+  const multiple = sequences.length > 1;
+  const origin = 'Coordinates (x, y, z) are relative to the schematic’s minimum occupied corner.';
+  section.append(el('p', 'muted small', multiple ? `Choose one sequence. ${origin}` : origin));
+  sequences.forEach((sequence, index) => {
+    if (multiple) section.append(el('h3', 'small', `Sequence ${index + 1}`));
+    const steps = el('ol', 'small');
+    for (const step of [...sequence].sort((a, b) => a.tick - b.tick)) {
+      const position = `(${step.pos.join(', ')})`;
+      let action: string;
+      if (step.action === 'update') {
+        action = `Update block at ${position}`;
+      } else if (step.action === 'activate') {
+        action = step.pulse ? `Pulse piston at ${position}` : `Update block at ${position}`;
+      } else if (step.duration === 0) {
+        action = `Zero-tick power pulse at ${position}`;
+      } else {
+        const unit = step.duration === 1 ? 'game tick' : 'game ticks';
+        action = `Power ${position} for ${step.duration} ${unit}`;
+      }
+      steps.append(el('li', '', `Tick ${step.tick} · ${action}`));
+    }
+    section.append(steps);
+  });
   return section;
 }
 
@@ -518,7 +587,8 @@ function statistics(machine: Machine) {
   const list = el('dl', 'stats');
   const buildCost = machine.build_cost == null ? 'Unavailable' : `${buildCostFormat.format(machine.build_cost)} points`;
   const stats: [string, string | number | null | undefined][] = [
-    ['Blocks', machine.block_count], ['Build cost', buildCost], ['Dimensions', dimensions(machine)],
+    ['Blocks', machine.block_count], ['Entities', machine.entity_count], ['Build cost', buildCost],
+    ['Dimensions', dimensions(machine)],
     ['Direction count', machine.direction_count],
     ['Movement mode count', machine.movement_mode_count ?? machine.movement_modes.length],
     ['Minimal push limit', machine.minimal_push_limit],
@@ -583,7 +653,7 @@ function exportsPanel(machine: Machine) {
   const choices = el('details', 'export-options'); choices.append(el('summary', '', 'Download machine'));
   if (machine.exports.length) {
     const formats = [...new Set(machine.exports.map(e => e.format))];
-    const table = el('table', 'export-matrix'); table.append(el('caption', 'muted small', 'Supported downloads'));
+    const table = el('table', 'export-matrix'); table.append(el('caption', 'muted small', machine.optimized ? 'Supported optimized downloads' : 'Supported downloads'));
     const head = el('thead'), header = el('tr');
     for (const label of ['Java version', ...formats.map(format => `.${format}`)]) {
       const cell = el('th', '', label); cell.scope = 'col'; header.append(cell);
@@ -608,7 +678,9 @@ function exportsPanel(machine: Machine) {
     table.append(body); choices.append(table);
     choices.append(el('p', 'muted small', 'File conversion targets. See Verification for simulated game versions.'));
   } else choices.append(el('p', 'muted', 'No lossless exports are available for this record.'));
-  section.append(choices, download('Download original file', machine.original_url, machine.original_filename, 'button')); return section;
+  section.append(choices, download('Download original file', machine.original_url, machine.catalog_filename, 'button'));
+  if (machine.starting_sequence?.length) section.append(startingSequences(machine.starting_sequence));
+  return section;
 }
 type TimelineEntry = { timestamp: number } & ({ machine: Machine } | { event: TimelineEvent });
 const timelineDay = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', timeZone: 'UTC' });
@@ -683,28 +755,31 @@ function renderTimeline() {
   entries.sort((a, b) => a.timestamp - b.timestamp);
 
   const years = el('div', 'timeline-years');
+  timeline.append(years);
   let currentYear: number | undefined;
   let list: HTMLOListElement | undefined;
-  for (const entry of entries) {
-    const date = new Date(entry.timestamp * 1000);
-    const year = date.getUTCFullYear();
-    if (!list || currentYear !== year) {
-      currentYear = year;
-      const group = el('section', 'timeline-year');
-      list = el('ol', 'timeline-entries');
-      group.append(el('h2', '', String(year)), list);
-      years.append(group);
+  const key = JSON.stringify(['timeline', appliedQuery]);
+  disposePage = appendOnScroll(timeline, entries, batch => {
+    for (const entry of batch) {
+      const date = new Date(entry.timestamp * 1000);
+      const year = date.getUTCFullYear();
+      if (!list || currentYear !== year) {
+        currentYear = year;
+        const group = el('section', 'timeline-year');
+        list = el('ol', 'timeline-entries');
+        group.append(el('h2', '', String(year)), list);
+        years.append(group);
+      }
+      const item = el('li', 'timeline-entry');
+      if ('machine' in entry) {
+        item.classList.add('timeline-machine-entry');
+        item.append(timelineDate(date), timelineMachine(entry.machine));
+      } else {
+        item.append(timelineDate(date, entry.event.date_precision), timelineEvent(entry.event));
+      }
+      list.append(item);
     }
-    const item = el('li', 'timeline-entry');
-    if ('machine' in entry) {
-      item.classList.add('timeline-machine-entry');
-      item.append(timelineDate(date), timelineMachine(entry.machine));
-    } else {
-      item.append(timelineDate(date, entry.event.date_precision), timelineEvent(entry.event));
-    }
-    list.append(item);
-  }
-  timeline.append(years);
+  }, key, true);
   return timeline;
 }
 
@@ -827,7 +902,7 @@ function render() {
     root.append(about);
   } else if (!route) {
     const hero = el('section', 'hero'); hero.append(el('h1', '', 'A collection in motion.'), el('p', 'muted', 'Explore flying machines with verified movement.'));
-    root.append(hero, filterPanel(), resultsSection()); renderGrid();
+    root.append(hero, filterPanel(), resultsSection()); renderGrid(true);
   } else {
     const machine = catalog.machines.find(m => String(m.id) === route);
     if (!machine) root.append(el('h1', '', 'Machine not found'), el('p', 'muted', 'This archive ID is unavailable.'));
@@ -836,11 +911,12 @@ function render() {
       const stage = el('div', 'preview-stage');
       const panel = el('div', 'schematic-viewer'); panel.id = 'schematic-viewer'; panel.setAttribute('aria-label', 'Schematic viewer');
       const focus = el('div', 'viewer-focus-region'); focus.setAttribute('aria-hidden', 'true');
-      const caption = el('p', 'viewer-caption glass'); caption.append(el('span', 'eyebrow', 'Normalized schematic'), el('span', 'muted small', 'Drag for a full orbit · scroll to zoom'));
+      const caption = el('p', 'viewer-caption glass'); caption.append(el('span', 'eyebrow', machine.optimized ? 'Optimized schematic' : 'Normalized schematic'), el('span', 'muted small', 'Drag for a full orbit · scroll to zoom'));
       stage.append(panel, focus, caption);
       const sidebar = el('div', 'detail-sidebar');
       const heading = el('section', 'detail-heading glass');
       heading.append(el('p', 'eyebrow detail-id', `FM / ${String(machine.id).padStart(4, '0')}`), el('h1', 'detail-title', machine.name));
+      if (machine.description?.trim()) heading.append(el('p', 'detail-description', machine.description));
       const downloads = exportsPanel(machine); downloads.classList.add('glass');
       const stats = statistics(machine); stats.classList.add('glass');
       sidebar.append(heading, stats, downloads); root.append(stage, sidebar);

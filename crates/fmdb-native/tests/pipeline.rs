@@ -102,6 +102,32 @@ fn self_returning_engine_has_a_nineteen_cell_opening_in_both_directions() -> Res
 }
 
 #[test]
+fn optimized_catalog_variant_replays_with_a_smaller_pinhole() -> Result<()> {
+    let root = fmdb_native::project_root().join("catalog");
+    let prepared = import::prepare(&catalog_source(1509), &root, 6000)?;
+    let optimization = prepared
+        .optimization
+        .context("missing optimization report")?;
+    let variant = optimization
+        .report
+        .variant
+        .context("missing optimized variant")?;
+    let snapshot = optimization.ir.context("missing optimized snapshot")?;
+    let schematic = nucleation::formats::snapshot::from_snapshot(&snapshot)?;
+    let blocks = schematic::extract(&schematic)?;
+    let engine: fmdb_native::engine::Engine = optimization.report.simulation_engine.parse()?;
+    let mode = &prepared.modes[0];
+    let trial =
+        engine.trial_starting_sequence(&blocks, &[], &variant.starting_sequence[0], 6000)?;
+    assert_eq!(trial.status, 1);
+    assert_eq!(trial.shift.components(), [mode.x, mode.y, mode.z]);
+    assert_eq!(Some(trial.period), mode.cycle_gt.as_u32());
+    assert_eq!(variant.pinhole_sizes, [trial.pinhole_size]);
+    assert!(Some(trial.pinhole_size) < mode.pinhole_size);
+    Ok(())
+}
+
+#[test]
 fn vertical_catalog_engines_start_from_independent_piston_pulses() -> Result<()> {
     for (id, name, period, count) in [
         (20, "cool_mann_vertical", 11, 5),
@@ -556,10 +582,14 @@ fn incremental_import_preserves_machine_data_and_tracks_sidecar_changes() -> Res
     assert_eq!(unchanged.hashes, vec![machine.original_sha256]);
     archive.prune_to(&unchanged.hashes)?;
 
-    std::fs::write(
-        &sidecar,
-        r#"{"designers":["updated.designer"],"creation_date":"2022-04-24T01:17:00Z","source_url":"https://example.com/engine"}"#,
-    )?;
+    let description = "\u{1f680}".repeat(140);
+    let mut metadata = serde_json::json!({
+        "designers": ["updated.designer"],
+        "creation_date": "2022-04-24T01:17:00Z",
+        "source_url": "https://example.com/engine",
+        "description": description,
+    });
+    std::fs::write(&sidecar, serde_json::to_vec(&metadata)?)?;
     let updated = import::import_directory(&mut archive, temp.path(), 6000)?;
     assert!(updated.failed.is_empty());
     assert_eq!((updated.imported, updated.metadata_updated), (0, 1));
@@ -581,8 +611,22 @@ fn incremental_import_preserves_machine_data_and_tracks_sidecar_changes() -> Res
         Some("https://example.com/engine")
     );
     assert_eq!(stored.movement_modes, machine.modes);
+    let stored_metadata: import::Metadata = serde_json::from_str(&archive.blobs(id)?.metadata)?;
+    assert_eq!(
+        stored_metadata.description.as_deref(),
+        Some(description.as_str())
+    );
 
     let before = archive.connection.total_changes();
+    metadata["description"] = serde_json::json!(format!("{description}x"));
+    std::fs::write(&sidecar, serde_json::to_vec(&metadata)?)?;
+    let oversized = import::import_directory(&mut archive, temp.path(), 6000)?;
+    assert_eq!(oversized.failed.len(), 1);
+    assert!(oversized.failed[0]
+        .error
+        .contains("description must be at most 140 characters"));
+    assert_eq!(archive.connection.total_changes(), before);
+
     std::fs::write(&sidecar, b"")?;
     let invalid = import::import_directory(&mut archive, temp.path(), 6000)?;
     assert_eq!(invalid.failed.len(), 1);
@@ -596,6 +640,8 @@ fn incremental_import_preserves_machine_data_and_tracks_sidecar_changes() -> Res
     assert!(stored.designers.is_empty());
     assert_eq!(stored.creation_date, None);
     assert_eq!(stored.source_url, None);
+    let stored_metadata: import::Metadata = serde_json::from_str(&archive.blobs(id)?.metadata)?;
+    assert_eq!(stored_metadata.description, None);
     Ok(())
 }
 

@@ -1,0 +1,20 @@
+{
+  "optimize": false,
+  "source_url": "https://www.reddit.com/r/redstone/s/MMRt2jvUye",
+  "creation_date": "2020-06-22 21:18:12+00:00",
+  "description": "Also known as monolithic engine -  - a flying machine with all external blocks moving at once",
+  "designers": [
+    {
+      "dc_username": "pwouik"
+    }
+  ],
+  "starting_sequence": [
+    [
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [7, 4, 3]
+      }
+    ]
+  ]
+}

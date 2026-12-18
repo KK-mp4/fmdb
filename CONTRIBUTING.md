@@ -15,7 +15,7 @@ pnpm assets
 ## Add a flying machine
 
 1. Put the `.schematic`, `.schem`, or `.litematic` file in `catalog/!queue/`. The importer moves it and its sidecar into `catalog/<version>/<directions>/` and assigns an `FM-` ID.
-2. Add a matching JSON sidecar such as `my-engine.json` for `my-engine.litematic`. Include known designer credits (for example, `"designers": [{"dc_username": "skyepk"}]`), the original `source_url`, and a `creation_date` with a timezone.
+2. Add a matching JSON sidecar such as `my-engine.json` for `my-engine.litematic`. Include known designer credits (for example, `"designers": [{"dc_username": "skyepk"}]`), the original `source_url`, and a `creation_date` with a timezone. Add an optional `description` string of up to 140 characters to display it on the machine page.
 3. If the machine needs a specific startup, set `starting_sequence` in the sidecar. Use one array of steps per trial. Each step uses an absolute game `tick`, an `action` of `update` or `power`, and a `pos` of `[x, y, z]` relative to the minimum occupied corner. For `power`, include `duration` in game ticks (`0` gives a zero-tick pulse). The machine must keep moving after the startup ends.
 4. Import and verify the catalog.
 
@@ -27,6 +27,12 @@ pnpm assets
 5. Commit the organized schematic, its sidecar if present, and `data/fmdb.sqlite3`. Push your branch and open a PR to `develop`. Include the Minecraft Java Edition version you tested and any special startup steps.
 
 Use `cargo run --locked -p fmdb-native -- sync catalog` after intentionally removing a source. If the generated database conflicts with `develop`, regenerate it from the current `develop` database with both sets of catalog changes. Use `--jobs 4` to limit CPU and memory use during import or verification.
+
+Import saves the fastest successful startup for each movement mode. An automatically discovered startup uses `{"tick":0,"action":"activate","pos":[x,y,z],"pulse":false}` for a block update or `"pulse":true` for the simulator's built-in piston pulse. The importer replays these starts while trying removals, stone and glass substitutions, and sideways piston rotations. Each trial gets up to one extra cycle beyond the original proof tick, capped by `--max-ticks`. The final variant replays with the full tick budget and retains every original movement vector and cycle period in the source orientation. Set `"optimize": false` in the sidecar to keep the original layout and its saved startup instructions. Manually measured and reimport-locked records follow their existing import rules.
+
+Run `fmdb analyze <source>` to inspect the startup and optimization results. Run `fmdb export <id> --optimized --mc-version 1.20.4 --format litematic --output optimized.litematic` to export the improved variant and print its rebased startup coordinates.
+
+The website shows and exports the optimized build when one is available. The **Download original file** link serves the submitted schematic. When import reports an optimized machine with multiple flight directions, download its optimized export and test stopping and turning during flight in Minecraft.
 
 ## Submit a Lean proof
 

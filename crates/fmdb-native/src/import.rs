@@ -1,5 +1,6 @@
 use crate::{
     archive::{pipeline_revision, Archive},
+    engine::Engine,
     prepare::prepare_machine,
     sha256,
 };
@@ -95,12 +96,18 @@ pub struct Metadata {
     pub designers: Vec<DesignerInput>,
     pub creation_date: Option<String>,
     pub source_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub simulation_engine: Option<String>,
     #[serde(
         default,
         deserialize_with = "crate::starting_sequence::deserialize_sequences",
         skip_serializing_if = "Vec::is_empty"
     )]
     pub starting_sequence: Vec<Vec<crate::starting_sequence::StartingStep>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optimize: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manual_stats: Option<ManualStats>,
 }
@@ -112,6 +119,18 @@ pub struct ManualStats {
 }
 
 impl Metadata {
+    pub(crate) fn optimization_enabled(&self) -> bool {
+        self.optimize.unwrap_or(true)
+    }
+
+    pub(crate) fn selected_engine(&self) -> Result<Option<Engine>> {
+        self.simulation_engine
+            .as_deref()
+            .map(str::parse)
+            .transpose()
+            .context("invalid simulation_engine")
+    }
+
     pub fn timestamp(&self) -> Result<Option<i64>> {
         self.creation_date.as_ref().map(|s| {
             let legacy=format_description!("[year]-[month]-[day] [hour]:[minute]:[second][offset_hour sign:mandatory]:[offset_minute]");
@@ -121,6 +140,14 @@ impl Metadata {
         }).transpose()
     }
     pub fn validate(&self) -> Result<()> {
+        const MAX_DESCRIPTION_LENGTH: usize = 140;
+        let selected_engine = self.selected_engine()?;
+        if let Some(description) = &self.description {
+            ensure!(
+                description.chars().count() <= MAX_DESCRIPTION_LENGTH,
+                "description must be at most {MAX_DESCRIPTION_LENGTH} characters"
+            );
+        }
         for steps in &self.starting_sequence {
             ensure!(
                 !steps.is_empty(),
@@ -129,6 +156,10 @@ impl Metadata {
             crate::starting_sequence::validate(steps)?;
         }
         if let Some(stats) = &self.manual_stats {
+            ensure!(
+                selected_engine.is_none(),
+                "manual stats cannot specify a simulation engine"
+            );
             ensure!(!stats.movement_modes.is_empty(), "manual stats require a movement mode");
             ensure!(
                 fmdb_core::movement_mode_count(&stats.movement_modes) == stats.movement_modes.len(),
@@ -281,7 +312,7 @@ pub struct ImportFailure {
 }
 
 enum ImportOutcome {
-    Imported,
+    Imported { optimized: bool },
     MetadataUpdated,
     Unchanged,
 }
@@ -297,6 +328,7 @@ struct SourceWork {
     cached: Option<crate::archive::ImportState>,
     current: bool,
     prepared: Option<Prepared>,
+    publication: Option<crate::optimized_publication::Publication>,
 }
 
 pub fn import_directory(
@@ -352,7 +384,7 @@ fn run_directory(
     }
     // Bound the number of fully prepared machines retained in memory.
     for batch in paths.chunks(rayon::current_num_threads().max(1)) {
-        let inputs: Vec<Result<SourceWork>> = batch
+        let inputs: Vec<Result<_>> = batch
             .iter()
             .map(|path| {
                 let original = read_schematic(path)?;
@@ -372,10 +404,21 @@ fn run_directory(
                             && record.metadata.manual_stats.is_none()
                             && metadata.manual_stats.is_none()
                             && record.metadata.starting_sequence == metadata.starting_sequence
+                            && record.metadata.simulation_engine == metadata.simulation_engine
+                            && record.metadata.optimization_enabled() == metadata.optimization_enabled()
                             && !crate::stats::stale(&record.engine_results)
                             && record.max_ticks == max_ticks)
                 });
-                Ok(SourceWork {
+                let existing_variant = if let Some(record) = cached.as_ref().filter(|record| {
+                    current && metadata.optimization_enabled() && record.needs_optimized_publication
+                }) {
+                    let blobs = archive.blobs(record.id)?;
+                    let machine = archive.machine(record.id)?;
+                    Some((blobs, machine))
+                } else {
+                    None
+                };
+                Ok((SourceWork {
                     path: path.clone(),
                     original,
                     hash,
@@ -384,13 +427,14 @@ fn run_directory(
                     cached,
                     current,
                     prepared: None,
-                })
+                    publication: None,
+                }, existing_variant))
             })
             .collect();
         let prepared: Vec<Result<SourceWork>> = inputs
             .into_par_iter()
             .map(|input| {
-                let mut work = input?;
+                let (mut work, existing_variant) = input?;
                 if !work.current {
                     let reusable = work
                         .cached
@@ -400,10 +444,12 @@ fn run_directory(
                                 && record.max_ticks == max_ticks
                                 && record.metadata.starting_sequence
                                     == work.metadata.starting_sequence
+                                && record.metadata.simulation_engine
+                                    == work.metadata.simulation_engine
                         })
                         .map(|record| record.engine_results.clone())
                         .unwrap_or_default();
-                    work.prepared = Some(prepare_machine(
+                    let prepared = prepare_machine(
                         work.cached
                             .as_ref()
                             .map(|record| Path::new(&record.original_filename))
@@ -414,6 +460,19 @@ fn run_directory(
                         work.metadata.clone(),
                         max_ticks,
                         &reusable,
+                    )?;
+                    work.publication = crate::optimized_publication::render_prepared(&prepared, max_ticks)?;
+                    work.prepared = Some(prepared);
+                } else if let Some((blobs, machine)) = existing_variant {
+                    let report = blobs.optimization.context("missing saved optimization report")?;
+                    let variant = report.variant.context("missing saved optimized variant")?;
+                    work.publication = Some(crate::optimized_publication::render(
+                        blobs.optimized_ir.as_deref().context("missing saved optimized snapshot")?,
+                        &variant,
+                        report.simulation_engine.parse()?,
+                        machine.assumed_mcje_version_support.context("missing machine version support")?,
+                        &machine.movement_modes,
+                        blobs.max_ticks,
                     )?);
                 }
                 Ok(work)
@@ -443,13 +502,26 @@ fn run_directory(
                         "unlock machine #{} before changing its manual stats",
                         existing.id
                     );
+                    ensure!(
+                        existing.metadata.simulation_engine == work.metadata.simulation_engine,
+                        "unlock machine #{} before changing its simulation engine",
+                        existing.id
+                    );
+                    ensure!(
+                        existing.metadata.optimization_enabled() == work.metadata.optimization_enabled(),
+                        "unlock machine #{} before changing its optimize flag",
+                        existing.id
+                    );
                     let changed = archive.update_metadata(
                         existing.id,
                         &existing.source_path,
                         &work.metadata,
                         &metadata_sha256,
                     )?;
-                    let outcome = if changed {
+                    let outcome = if let Some(publication) = &work.publication {
+                        archive.put_optimized_publication(existing.id, publication)?;
+                        ImportOutcome::Imported { optimized: true }
+                    } else if changed {
                         eprintln!("updated metadata #{}: {}", existing.id, path.display());
                         ImportOutcome::MetadataUpdated
                     } else {
@@ -475,16 +547,16 @@ fn run_directory(
                     max_ticks,
                     &revision,
                     Some(&metadata_sha256),
+                    work.publication.as_ref(),
                 )?;
-                Ok((hash, ImportOutcome::Imported, id))
+                Ok((
+                    hash,
+                    ImportOutcome::Imported { optimized: work.publication.is_some() },
+                    id,
+                ))
             })()
             .and_then(|(hash, outcome, id)| {
-                let machine = archive
-                    .catalog()?
-                    .machines
-                    .into_iter()
-                    .find(|m| m.id == id)
-                    .context("imported machine is missing")?;
+                let machine = archive.machine(id)?;
                 let destination = crate::organize::destination(directory, &machine)?;
                 let relocated = file_moves.relocate(
                     directory,
@@ -505,7 +577,7 @@ fn run_directory(
                         destination.display()
                     );
                 }
-                if matches!(outcome, ImportOutcome::Imported) {
+                if let ImportOutcome::Imported { optimized } = outcome {
                     eprintln!(
                         "imported #{id}: {} ({} blocks, {} movement modes, verified: {})",
                         destination.display(),
@@ -513,6 +585,12 @@ fn run_directory(
                         machine.movement_modes.len(),
                         crate::stats::summary(&machine.verified)
                     );
+                    if optimized && machine.direction_count > 1 {
+                        eprintln!(
+                            "optimized #{id} has {} flight directions. Download the optimized export and test stopping and turning during flight in Minecraft.",
+                            machine.direction_count
+                        );
+                    }
                 }
                 Ok((hash, outcome, relocated))
             });
@@ -526,7 +604,7 @@ fn run_directory(
                     seen.insert(hash.clone());
                     report.relocated += usize::from(relocated);
                     match outcome {
-                        ImportOutcome::Imported => report.imported += 1,
+                        ImportOutcome::Imported { .. } => report.imported += 1,
                         ImportOutcome::MetadataUpdated => report.metadata_updated += 1,
                         ImportOutcome::Unchanged => report.unchanged += 1,
                     }
@@ -652,7 +730,8 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
         );
         ensure!(
             [machine.size_x, machine.size_y, machine.size_z] == prepared.dimensions
-                && machine.block_count as usize == prepared.blocks.len(),
+                && machine.block_count == crate::counts::block_count(&prepared.palette)
+                && machine.entity_count == Some(crate::counts::entity_count(&prepared.schematic)),
             "size/count mismatch"
         );
         ensure!(
@@ -677,27 +756,42 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
             "intermediate snapshot mismatch for {}",
             path.display()
         );
+        let optimization = prepared.optimization.as_ref();
+        ensure!(
+            blobs.optimization.as_ref() == optimization.map(|result| &result.report),
+            "stored starting sequences or optimization statistics differ"
+        );
+        let optimized_ir = optimization.and_then(|result| result.ir.as_deref());
+        let optimized_matches = match (blobs.optimized_ir.as_deref(), optimized_ir) {
+            (Some(stored), Some(prepared)) => snapshots_match(stored, prepared)?,
+            (None, None) => true,
+            _ => false,
+        };
+        ensure!(optimized_matches, "optimized intermediate snapshot mismatch");
+        let publication = archive.optimized_publication(machine.id)?;
+        if let (Some(ir), Some(report)) = (optimized_ir, optimization.map(|result| &result.report)) {
+            let variant = report.variant.as_ref().context("missing optimized variant report")?;
+            let publication = publication.context("missing optimized publication; run sync")?;
+            let (stats, viewer) = crate::optimized_publication::prepare(
+                ir, variant, report.simulation_engine.parse()?, prepared.assumed_mcje_version_support,
+                &prepared.modes, blobs.max_ticks,
+            )?;
+            ensure!(stats == publication.stats && viewer == publication.viewer, "optimized publication differs from regenerated data");
+            crate::archive::validate_thumbnail(&publication.isometric)?;
+            if render {
+                verify_thumbnail(&publication.isometric, &viewer, variant.block_count)
+                    .context("verify optimized thumbnail")?;
+            }
+        } else {
+            ensure!(publication.is_none(), "unexpected optimized publication");
+        }
         ensure!(
             blobs.viewer == prepared.viewer,
             "viewer data mismatch for {}",
             path.display()
         );
         if render {
-            let regenerated =
-                crate::site::render_thumbnail(&prepared.viewer, prepared.blocks.len())?;
-            let old =
-                image::load_from_memory_with_format(&blobs.isometric, image::ImageFormat::WebP)?
-                    .to_rgba8();
-            let new = image::load_from_memory_with_format(&regenerated, image::ImageFormat::WebP)?
-                .to_rgba8();
-            let difference: f64 = old
-                .as_raw()
-                .iter()
-                .zip(new.as_raw())
-                .map(|(&a, &b)| f64::from(a.abs_diff(b)))
-                .sum::<f64>()
-                / old.as_raw().len() as f64;
-            ensure!(difference<=1.0,"thumbnail pixels differ from regenerated image (mean channel error {difference:.3})");
+            verify_thumbnail(&blobs.isometric, &prepared.viewer, prepared.blocks.len())?;
         }
     }
     ensure!(
@@ -709,6 +803,16 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
         .query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
     ensure!(integrity == "ok", "SQLite integrity check: {integrity}");
     println!("Verified {} archive records against sources", matched.len());
+    Ok(())
+}
+
+fn verify_thumbnail(stored: &[u8], viewer: &[u8], block_count: usize) -> Result<()> {
+    let regenerated = crate::site::render_thumbnail(viewer, block_count)?;
+    let old = image::load_from_memory_with_format(stored, image::ImageFormat::WebP)?.to_rgba8();
+    let new = image::load_from_memory_with_format(&regenerated, image::ImageFormat::WebP)?.to_rgba8();
+    let difference = old.as_raw().iter().zip(new.as_raw())
+        .map(|(&a, &b)| f64::from(a.abs_diff(b))).sum::<f64>() / old.as_raw().len() as f64;
+    ensure!(difference <= 1.0, "thumbnail pixels differ from regenerated image (mean channel error {difference:.3})");
     Ok(())
 }
 

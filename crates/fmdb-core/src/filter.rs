@@ -1,4 +1,4 @@
-use crate::Machine;
+use crate::{model::blocks_per_second, Machine};
 use anyhow::{anyhow, bail, ensure, Result};
 use graphql_parser::query::{parse_query, Definition, Selection, Value as GqlValue};
 use serde_json::Value;
@@ -14,6 +14,7 @@ enum Kind {
 #[derive(Debug, Clone, Copy)]
 enum FieldType {
     Integer,
+    Number,
     Cycle,
     Text,
     Mask,
@@ -93,12 +94,15 @@ impl MachineFilter {
 fn to_json(value: &GqlValue<'_, String>) -> Result<Value> {
     Ok(match value {
         GqlValue::Int(n) => serde_json::json!(n.as_i64().ok_or_else(|| anyhow!("integer out of range"))?),
+        GqlValue::Float(n) => Value::Number(
+            serde_json::Number::from_f64(*n).ok_or_else(|| anyhow!("number out of range"))?,
+        ),
         GqlValue::String(s) => Value::String(s.clone()),
         GqlValue::Boolean(b) => Value::Bool(*b),
         GqlValue::Null => Value::Null,
         GqlValue::List(xs) => Value::Array(xs.iter().map(to_json).collect::<Result<_>>()?),
         GqlValue::Object(xs) => Value::Object(xs.iter().map(|(k, v)| Ok((k.clone(), to_json(v)?))).collect::<Result<_>>()?),
-        _ => bail!("filters support integers, quoted strings, booleans, null, lists and objects; variables are not supported"),
+        _ => bail!("filters support numbers, quoted strings, booleans, null, lists and objects; variables are not supported"),
     })
 }
 
@@ -114,6 +118,7 @@ fn field_type(kind: Kind, field: &str) -> Result<FieldType> {
             | "size_y"
             | "size_z"
             | "block_count"
+            | "entity_count"
             | "direction_count"
             | "movement_mode_count"
             | "minimal_push_limit",
@@ -134,6 +139,7 @@ fn field_type(kind: Kind, field: &str) -> Result<FieldType> {
         | (Kind::Mode, "x" | "y" | "z" | "pinhole_size" | "minimal_push_limit")
         | (Kind::Palette, "count") => Integer,
         (Kind::Mode, "cycle_gt") => Cycle,
+        (Kind::Mode, "speed") => Number,
         (
             Kind::Designer,
             "dc_username" | "dc_user_id" | "dc_name" | "mc_uuid" | "mc_name" | "youtube_name"
@@ -198,6 +204,7 @@ fn compile(value: &Value, kind: Kind) -> Result<Expr> {
                 let scalar_valid = |v: &Value| match ty {
                     FieldType::Text => v.is_string(),
                     FieldType::Integer => v.as_i64().is_some(),
+                    FieldType::Number => v.is_number(),
                     FieldType::Cycle => v.as_i64().is_some() || v.as_str().is_some_and(|ticks| {
                         !ticks.is_empty() && ticks.bytes().all(|digit| digit.is_ascii_digit())
                     }),
@@ -253,6 +260,17 @@ fn compare_integers(a: &Value, b: &Value) -> Option<Ordering> {
     }
 }
 
+fn mode_speed(mode: &Value) -> Option<f64> {
+    let cycle = &mode["cycle_gt"];
+    let ticks = cycle.as_f64().or_else(|| cycle.as_str()?.parse().ok())?;
+    let displacement = [
+        mode["x"].as_f64()?,
+        mode["y"].as_f64()?,
+        mode["z"].as_f64()?,
+    ];
+    (ticks > 0.0).then(|| blocks_per_second(displacement, ticks))
+}
+
 fn evaluate(expr: &Expr, value: &Value) -> bool {
     match expr {
         Expr::And(xs) => xs.iter().all(|x| evaluate(x, value)),
@@ -269,13 +287,26 @@ fn evaluate(expr: &Expr, value: &Value) -> bool {
             }
         }
         Expr::Compare(field, comparisons) => {
+            let speed;
+            let actual = if field == "speed" {
+                speed = serde_json::json!(mode_speed(value));
+                &speed
+            } else {
+                &value[field]
+            };
+            let compare = |expected: &Value| {
+                if field == "speed" {
+                    actual.as_f64()?.partial_cmp(&expected.as_f64()?)
+                } else {
+                    compare_integers(actual, expected)
+                }
+            };
+            let equals = |expected: &Value| {
+                actual == expected
+                    || (matches!(field.as_str(), "cycle_gt" | "speed")
+                        && compare(expected) == Some(Ordering::Equal))
+            };
             comparisons.iter().all(|(op, operand)| {
-                let actual = &value[field];
-                let equals = |expected: &Value| {
-                    actual == expected
-                        || (field == "cycle_gt"
-                            && compare_integers(actual, expected) == Some(Ordering::Equal))
-                };
                 match op.as_str() {
                     "eq" => equals(operand),
                     "ne" => !equals(operand),
@@ -300,7 +331,7 @@ fn evaluate(expr: &Expr, value: &Value) -> bool {
                         .as_u64()
                         .zip(operand.as_u64())
                         .is_some_and(|(a, b)| a & b != 0),
-                    "lt" | "lte" | "gt" | "gte" => compare_integers(actual, operand)
+                    "lt" | "lte" | "gt" | "gte" => compare(operand)
                         .is_some_and(|order| match op.as_str() {
                             "lt" => order.is_lt(),
                             "lte" => order.is_le(),

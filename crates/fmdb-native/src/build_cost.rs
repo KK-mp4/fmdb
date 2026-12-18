@@ -11,11 +11,11 @@ const LOG: u64 = 2 * POINT;
 const PLANK: u64 = LOG / 4;
 const REDSTONE_DUST: u64 = 2 * POINT;
 const ORANGE_TERRACOTTA: u64 = 4 * POINT;
-const IRON_INGOT: u64 = 4 * POINT;
+const IRON_INGOT: u64 = 3 * POINT;
 const HONEY_BOTTLE: u64 = 4 * POINT;
-const SLIMEBALL: u64 = 5 * POINT;
-const NETHER_QUARTZ: u64 = 6 * POINT;
-const GLOWSTONE: u64 = 6 * POINT;
+const SLIMEBALL: u64 = 4 * POINT;
+const NETHER_QUARTZ: u64 = 5 * POINT;
+const GLOWSTONE: u64 = 5 * POINT;
 
 const PISTON: u64 = 4 * COBBLESTONE + 3 * PLANK + IRON_INGOT + REDSTONE_DUST;
 const STONE_PRESSURE_PLATE: u64 = 2 * STONE;
@@ -74,11 +74,14 @@ mod tests {
             ("iron_trapdoor", 9),
             ("cyan_glazed_terracotta", 24),
             ("orange_glazed_terracotta", 24),
-            ("detector_rail", 28),
-            ("observer", 96),
+            ("detector_rail", 22),
+            ("piston", 63),
+            ("redstone_lamp", 78),
+            ("observer", 90),
             ("piston_head", 0),
-            ("sticky_piston", 99),
-            ("slime_block", 270),
+            ("sticky_piston", 87),
+            ("slime_block", 216),
+            ("anvil", 558),
         ] {
             assert_eq!(block_cost(&format!("minecraft:{name}")), Some(sixths));
         }
@@ -92,7 +95,7 @@ mod tests {
             count: 2,
         }];
         schematic.add_entity(Entity::new("minecraft:minecart".into(), (0.5, 1., 0.5)));
-        assert_eq!(points(&palette, &schematic), Some(176. / 6.));
+        assert_eq!(points(&palette, &schematic), Some(134. / 6.));
 
         palette[0].block = "minecraft:obsidian".into();
         assert_eq!(points(&palette, &schematic), None);

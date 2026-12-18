@@ -1,14 +1,39 @@
 //! Engine-independent geometry and classification policy.
 pub use crate::engine::xcom::legacy_state;
-use crate::engine::Engine;
 pub use crate::engine::Trial;
+use crate::{engine::Engine, starting_sequence::StartingStep};
 use anyhow::{ensure, Context, Result};
 use fmdb_core::{
     transform::{direction, transform_block, transformations, Transform},
-    Block, MovementMode, Pos,
+    AssumedMcjeVersionSupport, Block, MovementMode, Pos,
 };
 use rayon::prelude::*;
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fmt,
+};
+
+#[derive(Debug)]
+struct NoMovingCycle {
+    engine: Engine,
+    errors: Vec<String>,
+}
+
+impl fmt::Display for NoMovingCycle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "no exact moving cycle preserves every original machine block ({})",
+            self.engine
+        )?;
+        if !self.errors.is_empty() {
+            write!(f, ": {}", self.errors.join("; "))?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for NoMovingCycle {}
 
 pub fn trial(blocks: &[Block], trigger: Pos, max_ticks: u32) -> Result<Trial> {
     trial_activation(blocks, trigger, max_ticks, false)
@@ -68,21 +93,58 @@ pub fn pinhole_size(blocks: &[Block], shift: Pos) -> Result<u32> {
 }
 
 pub fn classify(blocks: &[Block], max_ticks: u32) -> Result<Vec<MovementMode>> {
-    let engine = Engine::for_machine(
-        crate::schematic::assumed_mcje_version_support(blocks),
-        blocks,
-        false,
-    );
-    classify_world(engine, blocks, &[], max_ticks, &[])
+    let version = crate::schematic::assumed_mcje_version_support(blocks);
+    let engine = Engine::for_machine(version, blocks, false);
+    let (_, classification) = classify_machine(version, engine, None, blocks, &[], max_ticks, &[])?;
+    Ok(classification.modes)
 }
 
-pub(crate) fn classify_world(
+pub(crate) struct Classification {
+    pub modes: Vec<MovementMode>,
+    /// Fastest successful startup for each stored mode, in the same order.
+    pub starting_sequence: Vec<Vec<StartingStep>>,
+    pub startup_ticks: Vec<u32>,
+}
+
+pub(crate) fn classify_machine(
+    version: AssumedMcjeVersionSupport,
+    engine: Engine,
+    selected: Option<Engine>,
+    blocks: &[Block],
+    entities: &[nucleation::Entity],
+    max_ticks: u32,
+    starting_sequence: &[Vec<crate::starting_sequence::StartingStep>],
+) -> Result<(Engine, Classification)> {
+    let classify = |engine| classify_world(engine, blocks, entities, max_ticks, starting_sequence);
+    if let Some(selected) = selected {
+        if let Some(reason) = selected.skip_reason(version, engine) {
+            anyhow::bail!("cannot use {selected} as simulation_engine: {reason}");
+        }
+        return Ok((selected, classify(selected)?));
+    }
+    match classify(engine) {
+        Ok(modes) => Ok((engine, modes)),
+        Err(error)
+            if version == AssumedMcjeVersionSupport::V1_8
+                && engine == Engine::Upstream
+                && error.is::<NoMovingCycle>() =>
+        {
+            let fallback = Engine::Mc18CoreTnt;
+            let modes =
+                classify(fallback).with_context(|| format!("{error}; {fallback} retry failed"))?;
+            Ok((fallback, modes))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn classify_world(
     engine: Engine,
     blocks: &[Block],
     entities: &[nucleation::Entity],
     max_ticks: u32,
     starting_sequence: &[Vec<crate::starting_sequence::StartingStep>],
-) -> Result<Vec<MovementMode>> {
+) -> Result<Classification> {
     let activations = crate::starting_sequence::activations(blocks, starting_sequence, max_ticks)?;
     ensure!(
         !activations.is_empty(),
@@ -95,7 +157,7 @@ pub(crate) fn classify_world(
                transformed_entities: &[nucleation::Entity],
                transform: Transform,
                index: usize|
-     -> Result<(Vec<Trial>, Vec<String>)> {
+     -> Result<(Vec<(usize, Trial)>, Vec<String>)> {
         let results: Vec<_> = activations
             .par_iter()
             .map(|activation| {
@@ -113,9 +175,9 @@ pub(crate) fn classify_world(
             .collect();
         let mut moving = Vec::new();
         let mut errors = Vec::new();
-        for result in results {
+        for (activation, result) in results.into_iter().enumerate() {
             match result {
-                Ok(result) if result.status == 1 => moving.push(result),
+                Ok(result) if result.status == 1 => moving.push((activation, result)),
                 Ok(_) => {}
                 Err(error) => {
                     let message = format!("{error:#}");
@@ -141,25 +203,25 @@ pub(crate) fn classify_world(
     };
     // Decide admission first; other orientations cannot invent an imported mode.
     let (identity, errors) = run(blocks, entities, Transform::IDENTITY, 0)?;
-    ensure!(
-        !identity.is_empty(),
-        "no exact moving cycle preserves every original machine block ({engine}): {}",
-        errors.join("; ")
-    );
+    if identity.is_empty() {
+        return Err(NoMovingCycle { engine, errors }.into());
+    }
     let mut modes = BTreeMap::<_, MovementMode>::new();
-    for result in identity {
+    let mut fastest = BTreeMap::new();
+    for (activation, result) in identity {
         let shift = result.shift;
-        let mode = modes
-            .entry((shift.x, shift.y, shift.z, result.period))
-            .or_insert(MovementMode {
-                x: shift.x,
-                y: shift.y,
-                z: shift.z,
-                cycle_gt: result.period.into(),
-                transformation_mask: 1,
-                pinhole_size: None,
-                minimal_push_limit: Some(result.minimal_push_limit),
-            });
+        let key = (shift.x, shift.y, shift.z, result.period);
+        let best = fastest.entry(key).or_insert((result.ticks, activation));
+        *best = (*best).min((result.ticks, activation));
+        let mode = modes.entry(key).or_insert(MovementMode {
+            x: shift.x,
+            y: shift.y,
+            z: shift.z,
+            cycle_gt: result.period.into(),
+            transformation_mask: 1,
+            pinhole_size: None,
+            minimal_push_limit: Some(result.minimal_push_limit),
+        });
         mode.minimal_push_limit = mode.minimal_push_limit.max(Some(result.minimal_push_limit));
     }
     let transformed: Vec<Result<_>> = transformations()
@@ -191,7 +253,7 @@ pub(crate) fn classify_world(
         let Some((index, transform, trials)) = result? else {
             continue;
         };
-        for result in trials {
+        for (_, result) in trials {
             let shift = transform.inverse().apply(result.shift);
             if let Some(mode) = modes.get_mut(&(shift.x, shift.y, shift.z, result.period)) {
                 mode.transformation_mask |= 1_u64 << index;
@@ -201,7 +263,19 @@ pub(crate) fn classify_world(
     for mode in modes.values_mut() {
         mode.pinhole_size = Some(pinhole_size(blocks, Pos::new(mode.x, mode.y, mode.z))?);
     }
-    Ok(modes.into_values().collect())
+    Ok(Classification {
+        modes: modes.into_values().collect(),
+        startup_ticks: fastest.values().map(|(ticks, _)| *ticks).collect(),
+        starting_sequence: fastest
+            .into_values()
+            .map(|(_, index)| {
+                starting_sequence
+                    .get(index)
+                    .cloned()
+                    .unwrap_or_else(|| activations[index].automatic_sequence())
+            })
+            .collect(),
+    })
 }
 
 #[cfg(test)]

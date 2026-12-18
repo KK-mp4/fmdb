@@ -118,6 +118,7 @@ fn field_type(kind: Kind, field: &str) -> Result<FieldType> {
             | "size_y"
             | "size_z"
             | "block_count"
+            | "entity_count"
             | "direction_count"
             | "movement_mode_count"
             | "minimal_push_limit",

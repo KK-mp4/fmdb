@@ -233,6 +233,7 @@ const presetRows: { name: string; options: FilterPreset[]; multiple?: boolean }[
       ['Push-only', '{ block_palette: { none: { block: { eq: "minecraft:sticky_piston" } } } }'],
       ['Slimeball-less', '{ block_palette: { none: { block: { in: ["minecraft:sticky_piston", "minecraft:slime_block"] } } } }'],
       ['No redstone blocks', '{ block_palette: { none: { block: { eq: "minecraft:redstone_block" } } } }'],
+      ['No entities', '{ entity_count: { eq: 0 } }'],
       ['Directonality ≠ movement modes', '{ movement_mode_count: { ne_field: "direction_count" } }', 'What?'],
       ['Sunlight transparent', `{
         assumed_mcje_version_support: { in: ["Beta 1.7+", "1.5+", "1.8+", "1.11+", "1.12+"] },
@@ -586,7 +587,8 @@ function statistics(machine: Machine) {
   const list = el('dl', 'stats');
   const buildCost = machine.build_cost == null ? 'Unavailable' : `${buildCostFormat.format(machine.build_cost)} points`;
   const stats: [string, string | number | null | undefined][] = [
-    ['Blocks', machine.block_count], ['Build cost', buildCost], ['Dimensions', dimensions(machine)],
+    ['Blocks', machine.block_count], ['Entities', machine.entity_count], ['Build cost', buildCost],
+    ['Dimensions', dimensions(machine)],
     ['Direction count', machine.direction_count],
     ['Movement mode count', machine.movement_mode_count ?? machine.movement_modes.length],
     ['Minimal push limit', machine.minimal_push_limit],

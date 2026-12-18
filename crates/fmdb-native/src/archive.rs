@@ -1,6 +1,12 @@
-use crate::{import::{DesignerProfile, Metadata, Prepared}, optimized_publication::Publication};
+use crate::{
+    counts,
+    import::{DesignerProfile, Metadata, Prepared},
+    optimized_publication::Publication,
+    stats,
+};
 use anyhow::{ensure, Context, Result};
 use fmdb_core::{Catalog, Designer, Machine};
+use nucleation::formats::snapshot::from_snapshot;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::{collections::BTreeMap, path::Path};
 
@@ -140,6 +146,10 @@ pub fn pipeline_revision() -> String {
     // sidecar's optimize flag and generates missing publication assets separately.
     if revision == "b64721164d3171e2f8f5b415b36e4359a31efae35a058b862c28f3f38423d00c" {
         return "f2540621732707c13edce149b79b1a99436cbda2a5b89bcb9ba9c01ff2ca19de".into();
+    }
+    // Entity counts are projected from existing snapshots in the catalog.
+    if revision == "f18c42a9eae5599789cfa96821fb16732bb020dff6683fa7a397edb2bf413096" {
+        return "119f73bcc03c181ee73c71a22d9fff9154ddcdfed1423b0b8d8abb6d65def86e".into();
     }
     revision
 }
@@ -448,6 +458,17 @@ impl Archive {
     }
 
     pub fn catalog(&self) -> Result<Catalog> {
+        self.catalog_for(None)
+    }
+
+    pub(crate) fn machine(&self, id: i64) -> Result<Machine> {
+        self.catalog_for(Some(id))?
+            .machines
+            .pop()
+            .with_context(|| format!("unknown machine id {id}"))
+    }
+
+    fn catalog_for(&self, id: Option<i64>) -> Result<Catalog> {
         let version_support = if self.schema_version >= 2 {
             "assumed_mcje_version_support"
         } else {
@@ -470,17 +491,25 @@ impl Archive {
             'creation_date',creation_date,'source_url',source_url,'designers',json('[]'),
             'size_x',size_x,'size_y',size_y,'size_z',size_z,'block_count',block_count,
             'block_palette',json(block_palette),'movement_modes',json(movement_modes),
-            'thumbnail_url','','viewer_url','','original_url','','exports',json('[]'),'verified',json({verified}),'engine_results',json({engine_results})),json({designer_column})
-            FROM flying_machines ORDER BY id"))?;
+            'thumbnail_url','','viewer_url','','original_url','','exports',json('[]'),'verified',json({verified}),'engine_results',json({engine_results})),
+            json({designer_column}),ir FROM flying_machines WHERE id=COALESCE(?1,id) ORDER BY id"))?;
         let mut catalog = Catalog {
             designers: self.designers()?,
-            stats: crate::stats::stat_infos(),
+            stats: stats::stat_infos(),
             ..Catalog::default()
         };
         let designers: BTreeMap<_, _> = catalog.designers.iter().map(|d| (d.id, d)).collect();
-        let mut rows = statement.query([])?;
+        let mut rows = statement.query([id])?;
         while let Some(row) = rows.next()? {
             let mut machine: Machine = serde_json::from_str(&row.get::<_, String>(0)?)?;
+            let schematic = from_snapshot(row.get_ref(2)?.as_blob()?)
+                .with_context(|| format!("decode snapshot for machine {}", machine.id))?;
+            ensure!(
+                machine.block_count == machine.block_palette.iter().map(|entry| entry.count).sum::<u32>(),
+                "occupied block count differs from the palette for machine {}", machine.id
+            );
+            machine.block_count = counts::block_count(&machine.block_palette);
+            machine.entity_count = Some(counts::entity_count(&schematic));
             machine.direction_count = fmdb_core::direction_count(&machine.movement_modes);
             machine.movement_mode_count = fmdb_core::movement_mode_count(&machine.movement_modes);
             machine.minimal_push_limit = fmdb_core::minimal_push_limit(&machine.movement_modes);

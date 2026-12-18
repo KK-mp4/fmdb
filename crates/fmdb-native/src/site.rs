@@ -3,6 +3,7 @@ mod exports;
 use crate::{
     archive::{validate_thumbnail, Archive, OpenProblem, TimelineEvent},
     build_cost,
+    counts,
     starting_sequence::{deserialize_sequences, StartingStep},
     write_atomic,
 };
@@ -143,8 +144,8 @@ pub fn build(archive: &Archive, output: &Path) -> Result<()> {
             let publication = archive.optimized_publication(machine.id)?
                 .with_context(|| format!("missing optimized assets for machine {}; run sync", machine.id))?;
             [machine.size_x, machine.size_y, machine.size_z] = variant.dimensions;
-            machine.block_count = variant.block_count.try_into()?;
             machine.block_palette = publication.stats.palette;
+            machine.block_count = counts::block_count(&machine.block_palette);
             machine.movement_modes = publication.stats.modes;
             machine.direction_count = fmdb_core::direction_count(&machine.movement_modes);
             machine.movement_mode_count = fmdb_core::movement_mode_count(&machine.movement_modes);
@@ -166,13 +167,16 @@ pub fn build(archive: &Archive, output: &Path) -> Result<()> {
         validate_thumbnail(&isometric)?;
         machine.thumbnail_url = format!("{url}/thumbnail.webp");
         machine.viewer_url = format!("{url}/viewer.litematic");
-        write_atomic(&assets.join("thumbnail.webp"), &isometric)?;
-        write_atomic(&assets.join("viewer.litematic"), &viewer)?;
-        write_atomic(
+        exports::publish_file(&assets.join("thumbnail.webp"), &isometric)?;
+        exports::publish_file(&assets.join("viewer.litematic"), &viewer)?;
+        exports::publish_file(
             &folder.join(format!("original.{}", machine.original_format)),
             &blobs.original,
         )?;
         let schematic = from_snapshot(ir)?;
+        if optimized {
+            machine.entity_count = Some(counts::entity_count(&schematic));
+        }
         let build_cost = match variant {
             Some(variant) => variant.build_cost,
             None => build_cost::points(&machine.block_palette, &schematic),

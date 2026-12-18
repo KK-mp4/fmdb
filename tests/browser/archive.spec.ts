@@ -84,7 +84,7 @@ test('previews, stats, and exports use the active build and the original downloa
     expect((await request.get(`/files/${id}/optimized/viewer.litematic`)).status()).toBe(404);
   }
   await page.goto('/?id=1363');
-  await expect(page.locator('dt:text-is("Blocks") + dd')).toHaveText('583');
+  await expect(page.locator('dt:text-is("Blocks") + dd')).toHaveText('550');
   await expect(page.locator('.viewer-caption')).toContainText('Normalized schematic');
   await page.goto('/?id=1372');
   await expect(page.locator('dt:text-is("Blocks") + dd')).toHaveText('275');
@@ -94,6 +94,31 @@ test('previews, stats, and exports use the active build and the original downloa
   await page.waitForFunction(() => window.fmdbState?.ready);
   const ids = await page.evaluate(() => window.fmdbFilterIds!('{ id: { eq: 1371 }, block_count: { eq: 498 } }'));
   expect(ids).toEqual([1371]);
+});
+
+test('machine details exclude piston heads and the No entities category matches empty builds', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const empty = catalog.machines.find(machine => machine.id === 1166)!;
+  const withEntities = catalog.machines.find(machine => machine.id === 863)!;
+  expect(empty.block_count).toBe(13);
+  expect(empty.entity_count).toBe(0);
+  expect(withEntities.entity_count).toBe(1);
+
+  await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines: [empty, withEntities] } }));
+  await page.goto('/?id=1166');
+  await expect(page.locator('dt:text-is("Blocks") + dd')).toHaveText('13');
+  await expect(page.locator('dt:text-is("Entities") + dd')).toHaveText('0');
+  await page.goto(`/?id=${withEntities.id}`);
+  await expect(page.locator('dt:text-is("Entities") + dd')).toHaveText('1');
+
+  await page.goto('/');
+  await expect(page.locator('.machine-card')).toHaveCount(2);
+  const filter = page.getByRole('group', { name: 'Categories' }).getByRole('button', { name: 'No entities', exact: true });
+  await filter.click();
+  await expect(filter).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.machine-card .card-open')).toHaveAttribute('href', '/?id=1166');
+  await filter.click();
+  await expect(page.locator('.machine-card')).toHaveCount(2);
 });
 
 async function visibleGeometry(page: Page) {
@@ -415,7 +440,7 @@ test('the directionality mismatch preset finds different counts and the details 
   await page.locator('.machine-card .card-open').click();
 
   const stats = page.locator('.statistics .stats');
-  await expect(stats.locator('dt')).toHaveText(['Blocks', 'Build cost', 'Dimensions', 'Direction count', 'Movement mode count']);
+  await expect(stats.locator('dt')).toHaveText(['Blocks', 'Entities', 'Build cost', 'Dimensions', 'Direction count', 'Movement mode count']);
   await expect(stats.locator('dt:has-text("Build cost") + dd')).toHaveText('509.17 points');
   await expect(stats.locator('dt:has-text("Direction count") + dd')).toHaveText('1');
   await expect(stats.locator('dt:has-text("Movement mode count") + dd')).toHaveText('2');

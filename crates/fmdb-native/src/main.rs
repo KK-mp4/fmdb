@@ -255,7 +255,8 @@ fn run_command(cli: Cli) -> Result<()> {
                         serde_json::json!({
                             "path": file,
                             "accepted": true,
-                            "block_count": p.blocks.len(),
+                            "block_count": fmdb_native::counts::block_count(&p.palette),
+                            "entity_count": fmdb_native::counts::entity_count(&p.schematic),
                             "dimensions": p.dimensions,
                             "assumed_mcje_version_support": p.assumed_mcje_version_support,
                             "minimal_push_limit": fmdb_core::minimal_push_limit(&p.modes),

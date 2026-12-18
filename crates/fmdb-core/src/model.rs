@@ -247,6 +247,8 @@ pub struct Machine {
     pub size_z: u32,
     pub block_count: u32,
     #[serde(default)]
+    pub entity_count: Option<usize>,
+    #[serde(default)]
     pub minimal_push_limit: Option<u32>,
     pub block_palette: Vec<PaletteEntry>,
     pub movement_modes: Vec<MovementMode>,

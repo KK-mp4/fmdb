@@ -28,6 +28,7 @@ export interface Machine {
   assumed_mcje_version_support?: AssumedMcjeVersionSupport | null;
   starting_sequence?: StartingStep[][];
   designers: Designer[]; size_x: number; size_y: number; size_z: number; block_count: number;
+  entity_count?: number | null;
   build_cost?: number | null;
   block_palette: { block: string; count: number }[]; movement_modes: MovementMode[];
   direction_count: number; movement_mode_count: number;

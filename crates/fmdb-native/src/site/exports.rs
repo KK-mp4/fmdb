@@ -131,7 +131,7 @@ fn export_targets(
         })
 }
 
-fn publish_file(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(super) fn publish_file(path: &Path, bytes: &[u8]) -> Result<()> {
     match fs::read(path) {
         Ok(existing) if existing == bytes => return Ok(()),
         Ok(_) => {}

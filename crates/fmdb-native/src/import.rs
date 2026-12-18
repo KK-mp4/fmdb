@@ -413,8 +413,7 @@ fn run_directory(
                     current && metadata.optimization_enabled() && record.needs_optimized_publication
                 }) {
                     let blobs = archive.blobs(record.id)?;
-                    let machine = archive.catalog()?.machines.into_iter().find(|m| m.id == record.id)
-                        .context("missing machine for optimized publication")?;
+                    let machine = archive.machine(record.id)?;
                     Some((blobs, machine))
                 } else {
                     None
@@ -557,12 +556,7 @@ fn run_directory(
                 ))
             })()
             .and_then(|(hash, outcome, id)| {
-                let machine = archive
-                    .catalog()?
-                    .machines
-                    .into_iter()
-                    .find(|m| m.id == id)
-                    .context("imported machine is missing")?;
+                let machine = archive.machine(id)?;
                 let destination = crate::organize::destination(directory, &machine)?;
                 let relocated = file_moves.relocate(
                     directory,
@@ -736,7 +730,8 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
         );
         ensure!(
             [machine.size_x, machine.size_y, machine.size_z] == prepared.dimensions
-                && machine.block_count as usize == prepared.blocks.len(),
+                && machine.block_count == crate::counts::block_count(&prepared.palette)
+                && machine.entity_count == Some(crate::counts::entity_count(&prepared.schematic)),
             "size/count mismatch"
         );
         ensure!(

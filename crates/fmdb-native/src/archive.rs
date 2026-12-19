@@ -5,12 +5,12 @@ use crate::{
     stats,
 };
 use anyhow::{ensure, Context, Result};
-use fmdb_core::{Catalog, Designer, Machine};
+use fmdb_core::{mcje::{self, McjeVersionId}, Catalog, Designer, Machine, VersionChecks};
 use nucleation::formats::snapshot::from_snapshot;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::{collections::BTreeMap, path::Path};
 
-const SCHEMA_VERSION: i32 = 16;
+const SCHEMA_VERSION: i32 = 17;
 
 pub struct Archive {
     pub connection: Connection,
@@ -35,8 +35,8 @@ pub(crate) struct ImportState {
     pub original_filename: String,
     pub source_path: String,
     pub pipeline_revision: String,
-    /// What each engine measured when the machine was last imported (empty before schema 9).
-    pub engine_results: BTreeMap<String, fmdb_core::EngineResult>,
+    pub minimum_version: Option<McjeVersionId>,
+    pub version_checks: Option<VersionChecks>,
     pub max_ticks: u32,
     pub metadata: crate::import::Metadata,
     pub reimport_locked: bool,
@@ -63,6 +63,7 @@ pub fn pipeline_revision() -> String {
     let mut content = Vec::new();
     for bytes in [
         include_bytes!("schematic.rs").as_slice(),
+        crate::mcje::BLOCK_DATA.as_bytes(),
         include_bytes!("simulation.rs").as_slice(),
         include_bytes!("starting_sequence.rs").as_slice(),
         include_bytes!("engine/xcom.rs").as_slice(),
@@ -91,11 +92,7 @@ pub fn pipeline_revision() -> String {
         content.extend_from_slice(bytes);
     }
     // The selected Dryhb engine can supply admission, modes and transformation masks.
-    for engine in [
-        crate::engine::Engine::Mc18CoreTnt,
-        crate::engine::Engine::Mc112CoreTnt,
-        crate::engine::Engine::Mc263CoreTnt,
-    ] {
+    for engine in crate::engine::Engine::ALL {
         content.extend_from_slice(engine.revision().as_bytes());
     }
     content.extend_from_slice(
@@ -266,6 +263,27 @@ impl Archive {
         if version < 16 {
             tx.execute_batch(include_str!("../../../migrations/016_optimized_publication.sql"))?;
         }
+        if version < 17 {
+            tx.execute_batch(include_str!("../../../migrations/017_mcje_compatibility.sql"))?;
+        }
+        seed_mcje_registry(&tx)?;
+        if version < 17 {
+            for release in mcje::timeline_releases() {
+                tx.execute(
+                    "UPDATE flying_machines SET assumed_min_mcje_version_id=?1 WHERE assumed_mcje_version_support=?2",
+                    params![release.id.as_str(), format!("{}+", release.name)],
+                )?;
+            }
+            tx.execute(
+                "UPDATE flying_machines SET assumed_min_mcje_version_id=COALESCE((
+                    SELECT v.id FROM json_each(flying_machines.block_palette) AS palette
+                    JOIN mcje_functional_blocks AS b ON b.block_id=json_extract(palette.value,'$.block')
+                    JOIN mcje_versions AS v ON v.id=b.modeled_since_version_id
+                    WHERE v.on_timeline=1 ORDER BY v.release_order DESC LIMIT 1
+                ),?1) WHERE assumed_min_mcje_version_id IS NULL",
+                [McjeVersionId::BETA_1_5.as_str()],
+            )?;
+        }
         if version < SCHEMA_VERSION {
             tx.execute("UPDATE archive_meta SET value = ?1 WHERE key = 'schema_version'", [SCHEMA_VERSION.to_string()])?;
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -291,21 +309,28 @@ impl Archive {
         Ok(self
             .connection
             .query_row(
-                "SELECT id, source_path, pipeline_revision, COALESCE(engine_results, '{}'), max_ticks, original_filename, metadata_json, reimport_locked,
-                        optimized_ir IS NOT NULL AND NOT EXISTS (SELECT 1 FROM optimized_publication WHERE machine_id=flying_machines.id)
+                "SELECT id, source_path, pipeline_revision, max_ticks, original_filename, metadata_json, reimport_locked,
+                        optimized_ir IS NOT NULL AND NOT EXISTS (SELECT 1 FROM optimized_publication WHERE machine_id=flying_machines.id),
+                        assumed_min_mcje_version_id,
+                        (SELECT checks_json FROM machine_version_checks WHERE machine_id=flying_machines.id AND optimized=0)
                  FROM flying_machines WHERE original_sha256=?1",
                 [hash],
                 |row| {
                     Ok(ImportState {
                         id: row.get(0)?,
-                        original_filename: row.get(5)?,
+                        original_filename: row.get(4)?,
                         source_path: row.get(1)?,
                         pipeline_revision: row.get(2)?,
-                        engine_results: serde_json::from_str(&row.get::<_, String>(3)?).unwrap_or_default(),
-                        max_ticks: row.get(4)?,
-                        metadata: serde_json::from_str(&row.get::<_, String>(6)?).map_err(|error| rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(error)))?,
-                        reimport_locked: row.get(7)?,
-                        needs_optimized_publication: row.get(8)?,
+                        max_ticks: row.get(3)?,
+                        metadata: serde_json::from_str(&row.get::<_, String>(5)?).map_err(|error| rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(error)))?,
+                        reimport_locked: row.get(6)?,
+                        needs_optimized_publication: row.get(7)?,
+                        minimum_version: row.get::<_, Option<String>>(8)?.as_deref().and_then(McjeVersionId::parse),
+                        version_checks: row.get::<_, Option<String>>(9)?
+                            .map(|json| serde_json::from_str(&json).map_err(|error| {
+                                rusqlite::Error::FromSqlConversionFailure(9, rusqlite::types::Type::Text, Box::new(error))
+                            })).transpose()?,
+
                     })
                 },
             )
@@ -407,7 +432,7 @@ impl Archive {
         let tx = self.connection.savepoint()?;
         let changed = tx.execute("INSERT INTO flying_machines(name,original_filename,original_format,original_sha256,source_path,source_data_version,
             original_file,ir,isometric,viewer,designers,creation_date,source_url,block_palette,movement_modes,size_x,size_y,size_z,
-            block_count,metadata_json,pipeline_revision,max_ticks,assumed_mcje_version_support,metadata_sha256,
+            block_count,metadata_json,pipeline_revision,max_ticks,assumed_min_mcje_version_id,metadata_sha256,
             verified,engine_results,reimport_locked,optimization_json,optimized_ir)
             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,jsonb(?11),?12,?13,jsonb(?14),jsonb(?15),?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29)
             ON CONFLICT(original_sha256) DO UPDATE SET name=excluded.name,original_filename=excluded.original_filename,
@@ -416,7 +441,7 @@ impl Archive {
             creation_date=excluded.creation_date,source_url=excluded.source_url,block_palette=excluded.block_palette,
             movement_modes=excluded.movement_modes,size_x=excluded.size_x,size_y=excluded.size_y,size_z=excluded.size_z,
             block_count=excluded.block_count,metadata_json=excluded.metadata_json,pipeline_revision=excluded.pipeline_revision,max_ticks=excluded.max_ticks,
-            assumed_mcje_version_support=excluded.assumed_mcje_version_support,metadata_sha256=excluded.metadata_sha256,
+            assumed_min_mcje_version_id=excluded.assumed_min_mcje_version_id,metadata_sha256=excluded.metadata_sha256,
             verified=excluded.verified,engine_results=excluded.engine_results,reimport_locked=excluded.reimport_locked,
             optimization_json=excluded.optimization_json,optimized_ir=excluded.optimized_ir
             WHERE flying_machines.reimport_locked=0",
@@ -431,9 +456,13 @@ impl Archive {
             [&p.original_sha256],
             |r| r.get(0),
         )?;
+        store_version_checks(&tx, id, false, &p.version_checks)?;
         match publication {
             Some(publication) => store_optimized_publication(&tx, id, publication)?,
-            None => { tx.execute("DELETE FROM optimized_publication WHERE machine_id=?1", [id])?; }
+            None => {
+                tx.execute("DELETE FROM optimized_publication WHERE machine_id=?1", [id])?;
+                tx.execute("DELETE FROM machine_version_checks WHERE machine_id=?1 AND optimized=1", [id])?;
+            }
         }
         tx.commit()?;
         Ok(id)
@@ -453,8 +482,23 @@ impl Archive {
             |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)),
         ).optional()?;
         row.map(|(stats, viewer, isometric)| Ok(Publication {
-            stats: serde_json::from_str(&stats)?, viewer, isometric,
+            stats: serde_json::from_str(&stats)?,
+            checks: self.version_checks(id, true)?.unwrap_or_default(), viewer, isometric,
         })).transpose()
+    }
+
+    pub(crate) fn version_checks(&self, id: i64, optimized: bool) -> Result<Option<VersionChecks>> {
+        if self.schema_version < 17 {
+            return Ok(None);
+        }
+        self.connection.query_row(
+            "SELECT checks_json FROM machine_version_checks WHERE machine_id=?1 AND optimized=?2",
+            params![id, optimized], |row| row.get::<_, String>(0),
+        ).optional()?.map(|json| Ok(serde_json::from_str(&json)?)).transpose()
+    }
+
+    pub(crate) fn put_version_checks(&self, id: i64, optimized: bool, checks: &VersionChecks) -> Result<()> {
+        store_version_checks(&self.connection, id, optimized, checks)
     }
 
     pub fn catalog(&self) -> Result<Catalog> {
@@ -469,7 +513,9 @@ impl Archive {
     }
 
     fn catalog_for(&self, id: Option<i64>) -> Result<Catalog> {
-        let version_support = if self.schema_version >= 2 {
+        let version_support = if self.schema_version >= 17 {
+            "assumed_min_mcje_version_id"
+        } else if self.schema_version >= 2 {
             "assumed_mcje_version_support"
         } else {
             "NULL"
@@ -487,7 +533,7 @@ impl Archive {
         };
         let mut statement=self.connection.prepare(&format!("SELECT json_object('id',id,'name',name,'original_filename',original_filename,
             'original_format',original_format,'original_sha256',original_sha256,'source_data_version',source_data_version,
-            'assumed_mcje_version_support',{version_support},
+            'assumed_min_mcje_version_id',{version_support},
             'creation_date',creation_date,'source_url',source_url,'designers',json('[]'),
             'size_x',size_x,'size_y',size_y,'size_z',size_z,'block_count',block_count,
             'block_palette',json(block_palette),'movement_modes',json(movement_modes),
@@ -765,8 +811,42 @@ fn store_designer_ids(tx: &Connection, metadata: &Metadata) -> Result<String> {
     Ok(serde_json::to_string(&ids)?)
 }
 
+fn seed_mcje_registry(connection: &Connection) -> Result<()> {
+    let mut version = connection.prepare_cached(
+        "INSERT INTO mcje_versions VALUES(?1,?2,?3,?4,?5)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name, release_date=excluded.release_date,
+            release_order=excluded.release_order, on_timeline=excluded.on_timeline
+         WHERE name<>excluded.name OR release_date<>excluded.release_date
+            OR release_order<>excluded.release_order OR on_timeline<>excluded.on_timeline",
+    )?;
+    for release in mcje::releases() {
+        version.execute(params![release.id.as_str(), release.name, release.release_date,
+            release.release_order, release.id >= McjeVersionId::BETA_1_5])?;
+    }
+    let mut block = connection.prepare_cached(
+        "INSERT INTO mcje_functional_blocks VALUES(?1,?2,?3)
+         ON CONFLICT(block_id) DO UPDATE SET introduced_version_id=excluded.introduced_version_id,
+            modeled_since_version_id=excluded.modeled_since_version_id
+         WHERE introduced_version_id<>excluded.introduced_version_id OR modeled_since_version_id<>excluded.modeled_since_version_id",
+    )?;
+    for (name, history) in crate::mcje::block_history() {
+        block.execute(params![format!("minecraft:{name}"), history.introduced.as_str(), history.modeled_since.as_str()])?;
+    }
+    Ok(())
+}
+
+fn store_version_checks(connection: &Connection, id: i64, optimized: bool, checks: &VersionChecks) -> Result<()> {
+    connection.execute(
+        "INSERT INTO machine_version_checks VALUES(?1,?2,?3)
+         ON CONFLICT(machine_id,optimized) DO UPDATE SET checks_json=excluded.checks_json",
+        params![id, optimized, serde_json::to_string(checks)?],
+    )?;
+    Ok(())
+}
+
 fn store_optimized_publication(connection: &Connection, id: i64, publication: &Publication) -> Result<()> {
     validate_thumbnail(&publication.isometric)?;
+    store_version_checks(connection, id, true, &publication.checks)?;
     connection.execute(
         "INSERT INTO optimized_publication(machine_id, stats_json, viewer, isometric) VALUES(?1,?2,?3,?4)
          ON CONFLICT(machine_id) DO UPDATE SET stats_json=excluded.stats_json, viewer=excluded.viewer, isometric=excluded.isometric",

@@ -79,19 +79,10 @@ fn new_import_moves_source_and_sidecar_after_preparation_and_remains_stable() ->
     assert!(!source.exists());
     assert!(!source.with_extension("json").exists());
     assert_eq!(machine.original_filename, "intake.schematic");
-    for version in ["b1.7", "1.5", "1.8", "1.11", "1.12", "1.13", "1.15"] {
-        for direction in ["unidirectional", "bidirectional", "multidirectional"] {
-            assert!(temp.path().join(version).join(direction).is_dir());
-        }
-    }
-    // Empty directories are absent in a fresh Git checkout; an unchanged import
-    // must recreate the requested layout too.
-    fs::remove_dir(temp.path().join("1.15/multidirectional"))?;
     let changes = archive.connection.total_changes();
     let again = import::import_directory(&mut archive, temp.path(), 6000)?;
     assert_eq!((again.unchanged, again.relocated), (1, 0));
     assert_eq!(archive.connection.total_changes(), changes);
-    assert!(temp.path().join("1.15/multidirectional").is_dir());
     assert_eq!(archive.catalog()?.machines[0], machine);
     import::verify(&archive, temp.path(), false)?;
     Ok(())
@@ -107,11 +98,22 @@ fn reimport_lock_preserves_saved_results_and_checks_source_metadata() -> Result<
         "UPDATE flying_machines SET reimport_locked=1, pipeline_revision='previous' WHERE id=?1",
         [id],
     )?;
+    let before_machine = archive.catalog()?.machines.remove(0);
+    archive.connection.execute("DELETE FROM machine_version_checks WHERE machine_id=?1", [id])?;
     let before = archive.blobs(id)?;
 
     let report = import::import_directory(&mut archive, temp.path(), 1)?;
     assert!(report.failed.is_empty(), "{:?}", report.failed);
     assert_eq!((report.unchanged, report.relocated), (1, 1));
+    assert_eq!(archive.catalog()?.machines.remove(0), before_machine);
+    let checks: String = archive.connection.query_row(
+        "SELECT checks_json FROM machine_version_checks WHERE machine_id=?1 AND optimized=0",
+        [id], |row| row.get(0),
+    )?;
+    let checks: fmdb_core::VersionChecks = serde_json::from_str(&checks)?;
+    assert_eq!(checks.max_ticks, before.max_ticks);
+    assert!(checks.engines.contains_key("xcom-1.12.2"));
+    assert!(checks.engines.contains_key("dryhb-1.12.2"));
     let organized = archive.blobs(id)?;
     assert!(organized.reimport_locked);
     assert_eq!(organized.max_ticks, before.max_ticks);

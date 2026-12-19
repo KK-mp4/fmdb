@@ -1,0 +1,46 @@
+# Block ID (minecraft namespace), first release, optional modeled-behavior floor.
+# Block history: https://minecraft.wiki/w/Block
+activator_rail	1.5
+anvil	1.4.2
+barrier	1.8
+bedrock	c0.0.12a
+black_glazed_terracotta	1.12
+blue_glazed_terracotta	1.12
+brown_glazed_terracotta	1.12
+chipped_anvil	1.4.2
+cobblestone	c0.0.11a
+cyan_glazed_terracotta	1.12
+cyan_terracotta	1.6.1
+damaged_anvil	1.4.2
+detector_rail	b1.5
+glass	c0.0.19a
+gray_glazed_terracotta	1.12
+green_glazed_terracotta	1.12
+honey_block	1.15
+iron_trapdoor	1.8
+light_blue_glazed_terracotta	1.12
+light_gray_glazed_terracotta	1.12
+lime_glazed_terracotta	1.12
+magenta_glazed_terracotta	1.12
+note_block	b1.2	1.13
+oak_fence_gate	b1.8
+observer	1.11
+obsidian	c0.28
+orange_glazed_terracotta	1.12
+pink_glazed_terracotta	1.12
+piston	b1.7
+piston_head	b1.7
+powered_rail	b1.5
+purple_glazed_terracotta	1.12
+rail	inf-20100618
+red_glazed_terracotta	1.12
+redstone_block	1.5
+redstone_lamp	1.2.1
+sand	c0.0.14a
+sandstone	b1.2
+slime_block	1.8
+sticky_piston	b1.7
+stone	c0.0.11a
+tnt	c0.26-survival
+white_glazed_terracotta	1.12
+yellow_glazed_terracotta	1.12

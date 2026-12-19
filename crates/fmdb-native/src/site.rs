@@ -8,7 +8,7 @@ use crate::{
     write_atomic,
 };
 use anyhow::{ensure, Context, Result};
-use fmdb_core::{Catalog, Designer, Machine, StatInfo};
+use fmdb_core::{mcje::{self, McjeRelease}, Catalog, Designer, Machine, StatInfo, VersionChecks};
 use nucleation::formats::snapshot::from_snapshot;
 use std::{
     collections::BTreeSet,
@@ -26,6 +26,7 @@ struct SiteCatalog {
     open_problems: Vec<OpenProblem>,
     /// The model of every engine (`Engine::model`), for the Models page.
     models: Vec<serde_json::Value>,
+    mcje_versions: &'static [McjeRelease],
 }
 
 #[derive(serde::Serialize)]
@@ -35,6 +36,7 @@ struct SiteMachine {
     catalog_filename: String,
     build_cost: Option<f64>,
     optimized: bool,
+    version_checks: Option<VersionChecks>,
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -145,6 +147,8 @@ pub fn build(archive: &Archive, output: &Path) -> Result<()> {
                 .with_context(|| format!("missing optimized assets for machine {}; run sync", machine.id))?;
             [machine.size_x, machine.size_y, machine.size_z] = variant.dimensions;
             machine.block_palette = publication.stats.palette;
+            machine.assumed_mcje_version_support = publication.stats.assumed_min_mcje_version_id
+                .or(machine.assumed_mcje_version_support);
             machine.block_count = counts::block_count(&machine.block_palette);
             machine.movement_modes = publication.stats.modes;
             machine.direction_count = fmdb_core::direction_count(&machine.movement_modes);
@@ -184,11 +188,13 @@ pub fn build(archive: &Archive, output: &Path) -> Result<()> {
         machine.exports = export_cache
             .publish(&machine, ir, &schematic, &assets.join("exports"), &format!("{url}/exports"))
             .with_context(|| format!("publish exports for machine {}", machine.id))?;
+        let version_checks = archive.version_checks(machine.id, optimized)?;
         site_machines.push(SiteMachine {
             machine,
             catalog_filename,
             build_cost,
             optimized,
+            version_checks,
             description: metadata.description,
             starting_sequence,
         });
@@ -207,6 +213,7 @@ pub fn build(archive: &Archive, output: &Path) -> Result<()> {
         stats,
         timeline_events: archive.timeline_events()?,
         open_problems: archive.open_problems()?,
+        mcje_versions: mcje::timeline_releases(),
         models: crate::engine::Engine::ALL.into_iter().map(crate::engine::Engine::model).collect::<Result<_>>()?,
     };
     let catalog_json = serde_json::to_vec_pretty(&catalog)?;

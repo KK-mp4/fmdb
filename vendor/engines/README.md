@@ -18,12 +18,11 @@ The application uses `crates/fmdb-native/src/engine/mod.rs`: `Engine::ALL`,
 Every trial returns the same `Trial`. Engine-specific block mapping, native calls
 and output decoding are private wrappers in `engine/xcom.rs`, `dryhb18.rs`, `dryhb112.rs`,
 `dryhb115.rs` and `dryhb263.rs`. Classification, geometry, statistics, caching and the website do
-not need to understand upstream data structures. Assumed versions through 1.12
-use Xcom for admission and the 48-transformation mask; TNT, sand, anvils or entities
-select Dryhb 1.12.2 instead. Newer versions use Dryhb 26.3 for admission. Other applicable
-engines check the imported orientation (Dryhb 1.8.9 runs on assumed versions through 1.8,
-and Dryhb 1.15.2 runs on all supported versions). `trial_with_entities` also accepts supported
-schematic entities without discarding their motion or inventory.
+do not need to understand upstream data structures. Each `model.json` identifies its exact target
+release with `game_version_id`. Import checks the saved orientation in every simulator at or above
+the normalized build's assumed minimum release. The preferred simulator supplies the published modes
+and transformation masks when it finds movement, with a fallback to another successful simulator.
+`trial_with_entities` accepts supported schematic entities and preserves their motion and inventory.
 
 Import preparation and trial jobs share a Rayon pool (all logical CPUs by default;
 the CLI's `--jobs` overrides it). Database writes and file moves remain sequential.

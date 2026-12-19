@@ -100,6 +100,9 @@ fn engines_fit_the_catalog_block_limit() -> Result<()> {
         pos: Pos::new(32, 0, 0),
         ..blocks[1].clone()
     });
+    let check = stats::measure(Engine::Upstream, &blocks, 1)?;
+    assert!(check.modes.is_empty());
+    assert!(check.errors[0].contains("exceeding the simulator limit of 32768"));
     for engine in [Engine::Mc18CoreTnt, Engine::Mc112CoreTnt] {
         let error = engine.trial(&blocks, trigger, 1, false).unwrap_err();
         assert!(format!("{error:#}").contains("too many input blocks"));
@@ -209,11 +212,11 @@ fn landing_damage_is_ignored_without_suppressing_explosions() -> Result<()> {
 fn version_and_mechanics_choose_the_admission_engine() -> Result<()> {
     let blocks = sample()?;
     for version in [
-        Version::Beta1_7,
-        Version::V1_5,
-        Version::V1_8,
-        Version::V1_11,
-        Version::V1_12,
+        Version::parse("b1.7").unwrap(),
+        Version::parse("1.5").unwrap(),
+        Version::parse("1.8").unwrap(),
+        Version::parse("1.11").unwrap(),
+        Version::parse("1.12").unwrap(),
     ] {
         assert_eq!(
             Engine::for_machine(version, &blocks, false),
@@ -235,7 +238,7 @@ fn version_and_mechanics_choose_the_admission_engine() -> Result<()> {
             );
         }
     }
-    for version in [Version::V1_13, Version::V1_15] {
+    for version in [Version::parse("1.13").unwrap(), Version::parse("1.15").unwrap()] {
         for entities in [false, true] {
             assert_eq!(
                 Engine::for_machine(version, &blocks, entities),

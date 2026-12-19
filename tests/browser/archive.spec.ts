@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
-import type { AssumedMcjeVersionSupport, Designer, Catalog } from '../../web/types';
+import type { Designer, Catalog } from '../../web/types';
 import { expectProgrammerArtTextures, expectVanillaTweaksModels } from './resource-pack';
 import { expectMinecart } from './entities';
 
@@ -158,7 +158,7 @@ test('catalog, Rust filters, thumbnails, and versioned files load from static ho
   await page.goto('/?id=20');
   await expect(page.getByText('Pinhole size · 2 blocks', { exact: true })).toBeVisible();
   await expect(page.locator('dt:has-text("Minimal push limit") + dd')).toHaveText('4');
-  await expect(page.locator('dt:has-text("Assumed MCJE version support") + dd')).toHaveText('1.11+');
+  await expect(page.getByText("Assumed support from 1.11", { exact: true })).toBeVisible();
 });
 
 test('catalog scrolling appends batches and restores them when returning from a machine', async ({ page, request }) => {
@@ -309,7 +309,7 @@ test('filter presets use the normalized block palette', async ({ page, request }
   const machines = palettes.map((blocks, index) => ({
     ...catalog.machines[0],
     id: index + 1,
-    assumed_mcje_version_support: '1.12+',
+    assumed_min_mcje_version_id: '1.12',
     block_palette: blocks.map(block => ({ block: `minecraft:${block}`, count: 1 })),
   }));
   await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
@@ -331,9 +331,9 @@ test('filter presets use the normalized block palette', async ({ page, request }
 
 test('sunlight transparency only includes known version support through 1.12', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
-  const versions = ['Beta 1.7+', '1.5+', '1.8+', '1.11+', '1.12+', '1.13+', '1.15+', null];
+  const versions = ['b1.7', '1.5', '1.8', '1.11', '1.12', '1.13', '1.15', null];
   const machines = versions.map((version, index) => ({
-    ...catalog.machines[0], id: index + 1, assumed_mcje_version_support: version,
+    ...catalog.machines[0], id: index + 1, assumed_min_mcje_version_id: version,
     block_palette: [{ block: 'minecraft:glass', count: 1 }],
   }));
   await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
@@ -424,7 +424,7 @@ test('the directionality mismatch preset finds different counts and the details 
     movement_modes: [mode, { ...mode, cycle_gt: Number(mode.cycle_gt) + 2 }],
     creation_date: null,
     source_data_version: null,
-    assumed_mcje_version_support: null,
+    assumed_min_mcje_version_id: null,
     minimal_push_limit: null,
     designers: [],
   };
@@ -488,21 +488,66 @@ test('verification distinguishes skipped engines from failed checks', async ({ p
   await expect(row.getByText('Skipped', { exact: true })).toHaveCount(6);
 });
 
-test('assumed MCJE version presets include labels up to the selected version', async ({ page, request }) => {
+test('compatibility timeline shows per-release disagreement and untested releases', async ({ browser, page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
-  const versions: AssumedMcjeVersionSupport[] = ['Beta 1.7+', '1.5+', '1.8+', '1.11+', '1.12+', '1.13+', '1.15+'];
+  const machine = catalog.machines[0];
+  machine.assumed_min_mcje_version_id = '1.8';
+  machine.movement_modes = [{ x: 1, y: 0, z: 0, cycle_gt: 12, transformation_mask: 1 }];
+  const matching = { x: 1, y: 0, z: 0, cycle_gt: 12, minimal_push_limit: 2, pinhole_size: 1 };
+  machine.version_checks = {
+    max_ticks: 6000,
+    engines: {
+      'xcom-1.12.2': { status: 'completed', modes: [matching], errors: [] },
+      'dryhb-1.12.2': { status: 'completed', modes: [{ ...matching, cycle_gt: 14 }], errors: [] },
+      'dryhb-1.15.2': { status: 'completed', modes: [matching], errors: [] },
+      'dryhb-1.8.9': { status: 'completed', modes: [], errors: [] },
+    },
+  };
+  await page.route('**/catalog.json', route => route.fulfill({ json: catalog }));
+  await page.goto('/?id=' + machine.id);
+  const timeline = page.getByRole('region', { name: 'Minecraft Java Edition compatibility' });
+  const mixed = timeline.getByRole('button', { name: '1.12.2, Movement differed' });
+  await mixed.hover();
+  await expect(timeline.getByText('September 18, 2017')).toBeVisible();
+  await expect(timeline.getByText('Measured (1, 0, 0) in 14 gt')).toBeVisible();
+  await expect(timeline.getByText('Missing (1, 0, 0) in 12 gt')).toBeVisible();
+  await expect(timeline.getByRole('button', { name: '1.8.9, No moving cycle found' })).toBeVisible();
+  const matched = timeline.getByRole('button', { name: '1.15.2, Movement matched' });
+  await matched.focus();
+  await expect(timeline.getByText('1 of 1 checks completed · 6000 gt per trial')).toBeVisible();
+  await matched.press('Escape');
+  await expect(timeline.locator('.version-details')).toBeHidden();
+  const latest = catalog.mcje_versions.at(-1)!;
+  await timeline.getByRole('button', { name: latest.name + ', No conclusive check' }).click();
+  await expect(timeline.getByText('No bundled simulator targets this release.')).toBeVisible();
+
+  const touch = await browser.newContext({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  try {
+    const mobile = await touch.newPage();
+    await mobile.route('**/catalog.json', route => route.fulfill({ json: catalog }));
+    await mobile.goto(new URL('/?id=' + machine.id, page.url()).href);
+    await mobile.getByRole('button', { name: '1.12.2, Movement differed' }).tap();
+    await expect(mobile.getByText('Measured (1, 0, 0) in 14 gt')).toBeVisible();
+  } finally {
+    await touch.close();
+  }
+});
+
+test('MCJE release filter includes minima up to the selected release', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const versions = ['b1.7', '1.5', '1.8', '1.11', '1.12', '1.13', '1.15'];
   const machines = versions.map((version, i) => ({
     ...catalog.machines[0],
     id: i + 1,
-    assumed_mcje_version_support: version,
+    assumed_min_mcje_version_id: version,
   }));
   await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
   await page.goto('/');
-  const presets = page.getByRole('group', { name: 'MCJE version' });
-  await expect(presets.getByRole('button')).toHaveText(versions);
+  const preset = page.getByRole('combobox', { name: 'MCJE version' });
+  await expect(preset.locator('option')).toHaveCount(catalog.mcje_versions.length + 1);
   for (const [i, version] of versions.entries()) {
-    await presets.getByRole('button', { name: version, exact: true }).click();
-    await expect(presets.getByRole('button', { pressed: true })).toHaveText(version);
+    await preset.selectOption(version);
+    await expect(preset).toHaveValue(version);
     await expect(page.locator('.machine-card .eyebrow')).toHaveText(
       machines.slice(0, i + 1).map(machine => `FM / 000${machine.id}`),
     );
@@ -512,18 +557,18 @@ test('assumed MCJE version presets include labels up to the selected version', a
 test('presets stack in the editable GraphQL filter', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
   const fixtures = [
-    ['1.12+', 1, 'piston', 6, 3],
-    ['1.15+', 1, 'piston', 6, 3],
-    ['1.12+', 2, 'piston', 6, 3],
-    ['1.12+', 1, 'slime_block', 6, 2],
-    ['1.12+', 1, 'sticky_piston', 6, 3],
-    ['1.12+', 1, 'piston', 8, 3],
-    ['1.12+', 1, 'piston', 6, 4],
-    ['1.12+', 1, 'piston', 6, null],
+    ['1.12', 1, 'piston', 6, 3],
+    ['1.15', 1, 'piston', 6, 3],
+    ['1.12', 2, 'piston', 6, 3],
+    ['1.12', 1, 'slime_block', 6, 2],
+    ['1.12', 1, 'sticky_piston', 6, 3],
+    ['1.12', 1, 'piston', 8, 3],
+    ['1.12', 1, 'piston', 6, 4],
+    ['1.12', 1, 'piston', 6, null],
   ] as const;
   const machines = fixtures.map(([version, directions, block, count, pushLimit], index) => ({
     ...catalog.machines[0], id: index + 1, creation_date: null, block_count: count,
-    assumed_mcje_version_support: version, direction_count: directions, movement_mode_count: directions,
+    assumed_min_mcje_version_id: version, direction_count: directions, movement_mode_count: directions,
     block_palette: [{ block: `minecraft:${block}`, count }], minimal_push_limit: pushLimit,
   }));
   await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
@@ -540,14 +585,14 @@ test('presets stack in the editable GraphQL filter', async ({ page, request }) =
   const query = '{ block_count: { lte: 7 } }';
   await input.fill(query);
   await panel.getByRole('button', { name: 'Apply filter' }).click();
-  await panel.getByRole('button', { name: '1.12+', exact: true }).click();
+  await panel.getByRole('combobox', { name: 'MCJE version' }).selectOption('1.12');
   await panel.getByRole('button', { name: 'Unidirectional', exact: true }).click();
   await panel.getByRole('group', { name: 'Categories' })
     .getByRole('button', { name: 'Minimal push limit ≤ 3', exact: true }).click();
   await panel.getByRole('button', { name: 'Slimeless', exact: true }).click();
   await panel.getByRole('button', { name: 'Push-only', exact: true }).click();
   const combined = await input.inputValue();
-  for (const clause of [query, 'assumed_mcje_version_support', 'direction_count: { eq: 1 }', 'minimal_push_limit: { lte: 3 }', 'minecraft:slime_block', 'minecraft:sticky_piston']) {
+  for (const clause of [query, 'assumed_min_mcje_version_id', 'direction_count: { eq: 1 }', 'minimal_push_limit: { lte: 3 }', 'minecraft:slime_block', 'minecraft:sticky_piston']) {
     expect(combined).toContain(clause);
   }
   expect(await page.evaluate(query => window.fmdbFilterIds!(query), combined)).toEqual([1]);
@@ -563,7 +608,8 @@ test('presets stack in the editable GraphQL filter', async ({ page, request }) =
   await expectOrder([1, 4, 6]);
   await page.getByRole('link', { name: 'Timeline', exact: true }).click();
   await page.goBack();
-  await expect(panel.getByRole('button', { pressed: true })).toHaveText(['1.12+', 'Unidirectional', 'Push-only', 'Minimal push limit ≤ 3']);
+  await expect(panel.getByRole('combobox', { name: 'MCJE version' })).toHaveValue('1.12');
+  await expect(panel.getByRole('button', { pressed: true })).toHaveText(['Unidirectional', 'Push-only', 'Minimal push limit ≤ 3']);
   await expect(input).toHaveValue(edited);
   await expectOrder([1, 4, 6]);
 

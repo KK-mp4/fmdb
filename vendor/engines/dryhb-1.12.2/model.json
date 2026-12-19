@@ -1,7 +1,7 @@
 {
   "id": "dryhb-1.12.2",
   "name": "Core TNT, Minecraft 1.12.2",
-  "game_version": "1.12.2",
+  "game_version_id": "1.12.2",
   "summary": "A C transcription of the vanilla 1.12.2 server code: recursive neighbour updates, observers, scheduled ticks, double-buffered block events, tile-entity lists, pistons, rails, TNT, falling blocks and minecarts. Random values are taken as 0.",
   "properties": {
     "Rules": "Vanilla 1.12.2 server code, transcribed to C",

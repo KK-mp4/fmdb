@@ -1,11 +1,11 @@
 use crate::{
     archive::{pipeline_revision, Archive},
     engine::Engine,
-    prepare::prepare_machine,
+    prepare::{prepare_machine, ArchivedOptimization, PreparationCache},
     sha256,
 };
 use anyhow::{anyhow, ensure, Context, Result};
-use fmdb_core::{AssumedMcjeVersionSupport, Machine, MovementMode, TRANSFORMATION_BITS};
+use fmdb_core::{AssumedMcjeVersionSupport, Machine, MovementMode, VersionChecks, TRANSFORMATION_BITS};
 use nucleation::formats::snapshot::{from_snapshot, to_snapshot};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -160,6 +160,8 @@ impl Metadata {
                 selected_engine.is_none(),
                 "manual stats cannot specify a simulation engine"
             );
+            ensure!(stats.assumed_mcje_version_support >= AssumedMcjeVersionSupport::BETA_1_5,
+                "manual stats require a Java Edition release from Beta 1.5 onward");
             ensure!(!stats.movement_modes.is_empty(), "manual stats require a movement mode");
             ensure!(
                 fmdb_core::movement_mode_count(&stats.movement_modes) == stats.movement_modes.len(),
@@ -280,7 +282,7 @@ pub fn prepare(path: &Path, root: &Path, max_ticks: u32) -> Result<Prepared> {
         hash,
         Sidecar::read(path)?.parse()?,
         max_ticks,
-        &Default::default(),
+        PreparationCache::default(),
     )
 }
 
@@ -329,6 +331,7 @@ struct SourceWork {
     current: bool,
     prepared: Option<Prepared>,
     publication: Option<crate::optimized_publication::Publication>,
+    locked_checks: Vec<(bool, VersionChecks)>,
 }
 
 pub fn import_directory(
@@ -406,7 +409,9 @@ fn run_directory(
                             && record.metadata.starting_sequence == metadata.starting_sequence
                             && record.metadata.simulation_engine == metadata.simulation_engine
                             && record.metadata.optimization_enabled() == metadata.optimization_enabled()
-                            && !crate::stats::stale(&record.engine_results)
+                            && record.minimum_version.zip(record.version_checks.as_ref()).is_some_and(|(version, checks)| {
+                                checks.max_ticks == max_ticks && crate::stats::checks_current(version, checks)
+                            })
                             && record.max_ticks == max_ticks)
                 });
                 let existing_variant = if let Some(record) = cached.as_ref().filter(|record| {
@@ -418,6 +423,37 @@ fn run_directory(
                 } else {
                     None
                 };
+                let locked = cached.as_ref().filter(|record| record.reimport_locked).map(|record| {
+                    Ok::<_, anyhow::Error>((
+                        archive.blobs(record.id)?,
+                        archive.version_checks(record.id, true)?,
+                    ))
+                }).transpose()?;
+                // The v16 optimizer and pinned physics integrations are the same after this
+                // migration. Reuse its search result if preparation confirms the exact source
+                // snapshot, primary engine, movement proof and startup sequences.
+                const V16_PIPELINE: &str = "119f73bcc03c181ee73c71a22d9fff9154ddcdfed1423b0b8d8abb6d65def86e";
+                let previous = cached.as_ref().filter(|record| {
+                    !current
+                        && record.version_checks.is_none()
+                        && record.pipeline_revision == V16_PIPELINE
+                        && record.max_ticks == max_ticks
+                        && record.metadata.starting_sequence == metadata.starting_sequence
+                        && record.metadata.simulation_engine == metadata.simulation_engine
+                        && record.metadata.optimization_enabled() == metadata.optimization_enabled()
+                }).map(|record| -> Result<_> {
+                    let blobs = archive.blobs(record.id)?;
+                    let modes = archive.machine(record.id)?.movement_modes;
+                    let publication = archive.optimized_publication(record.id)?;
+                    Ok(blobs.optimization.map(|report| ArchivedOptimization {
+                        original_ir: blobs.ir,
+                        original_viewer: blobs.viewer,
+                        original_thumbnail: blobs.isometric,
+                        publication,
+                        modes,
+                        optimization: crate::optimization::Optimization { report, ir: blobs.optimized_ir },
+                    }))
+                }).transpose()?.flatten();
                 Ok((SourceWork {
                     path: path.clone(),
                     original,
@@ -428,13 +464,14 @@ fn run_directory(
                     current,
                     prepared: None,
                     publication: None,
-                }, existing_variant))
+                    locked_checks: Vec::new(),
+                }, existing_variant, locked, previous))
             })
             .collect();
         let prepared: Vec<Result<SourceWork>> = inputs
             .into_par_iter()
             .map(|input| {
-                let (mut work, existing_variant) = input?;
+                let (mut work, existing_variant, locked, previous) = input?;
                 if !work.current {
                     let reusable = work
                         .cached
@@ -447,8 +484,7 @@ fn run_directory(
                                 && record.metadata.simulation_engine
                                     == work.metadata.simulation_engine
                         })
-                        .map(|record| record.engine_results.clone())
-                        .unwrap_or_default();
+                        .and_then(|record| record.version_checks.as_ref());
                     let prepared = prepare_machine(
                         work.cached
                             .as_ref()
@@ -459,7 +495,7 @@ fn run_directory(
                         work.hash.clone(),
                         work.metadata.clone(),
                         max_ticks,
-                        &reusable,
+                        PreparationCache { checks: reusable, archived_optimization: previous },
                     )?;
                     work.publication = crate::optimized_publication::render_prepared(&prepared, max_ticks)?;
                     work.prepared = Some(prepared);
@@ -470,10 +506,17 @@ fn run_directory(
                         blobs.optimized_ir.as_deref().context("missing saved optimized snapshot")?,
                         &variant,
                         report.simulation_engine.parse()?,
-                        machine.assumed_mcje_version_support.context("missing machine version support")?,
                         &machine.movement_modes,
                         blobs.max_ticks,
                     )?);
+                }
+                if let Some((blobs, optimized_cache)) = locked {
+                    let record = work.cached.as_ref().unwrap();
+                    work.locked_checks = check_locked_builds(
+                        &blobs, record.minimum_version, &record.metadata,
+                        record.version_checks.as_ref(), optimized_cache.as_ref(),
+                        work.publication.is_none(),
+                    )?;
                 }
                 Ok(work)
             })
@@ -518,6 +561,9 @@ fn run_directory(
                         &work.metadata,
                         &metadata_sha256,
                     )?;
+                    for (optimized, checks) in &work.locked_checks {
+                        archive.put_version_checks(existing.id, *optimized, checks)?;
+                    }
                     let outcome = if let Some(publication) = &work.publication {
                         archive.put_optimized_publication(existing.id, publication)?;
                         ImportOutcome::Imported { optimized: true }
@@ -531,11 +577,10 @@ fn run_directory(
                 }
 
                 let prepared = work.prepared.context("missing prepared machine")?;
-                let thumbnail = match work.cached {
-                    Some(record) => {
-                        archive.cached_thumbnail(record.id, &revision, &prepared.viewer)?
-                    }
-                    None => None,
+                let thumbnail = match (&prepared.archived_thumbnail, work.cached) {
+                    (Some(thumbnail), _) => Some(thumbnail.clone()),
+                    (None, Some(record)) => archive.cached_thumbnail(record.id, &revision, &prepared.viewer)?,
+                    (None, None) => None,
                 };
                 let thumbnail = match thumbnail {
                     Some(bytes) => bytes,
@@ -628,7 +673,39 @@ fn run_directory(
     Ok(PendingImport { report, moves })
 }
 
-fn snapshots_match(stored: &[u8], prepared: &[u8]) -> Result<bool> {
+fn check_locked_builds(
+    blobs: &crate::archive::Blobs,
+    original_minimum: Option<AssumedMcjeVersionSupport>,
+    metadata: &Metadata,
+    original_cache: Option<&VersionChecks>,
+    optimized_cache: Option<&VersionChecks>,
+    include_optimized: bool,
+) -> Result<Vec<(bool, VersionChecks)>> {
+    let mut refreshed = Vec::new();
+    let report = blobs.optimization.as_ref();
+    let mut check = |optimized, ir: &[u8], minimum: Option<AssumedMcjeVersionSupport>,
+                     starts: &[Vec<crate::starting_sequence::StartingStep>], cache: Option<&VersionChecks>| -> Result<()> {
+        let schematic = from_snapshot(ir).context("decode saved compatibility build")?;
+        let blocks = crate::schematic::extract_archive(&schematic)?;
+        let version = minimum.unwrap_or_else(|| crate::schematic::assumed_mcje_version_support(&blocks));
+        if cache.is_some_and(|checks| checks.max_ticks == blobs.max_ticks && crate::stats::checks_current(version, checks)) {
+            return Ok(());
+        }
+        let entities = crate::entities::extract(&schematic)?;
+        refreshed.push((optimized, crate::stats::version_checks(version, &blocks, &entities,
+            blobs.max_ticks, starts, cache)));
+        Ok(())
+    };
+    check(false, &blobs.ir, original_minimum, &metadata.starting_sequence, original_cache)?;
+    if include_optimized && metadata.optimization_enabled() {
+        if let Some((ir, variant)) = blobs.optimized_ir.as_deref().zip(report.and_then(|r| r.variant.as_ref())) {
+            check(true, ir, None, &variant.starting_sequence, optimized_cache)?;
+        }
+    }
+    Ok(refreshed)
+}
+
+pub(crate) fn snapshots_match(stored: &[u8], prepared: &[u8]) -> Result<bool> {
     if stored == prepared {
         return Ok(true);
     }
@@ -695,6 +772,12 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
             );
         }
         if blobs.reimport_locked {
+            let original_checks = archive.version_checks(machine.id, false)?;
+            let optimized_checks = archive.version_checks(machine.id, true)?;
+            ensure!(check_locked_builds(
+                &blobs, machine.assumed_mcje_version_support, &metadata,
+                original_checks.as_ref(), optimized_checks.as_ref(), true,
+            )?.is_empty(), "locked compatibility checks are stale for {}; run sync", machine.id);
             continue;
         }
         ensure!(
@@ -715,7 +798,7 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
             hash,
             metadata,
             blobs.max_ticks,
-            &Default::default(),
+            PreparationCache::default(),
         )
         .with_context(|| format!("verify {}", path.display()))?;
         ensure!(
@@ -761,6 +844,8 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
             blobs.optimization.as_ref() == optimization.map(|result| &result.report),
             "stored starting sequences or optimization statistics differ"
         );
+        ensure!(archive.version_checks(machine.id, false)?.as_ref() == Some(&prepared.version_checks),
+            "stored compatibility checks differ from regenerated data");
         let optimized_ir = optimization.and_then(|result| result.ir.as_deref());
         let optimized_matches = match (blobs.optimized_ir.as_deref(), optimized_ir) {
             (Some(stored), Some(prepared)) => snapshots_match(stored, prepared)?,
@@ -772,11 +857,11 @@ pub fn verify(archive: &Archive, directory: &Path, render: bool) -> Result<()> {
         if let (Some(ir), Some(report)) = (optimized_ir, optimization.map(|result| &result.report)) {
             let variant = report.variant.as_ref().context("missing optimized variant report")?;
             let publication = publication.context("missing optimized publication; run sync")?;
-            let (stats, viewer) = crate::optimized_publication::prepare(
-                ir, variant, report.simulation_engine.parse()?, prepared.assumed_mcje_version_support,
-                &prepared.modes, blobs.max_ticks,
+            let (stats, checks, viewer) = crate::optimized_publication::prepare(
+                ir, variant, report.simulation_engine.parse()?, &prepared.modes, blobs.max_ticks,
             )?;
-            ensure!(stats == publication.stats && viewer == publication.viewer, "optimized publication differs from regenerated data");
+            ensure!(stats == publication.stats && checks == publication.checks && viewer == publication.viewer,
+                "optimized publication differs from regenerated data");
             crate::archive::validate_thumbnail(&publication.isometric)?;
             if render {
                 verify_thumbnail(&publication.isometric, &viewer, variant.block_count)

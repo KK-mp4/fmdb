@@ -5,7 +5,7 @@ use crate::{engine::Engine, starting_sequence::StartingStep};
 use anyhow::{ensure, Context, Result};
 use fmdb_core::{
     transform::{direction, transform_block, transformations, Transform},
-    AssumedMcjeVersionSupport, Block, MovementMode, Pos,
+    AssumedMcjeVersionSupport, Block, MovementMode, Pos, VersionChecks,
 };
 use rayon::prelude::*;
 use std::{
@@ -108,34 +108,61 @@ pub(crate) struct Classification {
 
 pub(crate) fn classify_machine(
     version: AssumedMcjeVersionSupport,
-    engine: Engine,
+    preferred: Engine,
     selected: Option<Engine>,
     blocks: &[Block],
     entities: &[nucleation::Entity],
     max_ticks: u32,
-    starting_sequence: &[Vec<crate::starting_sequence::StartingStep>],
+    starting_sequence: &[Vec<StartingStep>],
 ) -> Result<(Engine, Classification)> {
-    let classify = |engine| classify_world(engine, blocks, entities, max_ticks, starting_sequence);
-    if let Some(selected) = selected {
-        if let Some(reason) = selected.skip_reason(version, engine) {
-            anyhow::bail!("cannot use {selected} as simulation_engine: {reason}");
+    let checks = crate::stats::version_checks(version, blocks, entities, max_ticks, starting_sequence, None);
+    classify_with_checks(preferred, selected, blocks, entities, starting_sequence, &checks)
+}
+
+pub(crate) fn classify_with_checks(
+    preferred: Engine,
+    selected: Option<Engine>,
+    blocks: &[Block],
+    entities: &[nucleation::Entity],
+    starting_sequence: &[Vec<StartingStep>],
+    checks: &VersionChecks,
+) -> Result<(Engine, Classification)> {
+    let classify = |engine| classify_world(engine, blocks, entities, checks.max_ticks, starting_sequence);
+    let proves_movement = |engine: Engine| checks.engines.get(engine.id()).is_some_and(|check| {
+        !check.result.modes.is_empty()
+    });
+    let describe = |engine: Engine| {
+        let Some(check) = checks.engines.get(engine.id()) else {
+            return "target release is earlier than the assumed minimum".to_owned();
+        };
+        if check.result.errors.is_empty() {
+            "no exact moving cycle preserves every original machine block".to_owned()
+        } else {
+            check.result.errors.join("; ")
         }
-        return Ok((selected, classify(selected)?));
+    };
+    if let Some(engine) = selected {
+        ensure!(proves_movement(engine), "cannot use {engine} as simulation_engine: {}", describe(engine));
+        return Ok((engine, classify(engine)?));
     }
-    match classify(engine) {
-        Ok(modes) => Ok((engine, modes)),
-        Err(error)
-            if version == AssumedMcjeVersionSupport::V1_8
-                && engine == Engine::Upstream
-                && error.is::<NoMovingCycle>() =>
-        {
-            let fallback = Engine::Mc18CoreTnt;
-            let modes =
-                classify(fallback).with_context(|| format!("{error}; {fallback} retry failed"))?;
-            Ok((fallback, modes))
+    let mut fallback = Engine::ALL;
+    fallback.sort_by(|a, b| b.game_version().cmp(&a.game_version()).then_with(|| a.id().cmp(b.id())));
+    let legacy_retry = (preferred == Engine::Upstream).then_some(Engine::Mc18CoreTnt);
+    let mut errors = Vec::new();
+    for engine in std::iter::once(preferred)
+        .chain(legacy_retry)
+        .chain(fallback.into_iter().filter(|engine| *engine != preferred && Some(*engine) != legacy_retry))
+    {
+        if proves_movement(engine) {
+            match classify(engine) {
+                Ok(classification) => return Ok((engine, classification)),
+                Err(error) => errors.push(format!("{engine}: {error:#}")),
+            }
+        } else {
+            errors.push(format!("{engine}: {}", describe(engine)));
         }
-        Err(error) => Err(error),
     }
+    anyhow::bail!("no exact moving cycle preserves every original machine block ({})", errors.join("; "));
 }
 
 fn classify_world(
@@ -187,9 +214,7 @@ fn classify_world(
                     if index != 0 && timed_out {
                         continue;
                     }
-                    if engine == Engine::Upstream
-                        || error.is::<crate::engine::Unavailable>()
-                        || timed_out
+                    if error.is::<crate::engine::Unavailable>()
                     {
                         return Err(error);
                     }

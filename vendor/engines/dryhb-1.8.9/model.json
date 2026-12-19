@@ -1,7 +1,7 @@
 {
   "id": "dryhb-1.8.9",
   "name": "Core TNT, Minecraft 1.8.9",
-  "game_version": "1.8.9",
+  "game_version_id": "1.8.9",
   "summary": "A C transcription of the vanilla 1.8.9 server code: recursive neighbour updates, scheduled ticks, double-buffered block events, tile-entity lists, pistons, slime, rails, TNT, falling blocks, minecarts and 1.8 mutable collision bounds (no observers or glazed terracotta). Random values are taken as 0.",
   "properties": {
     "Rules": "Vanilla 1.8.9 server code, transcribed to C",

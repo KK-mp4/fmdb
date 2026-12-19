@@ -1,12 +1,11 @@
 //! Catalog paths and reversible, non-overwriting moves of source/sidecar pairs.
 use anyhow::{ensure, Context, Result};
-use fmdb_core::{AssumedMcjeVersionSupport, Designer, Machine};
+use fmdb_core::{Designer, Machine};
 use std::{
     fs,
     path::{Path, PathBuf},
 };
 
-const VERSIONS: [&str; 7] = ["b1.7", "1.5", "1.8", "1.11", "1.12", "1.13", "1.15"];
 const DIRECTIONS: [&str; 3] = ["unidirectional", "bidirectional", "multidirectional"];
 
 fn designer_name(designer: &Designer) -> &str {
@@ -51,19 +50,7 @@ fn safe_title(title: &str) -> String {
 }
 
 pub(crate) fn destination(root: &Path, machine: &Machine) -> Result<PathBuf> {
-    use AssumedMcjeVersionSupport::*;
-    let version = match machine
-        .assumed_mcje_version_support
-        .context("missing assumed version")?
-    {
-        Beta1_7 => VERSIONS[0],
-        V1_5 => VERSIONS[1],
-        V1_8 => VERSIONS[2],
-        V1_11 => VERSIONS[3],
-        V1_12 => VERSIONS[4],
-        V1_13 => VERSIONS[5],
-        V1_15 => VERSIONS[6],
-    };
+    let version = machine.assumed_mcje_version_support.context("missing assumed version")?;
     let direction = match machine.direction_count {
         0 => anyhow::bail!("cannot organize a machine without movement directions"),
         1 => DIRECTIONS[0],
@@ -82,7 +69,7 @@ pub(crate) fn destination(root: &Path, machine: &Machine) -> Result<PathBuf> {
         &authors
     };
     let title = safe_title(&format!("{} by {authors}", machine.name));
-    Ok(root.join(version).join(direction).join(format!(
+    Ok(root.join(version.as_str()).join(direction).join(format!(
         "{title} [FM-{}].{}",
         machine.id, machine.original_format
     )))
@@ -135,25 +122,13 @@ impl Moves {
     ) -> Result<bool> {
         // Verify resolved parents before creating/moving any source files.
         contained(root, from)?;
-        for version in VERSIONS {
-            let version_folder = root.join(version);
-            if !version_folder.exists() {
-                fs::create_dir(&version_folder)?;
+        let folder = to.parent().context("catalog direction folder")?;
+        let version_folder = folder.parent().context("catalog version folder")?;
+        for directory in [version_folder, folder] {
+            if !directory.exists() {
+                fs::create_dir(directory)?;
             }
-            ensure!(
-                version_folder.canonicalize()?.starts_with(root),
-                "catalog directory escapes import root"
-            );
-            for direction in DIRECTIONS {
-                let folder = version_folder.join(direction);
-                if !folder.exists() {
-                    fs::create_dir(&folder)?;
-                }
-                ensure!(
-                    folder.canonicalize()?.starts_with(root),
-                    "catalog directory escapes import root"
-                );
-            }
+            ensure!(directory.canonicalize()?.starts_with(root), "catalog directory escapes import root");
         }
         contained(root, to)?;
         if from == to {

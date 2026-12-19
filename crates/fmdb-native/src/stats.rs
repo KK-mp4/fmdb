@@ -1,37 +1,10 @@
-//! Verified stats. A machine's stats come from its selected simulator or from its blocks. A *stat*
-//! is verified when something other than its source reproduces it; the result is stored with the machine (`verified`, one
-//! list of engine labels per stat) and shown on its page as one green or red line per engine.
-//!
-//! There are two kinds of stat:
-//! - [`CrossEngineStat`]: measured by every [`Engine`]. It is built from an id, a label and one function that says whether
-//!   what an engine found for a movement mode ([`EngineMode`]) agrees with the stored mode. Everything else (running the engine on
-//!   every activation, matching modes, never marking an engine green for a mode it did not find) is shared. A new
-//!   cross-engine stat is one line in [`STATS`], plus a field in [`EngineMode`] if the engine has to measure something new.
-//! - [`StaticStat`]: computed once by one fixed source (fmdb's own code, e.g. the block count). It has no engine to compare
-//!   against, so it is always verified by that source.
-//!
-//! How an engine is run: with the machine in its stored orientation, every activation upstream tries is run on the engine
-//! (a natural update of each piston and observer, and the starting power pulse on each piston). Each moving cycle (status 1)
-//! is a *mode* keyed by its shift and period. When several activations give the same mode, the push limit is the largest of
-//! them, as in `simulation::classify`. Modes the machine does not store are ignored.
-//!
-//! An engine verifies a stat when, for every stored mode, it found that mode and the stat's function agrees. An engine that
-//! cannot simulate the machine (a block it has no mapping for, a box overflow, an out-of-scope event, a spent tick budget)
-//! simply does not verify it. An engine that cannot run at all ([`Unavailable`]) is an error here, never "not verified":
-//! stored results would otherwise depend on which platform imported the machine.
-//!
-//! The selected admission engine produced the stored values and is not re-run here.
-//! Engines excluded by the source version or mechanics are recorded as skipped.
-//! The other engines are independent, so [`verify`] and [`measure`] share the import's CPU worker pool.
-//! The result of each engine (the modes it found and the message of every failed activation) is kept
-//! so the website can show what an engine did, not only whether it agreed. It is stamped with the engine's code revision
-//! ([`Engine::revision`]): when the machine is imported again only the engines whose code changed are run again.
+//! Shared simulator measurements and cross-engine verification of published stats.
 use crate::{
     engine::{Engine, Unavailable},
     simulation::Trial,
 };
 use anyhow::Result;
-use fmdb_core::{Block, EngineMode, EngineResult, MovementMode, StatInfo};
+use fmdb_core::{AssumedMcjeVersionSupport, Block, CheckStatus, EngineMode, EngineResult, MovementMode, StatInfo, VersionCheck, VersionChecks};
 use rayon::prelude::*;
 use std::collections::BTreeMap;
 
@@ -125,7 +98,11 @@ const MAX_ERRORS: usize = 8;
 /// an error: its message is kept in [`EngineResult::errors`] (in activation order, so the result does not depend on
 /// scheduling). Only an engine that cannot run at all ([`Unavailable`]) is an `Err`.
 pub fn measure(engine: Engine, blocks: &[Block], max_ticks: u32) -> Result<EngineResult> {
-    measure_world(engine, blocks, &[], max_ticks, &[])
+    let check = measure_world(engine, blocks, &[], max_ticks, &[]);
+    if check.status == CheckStatus::Unavailable {
+        return Err(Unavailable(check.result.errors.join("; ")).into());
+    }
+    Ok(check.result)
 }
 
 fn measure_world(
@@ -134,30 +111,37 @@ fn measure_world(
     entities: &[nucleation::Entity],
     max_ticks: u32,
     starting_sequence: &[Vec<crate::starting_sequence::StartingStep>],
-) -> Result<EngineResult> {
-    let jobs = crate::starting_sequence::activations(blocks, starting_sequence, max_ticks)?;
-    if !jobs.is_empty() && !blocks.is_empty() {
-        let (_, dimensions) = crate::schematic::occupied_bounds(blocks)?;
-        if let Err(error) = engine.check_dimensions(dimensions) {
-            return Ok(EngineResult {
-                revision: engine.revision(),
-                modes: Vec::new(),
-                errors: vec![format!("Skipped: {error}")],
-            });
+) -> VersionCheck {
+    let mut result = EngineResult { revision: engine.revision(), ..EngineResult::default() };
+    let setup = (|| -> Result<_> {
+        engine.check_world(blocks, entities)?;
+        let jobs = crate::starting_sequence::activations(blocks, starting_sequence, max_ticks)?;
+        anyhow::ensure!(!jobs.is_empty(), "no piston or observer activation points");
+        Ok(jobs)
+    })();
+    let jobs = match setup {
+        Ok(jobs) => jobs,
+        Err(error) => {
+            result.errors.push(format!("{error:#}"));
+            return VersionCheck { status: CheckStatus::Unsupported, result };
         }
-    }
-    let _session = engine.session()?;
-    let trials: Vec<Result<Trial>> = jobs
-        .par_iter()
+    };
+    let _session = match engine.session() {
+        Ok(session) => session,
+        Err(error) => {
+            result.errors.push(format!("{error:#}"));
+            return VersionCheck { status: CheckStatus::Unavailable, result };
+        }
+    };
+    let trials: Vec<Result<Trial>> = jobs.par_iter()
         .map(|activation| activation.run(engine, blocks, entities, max_ticks, true))
         .collect();
     let mut found = BTreeMap::<(i32, i32, i32, u32), EngineMode>::new();
-    let mut errors: Vec<String> = Vec::new();
+    let mut status = CheckStatus::Completed;
     for trial in trials {
         match trial {
             Ok(t) if t.status == 1 => {
-                let mode = found
-                    .entry((t.shift.x, t.shift.y, t.shift.z, t.period))
+                let mode = found.entry((t.shift.x, t.shift.y, t.shift.z, t.period))
                     .or_insert(EngineMode {
                         x: t.shift.x,
                         y: t.shift.y,
@@ -169,19 +153,52 @@ fn measure_world(
                 mode.minimal_push_limit = mode.minimal_push_limit.max(t.minimal_push_limit);
             }
             Ok(_) => {}
-            Err(error) if error.is::<Unavailable>() => return Err(error),
             Err(error) => {
+                if error.is::<Unavailable>() {
+                    status = CheckStatus::Unavailable;
+                } else if status != CheckStatus::Unavailable {
+                    status = CheckStatus::Inconclusive;
+                }
                 let message = format!("{error:#}");
-                if errors.len() < MAX_ERRORS && !errors.contains(&message) {
-                    errors.push(message);
+                if result.errors.len() < MAX_ERRORS && !result.errors.contains(&message) {
+                    result.errors.push(message);
                 }
             }
         }
     }
-    Ok(EngineResult {
-        revision: engine.revision(),
-        modes: found.into_values().collect(),
-        errors,
+    result.modes = found.into_values().collect();
+    VersionCheck { status, result }
+}
+
+pub(crate) fn version_checks(
+    version: AssumedMcjeVersionSupport,
+    blocks: &[Block],
+    entities: &[nucleation::Entity],
+    max_ticks: u32,
+    starting_sequence: &[Vec<crate::starting_sequence::StartingStep>],
+    cache: Option<&VersionChecks>,
+) -> VersionChecks {
+    let engines = Engine::ALL.par_iter()
+        .filter(|engine| engine.game_version() >= version)
+        .map(|&engine| {
+            let cached = cache.filter(|checks| checks.max_ticks == max_ticks)
+                .and_then(|checks| checks.engines.get(engine.id()))
+                .filter(|check| check.status != CheckStatus::Unavailable && check.result.revision == engine.revision());
+            let check = cached.cloned().unwrap_or_else(|| {
+                measure_world(engine, blocks, entities, max_ticks, starting_sequence)
+            });
+            (engine.id().to_owned(), check)
+        }).collect();
+    VersionChecks { max_ticks, engines }
+}
+
+pub(crate) fn checks_current(version: AssumedMcjeVersionSupport, checks: &VersionChecks) -> bool {
+    let mut eligible = Engine::ALL.into_iter().filter(|engine| engine.game_version() >= version);
+    let expected = eligible.clone().count();
+    checks.engines.len() == expected && eligible.all(|engine| {
+        checks.engines.get(engine.id()).is_some_and(|check| {
+            check.status != CheckStatus::Unavailable && check.result.revision == engine.revision()
+        })
     })
 }
 
@@ -213,80 +230,42 @@ pub(crate) fn static_verification() -> Verification {
     }
 }
 
-/// Check the machine on every engine using the shared worker pool. A result in `cache` (the stored results of
-/// the same machine, blocks and tick budget) is reused for an engine whose code has not changed; pass an empty map to measure
-/// everything again.
-pub fn verify(
-    version: fmdb_core::AssumedMcjeVersionSupport,
-    primary: Engine,
-    blocks: &[Block],
-    entities: &[nucleation::Entity],
+/// Compare the measured cycles with the archived stats. These comparisons also serve the
+/// existing per-stat verification panel, whose keys are the historical engine labels.
+pub(crate) fn verification(
+    checks: &VersionChecks,
     modes: &[MovementMode],
-    max_ticks: u32,
-    cache: &BTreeMap<String, EngineResult>,
-    starting_sequence: &[Vec<crate::starting_sequence::StartingStep>],
-) -> Result<Verification> {
-    let measured: Vec<Result<EngineResult>> = Engine::ALL
-        .par_iter()
-        .map(|&engine| match cache.get(engine.label()) {
-            _ if engine.skip_reason(version, primary).is_some() => Ok(EngineResult {
-                revision: engine.revision(),
-                modes: Vec::new(),
-                errors: vec![engine.skip_reason(version, primary).unwrap().into()],
-            }),
-            _ if engine == primary => Ok(source_result(engine, modes)),
-            Some(result) if result.revision == engine.revision() => Ok(result.clone()),
-            _ => measure_world(engine, blocks, entities, max_ticks, starting_sequence),
-        })
-        .collect();
-    let Verification {
-        mut verified,
-        mut results,
-    } = static_verification();
-    for (engine, result) in Engine::ALL.into_iter().zip(measured) {
-        let result = result?;
+) -> Verification {
+    let Verification { mut verified, mut results } = static_verification();
+    for engine in Engine::ALL {
+        let check = checks.engines.get(engine.id());
+        let mut result = check.map(|check| check.result.clone()).unwrap_or_else(|| EngineResult {
+            revision: engine.revision(),
+            modes: Vec::new(),
+            errors: vec!["Skipped: target release is earlier than the assumed minimum".into()],
+        });
+        if let Some(check) = check {
+            if matches!(check.status, CheckStatus::Unsupported | CheckStatus::Unavailable) {
+                for error in &mut result.errors {
+                    *error = format!("Skipped: {error}");
+                }
+            }
+        }
         for stat in &STATS {
             let Stat::CrossEngine(s) = stat else { continue };
-            let ok = engine.skip_reason(version, primary).is_none()
-                && modes.iter().all(|mode| {
-                    result
-                        .modes
-                        .iter()
-                        .find(|f| {
-                            (f.x, f.y, f.z, Some(f.cycle_gt))
-                                == (mode.x, mode.y, mode.z, mode.cycle_gt.as_u32())
-                        })
-                        .is_some_and(|f| (s.agrees)(mode, f))
-                });
-            if ok {
-                verified
-                    .entry(s.id.into())
-                    .or_default()
-                    .push(engine.label().to_owned());
+            if !modes.is_empty() && modes.iter().all(|mode| {
+                result.modes.iter().any(|found| {
+                    (found.x, found.y, found.z, Some(found.cycle_gt))
+                        == (mode.x, mode.y, mode.z, mode.cycle_gt.as_u32())
+                        && (s.agrees)(mode, found)
+                })
+            }) {
+                verified.entry(s.id.into()).or_default().push(engine.label().to_owned());
             }
         }
         results.insert(engine.label().to_owned(), result);
     }
-    Ok(Verification { verified, results })
-}
-
-/// The stored modes, as the result of the engine that produced them.
-fn source_result(engine: Engine, modes: &[MovementMode]) -> EngineResult {
-    EngineResult {
-        revision: engine.revision(),
-        modes: modes
-            .iter()
-            .map(|m| EngineMode {
-                x: m.x,
-                y: m.y,
-                z: m.z,
-                cycle_gt: m.cycle_gt.as_u32().expect("cycle was simulated"),
-                minimal_push_limit: m.minimal_push_limit.unwrap_or(0),
-                pinhole_size: m.pinhole_size.unwrap_or(0),
-            })
-            .collect(),
-        errors: Vec::new(),
-    }
+    Verification { verified, results }
 }
 
 /// One line for the import log: each cross-engine stat with how many of the engines verify it, e.g. `movement_modes 3/3`.

@@ -214,22 +214,12 @@ pub(crate) fn is_glazed_terracotta(name: &str) -> bool {
 }
 
 pub(crate) fn assumed_mcje_version_support(blocks: &[Block]) -> AssumedMcjeVersionSupport {
-    use AssumedMcjeVersionSupport::*;
-    blocks
-        .iter()
-        .map(|block| match block.name.as_str() {
-            "minecraft:redstone_block" => V1_5,
-            "minecraft:slime_block" => V1_8,
-            "minecraft:observer" => V1_11,
-            name if is_glazed_terracotta(name) => V1_12,
-            "minecraft:note_block"
-            | "minecraft:cobblestone_wall"
-            | "minecraft:mossy_cobblestone_wall" => V1_13,
-            "minecraft:honey_block" => V1_15,
-            _ => Beta1_7,
-        })
-        .max()
-        .unwrap_or_default()
+    let history = crate::mcje::block_history();
+    blocks.iter()
+        .filter_map(|block| history.get(block.name.strip_prefix("minecraft:")?))
+        .map(|entry| entry.modeled_since)
+        .chain(std::iter::once(AssumedMcjeVersionSupport::BETA_1_5))
+        .max().unwrap()
 }
 
 pub fn normalize(mut block: Block) -> Result<Block> {
@@ -487,16 +477,16 @@ mod tests {
     fn version_support_uses_the_last_matching_rule() {
         let mut blocks = Vec::new();
         for (name, expected) in [
-            ("piston", "Beta 1.7+"),
-            ("redstone_block", "1.5+"),
-            ("slime_block", "1.8+"),
-            ("observer", "1.11+"),
-            ("terracotta", "1.11+"),
-            ("red_terracotta", "1.11+"),
-            ("stained_hardened_clay", "1.11+"),
-            ("red_glazed_terracotta", "1.12+"),
-            ("note_block", "1.13+"),
-            ("honey_block", "1.15+"),
+            ("piston", "b1.7"),
+            ("redstone_block", "1.5"),
+            ("slime_block", "1.8"),
+            ("observer", "1.11"),
+            ("terracotta", "1.11"),
+            ("red_terracotta", "1.11"),
+            ("stained_hardened_clay", "1.11"),
+            ("red_glazed_terracotta", "1.12"),
+            ("note_block", "1.13"),
+            ("honey_block", "1.15"),
         ] {
             blocks.insert(
                 0,

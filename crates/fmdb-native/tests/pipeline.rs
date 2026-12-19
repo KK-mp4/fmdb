@@ -285,7 +285,7 @@ fn normalization_keeps_functional_blocks_and_rejects_unsupported_content() {
 }
 
 #[test]
-fn import_checks_version_before_replacing_wall_and_terracotta_materials() -> Result<()> {
+fn import_infers_support_from_the_normalized_wall_and_terracotta_materials() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("engine.litematic");
     let prepare = |source: &nucleation::UniversalSchematic| {
@@ -302,7 +302,7 @@ fn import_checks_version_before_replacing_wall_and_terracotta_materials() -> Res
     let terracotta = prepare(&source)?;
     assert_eq!(
         terracotta.assumed_mcje_version_support,
-        AssumedMcjeVersionSupport::V1_8
+        AssumedMcjeVersionSupport::parse("1.8").unwrap()
     );
     assert!(terracotta
         .blocks
@@ -319,12 +319,13 @@ fn import_checks_version_before_replacing_wall_and_terracotta_materials() -> Res
     let imported = prepare(&source).context("wall version routing")?;
     assert_eq!(
         imported.assumed_mcje_version_support,
-        AssumedMcjeVersionSupport::V1_13
+        AssumedMcjeVersionSupport::parse("1.8").unwrap()
     );
     assert!(imported.blocks.iter().any(|b| b.name == "minecraft:glass"));
+    assert!(imported.version_checks.engines.contains_key("dryhb-1.8.9"));
+    assert!(imported.version_checks.engines.contains_key("xcom-1.12.2"));
     let mc115 = fmdb_native::engine::Engine::Mc115CoreTnt.label();
     let modern = fmdb_native::engine::Engine::Mc263CoreTnt.label();
-    assert_eq!(imported.verified["movement_modes"], [mc115, modern]);
 
     // Replace all slime with honey in a working machine: mixed slime/honey do not adhere.
     let fixture = prepared("test_engine_2.schematic");
@@ -344,7 +345,7 @@ fn import_checks_version_before_replacing_wall_and_terracotta_materials() -> Res
     let imported = prepare(&source).context("honey version routing")?;
     assert_eq!(
         imported.assumed_mcje_version_support,
-        AssumedMcjeVersionSupport::V1_15
+        AssumedMcjeVersionSupport::parse("1.15").unwrap()
     );
     assert_eq!(imported.verified["movement_modes"], [mc115, modern]);
     assert!(verified_export(&imported.schematic, "1.12.2", "litematic").is_err());
@@ -477,6 +478,7 @@ fn parallel_import_keeps_ids_duplicate_handling_and_file_moves_deterministic() -
             // Force preparation while preserving cached thumbnails, so this test
             // exercises CPU work and ordered writes without launching a renderer.
             machine.engine_results.clear();
+            machine.version_checks.engines.clear();
             archive.put(&machine, &image, 6000)?;
         }
         std::fs::write(temp.path().join("03-duplicate.schematic"), &first.original)?;
@@ -529,7 +531,7 @@ fn transactions_deduplicate_and_roll_back_designers_and_updates() -> Result<()> 
     assert_eq!(stored.minimal_push_limit, Some(4));
     assert_eq!(
         stored.assumed_mcje_version_support,
-        Some(AssumedMcjeVersionSupport::V1_8)
+        Some(AssumedMcjeVersionSupport::parse("1.8").unwrap())
     );
     let before = archive.blobs(first)?.original;
     p.metadata.designers = vec![import::DesignerInput::Username("rolled.back".into())];

@@ -174,38 +174,7 @@ pub struct PaletteEntry {
     pub count: u32,
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
-pub enum AssumedMcjeVersionSupport {
-    #[default]
-    #[serde(rename = "Beta 1.7+")]
-    Beta1_7,
-    #[serde(rename = "1.5+")]
-    V1_5,
-    #[serde(rename = "1.8+")]
-    V1_8,
-    #[serde(rename = "1.11+")]
-    V1_11,
-    #[serde(rename = "1.12+")]
-    V1_12,
-    #[serde(rename = "1.13+")]
-    V1_13,
-    #[serde(rename = "1.15+")]
-    V1_15,
-}
-
-impl AssumedMcjeVersionSupport {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Beta1_7 => "Beta 1.7+",
-            Self::V1_5 => "1.5+",
-            Self::V1_8 => "1.8+",
-            Self::V1_11 => "1.11+",
-            Self::V1_12 => "1.12+",
-            Self::V1_13 => "1.13+",
-            Self::V1_15 => "1.15+",
-        }
-    }
-}
+pub type AssumedMcjeVersionSupport = crate::mcje::McjeVersionId;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Designer {
@@ -236,7 +205,7 @@ pub struct Machine {
     pub original_format: String,
     pub original_sha256: String,
     pub source_data_version: Option<i32>,
-    #[serde(default)]
+    #[serde(default, rename = "assumed_min_mcje_version_id", alias = "assumed_mcje_version_support")]
     pub assumed_mcje_version_support: Option<AssumedMcjeVersionSupport>,
     pub creation_date: Option<i64>,
     pub source_url: Option<String>,
@@ -292,6 +261,28 @@ pub struct EngineResult {
     /// Why activations failed to produce a result (one entry per distinct message): an unsupported block, an
     /// out-of-scope event, a spent tick budget. Empty when every activation ran to a result.
     pub errors: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckStatus {
+    Completed,
+    Inconclusive,
+    Unsupported,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VersionCheck {
+    pub status: CheckStatus,
+    #[serde(flatten)]
+    pub result: EngineResult,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VersionChecks {
+    pub max_ticks: u32,
+    pub engines: BTreeMap<String, VersionCheck>,
 }
 
 /// One moving cycle measured by an engine.

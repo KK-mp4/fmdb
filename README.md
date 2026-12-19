@@ -49,7 +49,7 @@ Calculated stats:
 - **Pinhole size** - the number of cells in the machine's projected footprint along its direction of travel, including clearance for slime and honey blocks and piston heads.
 - **Dimensions** - the width, height and length of the occupied block bounding box.
 - **Block count and palette** - the total number of blocks and the count of each block type.
-- **Assumed Minecraft Java Edition version support** - an estimated minimum version based on the source blocks; it does not guarantee gameplay compatibility.
+- **Minecraft Java Edition compatibility** - a timeline with the estimated minimum release for the normalized build and the simulator results for each tested release. Select a marker to see which simulators ran, what movement they found, and why a check was inconclusive.
 
 ## Contributors
 

@@ -1,6 +1,7 @@
+import { versionTimeline } from './version-timeline';
 import init, { filter_ids } from './pkg/fmdb_web.js';
 import defaultAvatarUrl from './default-avatar.webp?no-inline';
-import { assumedMcjeVersions, type Designer, type Catalog, type Machine, type MovementMode, type StartingStep, type TimelineEvent } from './types';
+import { type Designer, type Catalog, type Machine, type MovementMode, type StartingStep, type TimelineEvent } from './types';
 import { compareMachineSpeed, smallestPinhole, speed, volume } from './metrics';
 import { renderReadme } from './about';
 import { openProblems } from './open-problems';
@@ -204,9 +205,7 @@ function movementAlignmentPredicate(...movingAxes: string[]) {
 const presetRows: { name: string; options: FilterPreset[]; multiple?: boolean }[] = [
   {
     name: 'MCJE version',
-    options: assumedMcjeVersions.map((version, index) => [
-      version, `{ assumed_mcje_version_support: { in: ${JSON.stringify(assumedMcjeVersions.slice(0, index + 1))} } }`,
-    ]),
+    options: [],
   },
   {
     name: 'Directionality',
@@ -236,7 +235,7 @@ const presetRows: { name: string; options: FilterPreset[]; multiple?: boolean }[
       ['No entities', '{ entity_count: { eq: 0 } }'],
       ['Directonality ≠ movement modes', '{ movement_mode_count: { ne_field: "direction_count" } }', 'What?'],
       ['Sunlight transparent', `{
-        assumed_mcje_version_support: { in: ["Beta 1.7+", "1.5+", "1.8+", "1.11+", "1.12+"] },
+        assumed_min_mcje_version_id: { lt: "1.13" },
         block_palette: { none: { block: { in: [
         "minecraft:redstone_block", "minecraft:observer", "minecraft:redstone_lamp",
         "minecraft:note_block", "minecraft:cobblestone", "minecraft:stone", "minecraft:obsidian",
@@ -315,6 +314,7 @@ function filterPanel() {
   input.setAttribute('aria-describedby', 'filter-help filter-error');
   const error = el('p', 'error', filterError); error.id = 'filter-error'; error.setAttribute('role', 'alert'); error.hidden = !filterError;
   const presetButtons = new Map<FilterPreset, HTMLButtonElement>();
+  let versionSelect: HTMLSelectElement | undefined;
 
   function writeQuery() {
     filterQuery = queryWithPresets();
@@ -354,6 +354,7 @@ function filterPanel() {
   }));
 
   function updatePresetButtons() {
+    if (versionSelect) versionSelect.value = presetRows[0].options.find(preset => activePresets.has(preset))?.[2] ?? "";
     for (const [preset, control] of presetButtons) {
       control.setAttribute('aria-pressed', String(activePresets.has(preset)));
     }
@@ -365,6 +366,29 @@ function filterPanel() {
     row.setAttribute('role', 'group');
     row.setAttribute('aria-label', name);
     const controls = el('div', 'actions filter-preset-options');
+    if (name === 'MCJE version') {
+      const select = el('select');
+      select.setAttribute('aria-label', 'MCJE version');
+      select.append(el('option', '', 'Any release'));
+      select.options[0].value = '';
+      for (const [label, , id] of options) {
+        const option = el('option', '', label);
+        option.value = id!;
+        select.append(option);
+      }
+      select.value = options.find(preset => activePresets.has(preset))?.[2] ?? '';
+      select.addEventListener('change', () => {
+        options.forEach(preset => activePresets.delete(preset));
+        const selected = options.find(preset => preset[2] === select.value);
+        if (selected) activePresets.add(selected);
+        writeQuery();
+        apply();
+      });
+      row.append(el('span', 'muted small', name), select);
+      presets.append(row);
+      versionSelect = select;
+      continue;
+    }
     for (const preset of options) {
       const control = button(preset[0], () => {
         if (!activePresets.delete(preset)) {
@@ -594,12 +618,11 @@ function statistics(machine: Machine) {
     ['Minimal push limit', machine.minimal_push_limit],
     ['Created', machine.creation_date === null ? null : formatCreationDate(machine.creation_date)],
     ['Source data version', machine.source_data_version],
-    ['Assumed MCJE version support', machine.assumed_mcje_version_support],
   ];
   for (const [name, value] of stats) {
     if (value != null) list.append(el('dt', '', name), el('dd', '', String(value)));
   }
-  aside.append(list);
+  aside.append(list, versionTimeline(machine, catalog));
   const verification = el('details', 'verification');
   verification.append(el('summary', '', 'Verification'));
   for (const stat of catalog.stats) {
@@ -941,6 +964,10 @@ try {
       designerProfiles.get(String(id))?.contributions.push(machine);
     }
   }
+  presetRows[0].options = (catalog.mcje_versions ?? []).map(({ id, name }) => [
+    name, '{ assumed_min_mcje_version_id: { lte: ' + JSON.stringify(id) + ' } }', id,
+  ]);
+  for (const preset of presetRows[0].options) presetsById.set(preset[2]!, preset);
   window.fmdbFilterIds = input => JSON.parse(filter_ids(catalogText, input));
   restoreCatalogPreferences(); visibleIds = sortIds(); render();
 } catch (error) {

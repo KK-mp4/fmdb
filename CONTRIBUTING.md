@@ -51,7 +51,13 @@ pnpm catalog:sync
 cargo run --locked -p fmdb-native -- verify catalog
 ```
 
-Commit the vendored changes and refreshed `data/fmdb.sqlite3` in the same PR. Machines with `reimport_locked = 1` keep their stored simulation results. Unlock a machine before intentionally regenerating its results or changing its `starting_sequence`.
+Commit the vendored changes and refreshed `data/fmdb.sqlite3` in the same PR. Machines with `reimport_locked = 1` keep their archived movement proofs and published stats. Unlock a machine before replacing those proofs or changing its `starting_sequence`.
+
+## Update Java Edition compatibility
+
+Add public releases and hotfixes in version order to [the release registry](crates/fmdb-core/src/mcje-releases.tsv). Use the official release date, and keep existing release IDs when inserting an older release. The rows before Beta 1.5 record block history for the registry. [Java Edition version history](https://minecraft.wiki/w/Java_Edition_version_history)
+
+Add new simulator blocks to [the block registry](crates/fmdb-native/src/mcje-blocks.tsv). The optional third column gives the first release with the modeled behavior when it differs from the first release with the block. Each simulator model's `game_version_id` references a release. Run `pnpm catalog:sync` to refresh SQLite and the local site. Locked records get timeline measurements from their saved build.
 
 ## Website and archive changes
 

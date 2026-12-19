@@ -1,7 +1,7 @@
 {
   "id": "dryhb-1.15.2",
   "name": "Core TNT, Minecraft 1.15.2",
-  "game_version": "1.15.2",
+  "game_version_id": "1.15.2",
   "summary": "A C transcription of the vanilla 1.15.2 server code: direct recursive neighbour and shape updates, pistons with moving-piston block entities, slime and honey, observers, falling blocks, minecarts, TNT, rails and pistons against entities on exact 1.15 shapes. Random values are taken as 0.",
   "properties": {
     "Rules": "Vanilla 1.15.2 server code, transcribed to C",

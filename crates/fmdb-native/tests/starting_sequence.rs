@@ -232,7 +232,7 @@ fn transformed_timeout_leaves_the_saved_orientation_verified() -> Result<()> {
     let error = import::prepare(&path, temp.path(), 14).err().unwrap();
     let message = format!("{error:#}");
     assert!(
-        message.contains("transformation 0: starting_sequence"),
+        message.contains("xcom-1.12.2: starting_sequence"),
         "{message}"
     );
     assert!(

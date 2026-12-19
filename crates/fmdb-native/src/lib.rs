@@ -8,6 +8,7 @@ pub mod import;
 pub mod optimization;
 mod optimized_publication;
 mod limits;
+mod mcje;
 mod organize;
 mod prepare;
 pub mod schematic;

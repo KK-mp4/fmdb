@@ -34,7 +34,7 @@ pub struct Trial {
 use anyhow::{bail, ensure, Result};
 use fmdb_core::{AssumedMcjeVersionSupport, Block, Pos};
 use nucleation::Entity;
-use std::{fmt, str::FromStr};
+use std::{fmt, str::FromStr, sync::LazyLock};
 
 /// Returned (inside an `anyhow::Error`) when an engine cannot run at all on this machine, as opposed to failing on one
 /// machine: a missing binary or a platform the engine's C does not build on. Callers that store results must not treat it
@@ -62,6 +62,12 @@ pub enum Engine {
     Mc263CoreTnt,
 }
 
+struct EngineMetadata {
+    version: AssumedMcjeVersionSupport,
+    label: String,
+    model: serde_json::Value,
+}
+
 #[allow(dead_code)]
 pub(crate) enum Session {
     Mc115(dryhb115::Session),
@@ -77,13 +83,13 @@ impl Engine {
         Engine::Mc263CoreTnt,
     ];
 
-    /// Select before normalization: replacing passive materials must not lower the source's version.
+    /// Preferred source of movement modes when it can reproduce a moving cycle.
     pub fn for_machine(
         version: AssumedMcjeVersionSupport,
         blocks: &[Block],
         has_entities: bool,
     ) -> Self {
-        if version > AssumedMcjeVersionSupport::V1_12 {
+        if version > Self::Upstream.game_version() {
             Self::Mc263CoreTnt
         } else if has_entities
             || blocks.iter().any(|b| {
@@ -103,22 +109,37 @@ impl Engine {
         }
     }
 
-    pub fn skip_reason(
-        self,
-        version: AssumedMcjeVersionSupport,
-        primary: Engine,
-    ) -> Option<&'static str> {
-        if self == Self::Mc18CoreTnt && version > AssumedMcjeVersionSupport::V1_8 {
-            Some("Skipped: assumed MCJE version is newer than 1.8")
-        } else if primary == Self::Mc263CoreTnt
-            && !matches!(self, Self::Mc115CoreTnt | Self::Mc263CoreTnt)
-        {
-            Some("Skipped: assumed MCJE version is newer than 1.12")
-        } else if primary == Self::Mc112CoreTnt && self == Self::Upstream {
-            Some("Skipped: this build requires Dryhb's TNT, falling-block or entity mechanics")
+    pub fn game_version(self) -> AssumedMcjeVersionSupport {
+        self.metadata().version
+    }
+
+    pub(crate) fn check_world(self, blocks: &[Block], entities: &[Entity]) -> Result<()> {
+        ensure!(
+            blocks.len() <= crate::limits::MAX_BLOCKS,
+            "build has {} occupied blocks, exceeding the simulator limit of {}",
+            blocks.len(), crate::limits::MAX_BLOCKS
+        );
+        self.check_dimensions(crate::schematic::occupied_bounds(blocks)?.1)?;
+        if self == Self::Upstream {
+            ensure!(entities.is_empty(), "Xcom does not support entities");
         } else {
-            None
+            ensure!(entities.len() <= 256, "Dryhb entity limit exceeded (256)");
         }
+        for block in blocks {
+            if self == Self::Upstream {
+                xcom::legacy_state(block)?;
+            } else {
+                let encode = match self {
+                    Self::Mc18CoreTnt => dryhb18::block_line,
+                    Self::Mc112CoreTnt => dryhb112::block_line,
+                    Self::Mc115CoreTnt => dryhb115::block_line,
+                    Self::Mc263CoreTnt => dryhb263::block_line,
+                    Self::Upstream => unreachable!(),
+                };
+                encode(block)?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn check_dimensions(self, dimensions: [u64; 3]) -> Result<()> {
@@ -157,14 +178,8 @@ impl Engine {
     }
 
     /// Name shown with a machine's verified stats (website and database): game version, then who wrote the engine.
-    pub const fn label(self) -> &'static str {
-        match self {
-            Engine::Upstream => "Java 1.12.2 (Xcom C++)",
-            Engine::Mc18CoreTnt => "Java 1.8.9 (dryhb C)",
-            Engine::Mc112CoreTnt => "Java 1.12.2 (dryhb C)",
-            Engine::Mc115CoreTnt => "Java 1.15.2 (dryhb C)",
-            Engine::Mc263CoreTnt => "Java 26.3 (dryhb C)",
-        }
+    pub fn label(self) -> &'static str {
+        &self.metadata().label
     }
 
     /// Hash of everything that decides what this engine measures: its code, fmdb's mapping to it, and the measuring code
@@ -172,8 +187,21 @@ impl Engine {
     /// separate from `pipeline_revision` because changing an engine must not regenerate thumbnails. Upstream's results are
     /// the stored modes themselves, so they follow the pipeline instead.
     pub fn revision(self) -> String {
+        static REVISIONS: LazyLock<[String; Engine::ALL.len()]> =
+            LazyLock::new(|| Engine::ALL.map(Engine::compute_revision));
+        REVISIONS[self as usize].clone()
+    }
+
+    fn compute_revision(self) -> String {
         let files: &[&[u8]] = match self {
-            Engine::Upstream => return String::new(),
+            Engine::Upstream => &[
+                include_bytes!("xcom.rs"),
+                include_bytes!("../../../../vendor/engines/xcom-1.12.2/upstream.lock.json"),
+                include_bytes!("../../../../vendor/engines/xcom-1.12.2/adapter/adapter.cpp"),
+                include_bytes!("../../../../vendor/engines/xcom-1.12.2/adapter/adapter.h"),
+                include_bytes!("../../../../vendor/engines/xcom-1.12.2/adapter/hooks.patch"),
+                include_bytes!("../../../../vendor/engines/xcom-1.12.2/adapter/piston-move.patch"),
+            ],
             Engine::Mc18CoreTnt => &[
                 include_bytes!("dryhb18.rs"),
                 include_bytes!("../../../../vendor/engines/dryhb-1.8.9/adapter/adapter.c"),
@@ -274,8 +302,9 @@ impl Engine {
                 "../../../../vendor/engines/dryhb-26.3/adapter/starting-sequence.patch"
             )
             .as_slice(),
-            Engine::Upstream => unreachable!(),
+            Engine::Upstream => &[],
         });
+        content.extend_from_slice(self.game_version().as_str().as_bytes());
         for bytes in shared.iter().chain(files) {
             content.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
             content.extend_from_slice(bytes);
@@ -286,6 +315,16 @@ impl Engine {
     /// What the engine can and cannot simulate, as the "Simulator engines" page shows it: the `model.json` stored next to the engine's
     /// code, plus its `label`. Properties and features use the same keys in every file so the page can compare them.
     pub fn model(self) -> Result<serde_json::Value> {
+        Ok(self.metadata().model.clone())
+    }
+
+    fn metadata(self) -> &'static EngineMetadata {
+        static METADATA: LazyLock<[EngineMetadata; Engine::ALL.len()]> =
+            LazyLock::new(|| Engine::ALL.map(Engine::read_metadata));
+        &METADATA[self as usize]
+    }
+
+    fn read_metadata(self) -> EngineMetadata {
         let text = match self {
             Engine::Upstream => include_str!("../../../../vendor/engines/xcom-1.12.2/model.json"),
             Engine::Mc18CoreTnt => {
@@ -301,15 +340,15 @@ impl Engine {
                 include_str!("../../../../vendor/engines/dryhb-26.3/model.json")
             }
         };
-        let mut model: serde_json::Value = serde_json::from_str(text)?;
-        anyhow::ensure!(
-            model["id"] == self.id(),
-            "model.json of {} has id {}",
-            self.id(),
-            model["id"]
-        );
-        model["label"] = self.label().into();
-        Ok(model)
+        let mut model: serde_json::Value = serde_json::from_str(text).expect("valid engine model");
+        assert_eq!(model["id"], self.id());
+        let version: AssumedMcjeVersionSupport = serde_json::from_value(model["game_version_id"].clone())
+            .expect("engine targets a registered Java Edition release");
+        let author = if self == Self::Upstream { "Xcom C++" } else { "dryhb C" };
+        let label = format!("Java {} ({author})", version.release().name);
+        model["label"] = label.clone().into();
+        model["game_version"] = version.release().name.into();
+        EngineMetadata { version, label, model }
     }
 
     /// Run one trial of `blocks` with the block at `trigger` activated (`pulse`: the upstream starting power pulse, which not

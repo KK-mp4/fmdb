@@ -16,6 +16,7 @@ enum FieldType {
     Integer,
     Number,
     Cycle,
+    Version,
     Text,
     Mask,
     Collection(Kind),
@@ -132,6 +133,7 @@ fn field_type(kind: Kind, field: &str) -> Result<FieldType> {
             | "original_sha256"
             | "assumed_mcje_version_support",
         ) => Text,
+        (Kind::Machine, "assumed_min_mcje_version_id") => Version,
         (Kind::Machine, "designers") => Collection(Kind::Designer),
         (Kind::Machine, "movement_modes") => Collection(Kind::Mode),
         (Kind::Machine, "block_palette") => Collection(Kind::Palette),
@@ -203,6 +205,7 @@ fn compile(value: &Value, kind: Kind) -> Result<Expr> {
             for (operator, operand) in conditions {
                 let scalar_valid = |v: &Value| match ty {
                     FieldType::Text => v.is_string(),
+                    FieldType::Version => v.as_str().and_then(crate::mcje::McjeVersionId::parse).is_some(),
                     FieldType::Integer => v.as_i64().is_some(),
                     FieldType::Number => v.is_number(),
                     FieldType::Cycle => v.as_i64().is_some() || v.as_str().is_some_and(|ticks| {
@@ -287,23 +290,32 @@ fn evaluate(expr: &Expr, value: &Value) -> bool {
             }
         }
         Expr::Compare(field, comparisons) => {
-            let speed;
+            let derived;
             let actual = if field == "speed" {
-                speed = serde_json::json!(mode_speed(value));
-                &speed
+                derived = serde_json::json!(mode_speed(value));
+                &derived
+            } else if field == "assumed_mcje_version_support" {
+                derived = serde_json::json!(value["assumed_min_mcje_version_id"].as_str()
+                    .and_then(crate::mcje::McjeVersionId::parse)
+                    .map(|id| format!("{}+", id.release().name)));
+                &derived
             } else {
                 &value[field]
             };
             let compare = |expected: &Value| {
                 if field == "speed" {
                     actual.as_f64()?.partial_cmp(&expected.as_f64()?)
+                } else if field == "assumed_min_mcje_version_id" {
+                    let a = crate::mcje::McjeVersionId::parse(actual.as_str()?)?;
+                    let b = crate::mcje::McjeVersionId::parse(expected.as_str()?)?;
+                    Some(a.cmp(&b))
                 } else {
                     compare_integers(actual, expected)
                 }
             };
             let equals = |expected: &Value| {
                 actual == expected
-                    || (matches!(field.as_str(), "cycle_gt" | "speed")
+                    || (matches!(field.as_str(), "cycle_gt" | "speed" | "assumed_min_mcje_version_id")
                         && compare(expected) == Some(Ordering::Equal))
             };
             comparisons.iter().all(|(op, operand)| {

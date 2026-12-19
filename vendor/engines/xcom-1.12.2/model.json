@@ -1,7 +1,7 @@
 {
   "id": "xcom-1.12.2",
   "name": "Upstream simulator, Minecraft 1.12.2",
-  "game_version": "1.12.2",
+  "game_version_id": "1.12.2",
   "summary": "The pinned C++ simulator of Minecraft Java 1.12.2 piston machines that produced every stored stat of the archive. It is built into fmdb with a few hooks that report the starting pulse and the largest push.",
   "properties": {
     "Rules": "1.12.2 server code, ported to C++",

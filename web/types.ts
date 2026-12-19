@@ -17,15 +17,21 @@ export interface ExportCapability { mc_version: string; data_version: number; fo
 export type StartingStep = { tick: number; pos: [number, number, number] } & (
   { action: 'update' } | { action: 'power'; duration: number } | { action: 'activate'; pulse: boolean }
 );
-export const assumedMcjeVersions = ['Beta 1.7+', '1.5+', '1.8+', '1.11+', '1.12+', '1.13+', '1.15+'] as const;
-export type AssumedMcjeVersionSupport = typeof assumedMcjeVersions[number];
+export interface McjeRelease {
+  id: string; name: string; release_date: string; release_order: number;
+}
+export interface VersionCheck extends EngineResult {
+  status: 'completed' | 'inconclusive' | 'unsupported' | 'unavailable';
+}
+export interface VersionChecks { max_ticks: number; engines: Record<string, VersionCheck> }
 export interface Machine {
   id: number; name: string; original_filename: string; original_format: string; original_sha256: string;
   catalog_filename: string;
   source_data_version: number | null; creation_date: number | null; source_url: string | null;
   description?: string;
   optimized?: boolean;
-  assumed_mcje_version_support?: AssumedMcjeVersionSupport | null;
+  assumed_min_mcje_version_id?: string | null;
+  version_checks?: VersionChecks | null;
   starting_sequence?: StartingStep[][];
   designers: Designer[]; size_x: number; size_y: number; size_z: number; block_count: number;
   entity_count?: number | null;
@@ -42,7 +48,7 @@ export interface Machine {
 /** A verified stat and the engines that compute it (every engine for a cross-engine stat, one source for a static one). */
 /** What an engine can simulate (model.json next to its code, plus its label). */
 export interface EngineModel {
-  id: string; label: string; name: string; game_version: string; summary: string;
+  id: string; label: string; name: string; game_version: string; game_version_id: string; summary: string;
   properties: Record<string, string>; blocks: string[]; limits: string[];
   features: { id: string; name: string; support: 'full' | 'partial' | 'none'; note: string }[];
 }
@@ -57,4 +63,4 @@ export interface TimelineEvent {
   description: string | null; source_url: string | null;
 }
 export interface OpenProblem { id: number; solved: boolean; difficulty: number }
-export interface Catalog { schema_version: number; machines: Machine[]; designers: Designer[]; stats: StatInfo[]; models: EngineModel[]; timeline_events?: TimelineEvent[]; open_problems?: OpenProblem[] }
+export interface Catalog { schema_version: number; machines: Machine[]; designers: Designer[]; stats: StatInfo[]; models: EngineModel[]; mcje_versions: McjeRelease[]; timeline_events?: TimelineEvent[]; open_problems?: OpenProblem[] }

@@ -112,17 +112,12 @@ impl ExportCache {
 fn export_targets(
     support: Option<AssumedMcjeVersionSupport>,
 ) -> impl Iterator<Item = (&'static str, i32, &'static str)> {
-    use AssumedMcjeVersionSupport::*;
-    let minimum_data_version = match support {
-        Some(V1_13) => 1519,
-        Some(V1_15) => 2225,
-        // These releases all predate the earliest available target (1.12.2).
-        None | Some(Beta1_7 | V1_5 | V1_8 | V1_11 | V1_12) => 0,
-    };
     TARGETS
         .iter()
         .copied()
-        .filter(move |&(_, data_version)| data_version >= minimum_data_version)
+        .filter(move |&(version, _)| support.is_none_or(|minimum| {
+            AssumedMcjeVersionSupport::parse(version).expect("registered export target") >= minimum
+        }))
         .flat_map(|(version, data_version)| {
             ["litematic", "schem"]
                 .into_iter()
@@ -147,16 +142,15 @@ mod tests {
 
     #[test]
     fn exports_respect_the_assumed_minimum_version() {
-        use AssumedMcjeVersionSupport::*;
         for (support, first_version) in [
             (None, "1.12.2"),
-            (Some(Beta1_7), "1.12.2"),
-            (Some(V1_5), "1.12.2"),
-            (Some(V1_8), "1.12.2"),
-            (Some(V1_11), "1.12.2"),
-            (Some(V1_12), "1.12.2"),
-            (Some(V1_13), "1.13.2"),
-            (Some(V1_15), "1.15.2"),
+            (AssumedMcjeVersionSupport::parse("b1.7"), "1.12.2"),
+            (AssumedMcjeVersionSupport::parse("1.5"), "1.12.2"),
+            (AssumedMcjeVersionSupport::parse("1.8"), "1.12.2"),
+            (AssumedMcjeVersionSupport::parse("1.11"), "1.12.2"),
+            (AssumedMcjeVersionSupport::parse("1.12"), "1.12.2"),
+            (AssumedMcjeVersionSupport::parse("1.13"), "1.13.2"),
+            (AssumedMcjeVersionSupport::parse("1.15"), "1.15.2"),
         ] {
             let targets = export_targets(support).collect::<Vec<_>>();
             assert_eq!(targets[0].0, first_version);

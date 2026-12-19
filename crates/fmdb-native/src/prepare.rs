@@ -133,11 +133,15 @@ pub(crate) fn prepare_machine(
         )?;
         let optimization = crate::optimization::optimize(
             engine,
+            assumed_mcje_version_support,
             &classification,
             &blocks,
             &entities,
             max_ticks,
-            &fmdb_core::machine_name(&classification.modes),
+            verification
+                .verified
+                .get("movement_modes")
+                .map_or(&[], Vec::as_slice),
             metadata.optimization_enabled(),
         )?;
         (classification.modes, verification, Some(optimization))

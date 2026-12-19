@@ -146,6 +146,7 @@ type SortOption = { label: string } & (
 
 const sortOptions: Record<string, SortOption> = {
   date: { label: 'Creation date', key: machine => machine.creation_date },
+  id: { label: 'Archive order', key: machine => machine.id },
   blocks: { label: 'Block count', key: machine => machine.block_count },
   build_cost: { label: 'Build cost', key: machine => machine.build_cost },
   speed: { label: 'Speed (blocks/s)', compare: compareMachineSpeed },

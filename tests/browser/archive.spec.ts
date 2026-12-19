@@ -622,7 +622,7 @@ test('catalog sorts each metric in both directions and keeps missing values last
   const cards = page.locator('.machine-card .eyebrow');
   const expectOrder = (ids: number[]) => expect(cards).toHaveText(ids.map(id => `FM / 000${id}`));
   await expect(sort.locator('option')).toHaveText([
-    'Creation date', 'Block count', 'Build cost', 'Speed (blocks/s)', 'Minimal push limit',
+    'Creation date', 'Archive order', 'Block count', 'Build cost', 'Speed (blocks/s)', 'Minimal push limit',
     'Volume', 'Pinhole size', 'Direction count', 'Movement mode count',
   ]);
   await expect(sort).toHaveValue('date');
@@ -632,6 +632,7 @@ test('catalog sorts each metric in both directions and keeps missing values last
 
   const orders: [string, number[], number[]][] = [
     ['date', [2, 3, 1, 4], [3, 2, 1, 4]],
+    ['id', [1, 2, 3, 4], [4, 3, 2, 1]],
     ['blocks', [2, 4, 3, 1], [1, 3, 2, 4]],
     ['build_cost', [4, 3, 2, 1], [2, 3, 4, 1]],
     ['speed', [4, 3, 2, 1], [2, 3, 4, 1]],

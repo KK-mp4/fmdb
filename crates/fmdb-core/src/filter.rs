@@ -145,6 +145,7 @@ fn field_type(kind: Kind, field: &str) -> Result<FieldType> {
             "dc_username" | "dc_user_id" | "dc_name" | "mc_uuid" | "mc_name" | "youtube_name"
             | "youtube_username",
         )
+        | (Kind::Mode, "alignment")
         | (Kind::Palette, "block") => Text,
         (Kind::Mode, "transformation_mask") => Mask,
         _ => bail!("unknown filter field '{field}'"),
@@ -271,6 +272,24 @@ fn mode_speed(mode: &Value) -> Option<f64> {
     (ticks > 0.0).then(|| blocks_per_second(displacement, ticks))
 }
 
+fn mode_alignment(mode: &Value) -> Option<&'static str> {
+    let mut magnitudes = [
+        mode["x"].as_i64()?,
+        mode["y"].as_i64()?,
+        mode["z"].as_i64()?,
+    ]
+    .map(i64::unsigned_abs);
+    magnitudes.sort_unstable();
+    Some(match magnitudes {
+        [0, 0, 0] => return None,
+        [0, 0, _] => "axial",
+        [0, middle, largest] if middle == largest => "planar_diagonal",
+        [0, _, _] => "planar_oblique",
+        [smallest, _, largest] if smallest == largest => "spatial_diagonal",
+        _ => "spatial_oblique",
+    })
+}
+
 fn evaluate(expr: &Expr, value: &Value) -> bool {
     match expr {
         Expr::And(xs) => xs.iter().all(|x| evaluate(x, value)),
@@ -287,13 +306,12 @@ fn evaluate(expr: &Expr, value: &Value) -> bool {
             }
         }
         Expr::Compare(field, comparisons) => {
-            let speed;
-            let actual = if field == "speed" {
-                speed = serde_json::json!(mode_speed(value));
-                &speed
-            } else {
-                &value[field]
+            let derived = match field.as_str() {
+                "speed" => Some(serde_json::json!(mode_speed(value))),
+                "alignment" => Some(serde_json::json!(mode_alignment(value))),
+                _ => None,
             };
+            let actual = derived.as_ref().unwrap_or(&value[field]);
             let compare = |expected: &Value| {
                 if field == "speed" {
                     actual.as_f64()?.partial_cmp(&expected.as_f64()?)

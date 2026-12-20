@@ -193,13 +193,15 @@ function savePreference(key: string, value: object) {
 
 type FilterPreset = [name: string, predicate: string, savedId?: string];
 
-function movementAlignmentPredicate(...movingAxes: string[]) {
-  const modes = movingAxes.map(axes => {
-    const components = ['x', 'y', 'z'].map(axis => `${axis}: { ${axes.includes(axis) ? 'ne' : 'eq'}: 0 }`);
-    return `{ ${components.join(', ')} }`;
-  });
-  const predicate = modes.length === 1 ? modes[0] : `{ or: [${modes.join(', ')}] }`;
-  return `{ movement_modes: { some: ${predicate} } }`;
+// Keep the Axial query stable so existing saved selections can still be toggled.
+const axialPredicate = '{ movement_modes: { some: { or: ['
+  + '{ x: { ne: 0 }, y: { eq: 0 }, z: { eq: 0 } }, '
+  + '{ x: { eq: 0 }, y: { ne: 0 }, z: { eq: 0 } }, '
+  + '{ x: { eq: 0 }, y: { eq: 0 }, z: { ne: 0 } }'
+  + '] } } }';
+
+function movementAlignmentPredicate(alignment: string) {
+  return `{ movement_modes: { some: { alignment: { eq: "${alignment}" } } } }`;
 }
 
 const presetRows: { name: string; options: FilterPreset[]; multiple?: boolean }[] = [
@@ -214,15 +216,19 @@ const presetRows: { name: string; options: FilterPreset[]; multiple?: boolean }[
     options: [
       ['Unidirectional', '{ direction_count: { eq: 1 } }'],
       ['Bidirectional', '{ direction_count: { eq: 2 } }'],
-      ['Multidirectional (3+)', '{ direction_count: { gte: 3 } }'],
+      ['Tridirectional', '{ direction_count: { eq: 3 } }'],
+      ['Quadridirectional', '{ direction_count: { eq: 4 } }'],
+      ['Multidirectional (5+)', '{ direction_count: { gte: 5 } }'],
     ],
   },
   {
     name: 'Movement alignment',
     options: [
-      ['Axial', movementAlignmentPredicate('x', 'y', 'z')],
-      ['Planar oblique', movementAlignmentPredicate('xy', 'xz', 'yz')],
-      ['Spatial oblique', movementAlignmentPredicate('xyz')],
+      ['Axial', axialPredicate],
+      ['Planar diagonal', movementAlignmentPredicate('planar_diagonal')],
+      ['Planar oblique', movementAlignmentPredicate('planar_oblique')],
+      ['Spatial diagonal', movementAlignmentPredicate('spatial_diagonal')],
+      ['Spatial oblique', movementAlignmentPredicate('spatial_oblique')],
     ],
   },
   {
@@ -389,6 +395,7 @@ function filterPanel() {
   help.append(el('p', 'muted', 'Use ne_field to match records where two number fields differ.'));
   help.append(el('p', 'muted', 'Designers, movement_modes, and block_palette accept some, none, and every. Transformation masks accept has_all and has_any. Ctrl+Enter applies your filter.'));
   help.append(el('p', 'muted', 'Use speed within movement_modes to compare blocks per second at 20 TPS.'));
+  help.append(el('p', 'muted', 'The alignment field within movement_modes accepts "axial", "planar_diagonal", "planar_oblique", "spatial_diagonal", and "spatial_oblique".'));
   panel.append(label, input, actions, presets, error, help); return panel;
 }
 

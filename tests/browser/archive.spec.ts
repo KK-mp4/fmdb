@@ -367,27 +367,34 @@ test('the Fast category matches machines with any mode at or above 3.333 blocks 
 
 test('directionality presets use direction counts even when movement mode counts differ', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
-  const machines = [1, 2, 3, 4, 0].map((directions, index) => ({
+  const machines = [1, 2, 3, 4, 5, 6, 0].map((directions, index) => ({
     ...catalog.machines[0], id: index + 1, direction_count: directions, movement_mode_count: directions + 1,
   }));
   await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
   await page.goto('/');
   const presets = page.getByRole('group', { name: 'Directionality' });
-  for (const [name, ids] of [['Unidirectional', [1]], ['Bidirectional', [2]], ['Multidirectional (3+)', [3, 4]]] as const) {
+  const matches = [
+    ['Unidirectional', [1]], ['Bidirectional', [2]], ['Tridirectional', [3]],
+    ['Quadridirectional', [4]], ['Multidirectional (5+)', [5, 6]],
+  ] as const;
+  await expect(presets.getByRole('button')).toHaveText(matches.map(([name]) => name));
+  for (const [name, ids] of matches) {
     await presets.getByRole('button', { name, exact: true }).click();
     await expect(presets.getByRole('button', { pressed: true })).toHaveText(name);
     await expect(page.locator('.machine-card .eyebrow')).toHaveText(ids.map(id => `FM / 000${id}`));
   }
-  await expect(page.getByRole('textbox', { name: 'Filter the archive' })).toHaveValue('{ direction_count: { gte: 3 } }');
+  await expect(page.getByRole('textbox', { name: 'Filter the archive' })).toHaveValue('{ direction_count: { gte: 5 } }');
 });
 
-test('movement alignment presets match the non-zero components of individual modes', async ({ page, request }) => {
+test('movement alignment presets match the number and magnitudes of non-zero components of individual modes', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
   const mode = (x: number, y: number, z: number) => ({ x, y, z, cycle_gt: 20, transformation_mask: 1 });
   const fixtures = [
     [mode(3, 0, 0)], [mode(0, -3, 0)], [mode(0, 0, 3)],
+    [mode(3, -3, 0)], [mode(3, 0, 3)], [mode(0, -3, -3)],
     [mode(3, -2, 0)], [mode(3, 0, 2)], [mode(0, -3, 2)],
-    [mode(3, 1, 2)], [mode(1, 0, 0), mode(0, 1, 2)], [mode(0, 0, 0)], [],
+    [mode(-3, 3, -3)], [mode(3, 1, 2)], [mode(3, -3, 2)],
+    [mode(1, 0, 0), mode(0, 1, 2)], [mode(2, 2, 0), mode(2, 2, -2)], [mode(0, 0, 0)], [],
   ];
   const machines = fixtures.map((movement_modes, index) => ({
     ...catalog.machines[0], id: index + 1, creation_date: null, movement_modes,
@@ -397,8 +404,10 @@ test('movement alignment presets match the non-zero components of individual mod
   await page.goto('/');
   const presets = page.getByRole('group', { name: 'Movement alignment' });
   const matches = [
-    ['Axial', [1, 2, 3, 8]], ['Spatial oblique', [7]], ['Planar oblique', [4, 5, 6, 8]],
+    ['Axial', [1, 2, 3, 13]], ['Planar diagonal', [4, 5, 6, 14]], ['Planar oblique', [7, 8, 9, 13]],
+    ['Spatial diagonal', [10, 14]], ['Spatial oblique', [11, 12]],
   ] as const;
+  await expect(presets.getByRole('button')).toHaveText(matches.map(([name]) => name));
   for (const [name, ids] of matches) {
     await presets.getByRole('button', { name, exact: true }).click();
     await expect(presets.getByRole('button', { pressed: true })).toHaveText(name);
@@ -406,9 +415,10 @@ test('movement alignment presets match the non-zero components of individual mod
   }
 
   await page.getByRole('button', { name: 'Bidirectional', exact: true }).click();
+  await presets.getByRole('button', { name: 'Planar diagonal', exact: true }).click();
   await page.reload();
-  await expect(presets.getByRole('button', { pressed: true })).toHaveText('Planar oblique');
-  await expect.poll(() => page.evaluate(() => window.fmdbState?.visibleIds)).toEqual([8]);
+  await expect(presets.getByRole('button', { pressed: true })).toHaveText('Planar diagonal');
+  await expect.poll(() => page.evaluate(() => window.fmdbState?.visibleIds)).toEqual([14]);
 });
 
 test('the directionality mismatch preset finds different counts and the details show known values', async ({ page, request }) => {
@@ -622,7 +632,7 @@ test('catalog sorts each metric in both directions and keeps missing values last
   const cards = page.locator('.machine-card .eyebrow');
   const expectOrder = (ids: number[]) => expect(cards).toHaveText(ids.map(id => `FM / 000${id}`));
   await expect(sort.locator('option')).toHaveText([
-    'Creation date', 'Block count', 'Build cost', 'Speed (blocks/s)', 'Minimal push limit',
+    'Creation date', 'Archive order', 'Block count', 'Build cost', 'Speed (blocks/s)', 'Minimal push limit',
     'Volume', 'Pinhole size', 'Direction count', 'Movement mode count',
   ]);
   await expect(sort).toHaveValue('date');
@@ -632,6 +642,7 @@ test('catalog sorts each metric in both directions and keeps missing values last
 
   const orders: [string, number[], number[]][] = [
     ['date', [2, 3, 1, 4], [3, 2, 1, 4]],
+    ['id', [1, 2, 3, 4], [4, 3, 2, 1]],
     ['blocks', [2, 4, 3, 1], [1, 3, 2, 4]],
     ['build_cost', [4, 3, 2, 1], [2, 3, 4, 1]],
     ['speed', [4, 3, 2, 1], [2, 3, 4, 1]],
@@ -789,21 +800,23 @@ test('open problem cards show stored status, difficulty, and Goal previews in nu
     [1, false, 100], [2, true, 100], [3, false, 80], [4, false, 60],
     [5, false, 70], [6, false, 15], [7, false, 90], [8, false, 100],
     [9, false, 80], [10, false, 30], [11, false, 70], [12, false, 100],
+    [13, true, 15], [14, true, 20],
   ]);
   await page.goto('/open-problems');
   const cards = page.locator('.problem-list-link');
-  await expect(cards).toHaveCount(12);
-  await expect(cards.locator('.eyebrow')).toHaveText(Array.from({ length: 12 }, (_, index) => `#${index + 1}`));
-  await expect(cards.locator('.problem-status.solved')).toHaveCount(1);
+  await expect(cards).toHaveCount(14);
+  await expect(cards.locator('.eyebrow')).toHaveText(Array.from({ length: 14 }, (_, index) => `#${index + 1}`));
+  await expect(cards.locator('.problem-status.solved')).toHaveCount(3);
   await expect(cards.nth(1).locator('.problem-status')).toHaveText('Solved');
+  await expect(cards.last().locator('.problem-status')).toHaveText('Solved');
   await expect(cards.nth(2).locator('.problem-goal')).toContainText('Construct a unidirectional horizontal flying machine with a slimeball cost of at most 4');
   await expect(cards.nth(2).locator('.problem-goal')).toHaveText(/…$/);
-  await expect(cards.first().locator('.problem-goal')).toHaveText('Goal coming soon.');
+  await expect(cards.first().locator('.problem-goal')).toContainText('Improve the upper bound on flying machine speed.');
   await expect(cards.nth(5).getByRole('meter', { name: 'Difficulty' })).toHaveAttribute('value', '15');
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 
-  await cards.last().click();
+  await page.locator('.problem-list-link[href="/open-problems/12"]').click();
   await expect(page).toHaveURL('/open-problems/12');
   await expect(page.getByRole('heading', { name: 'The function', exact: true })).toBeVisible();
   await expect(page.locator('.problem-detail > .problem-meta')).toContainText('Difficulty 100/100');

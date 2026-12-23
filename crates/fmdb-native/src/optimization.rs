@@ -1,14 +1,16 @@
 use crate::{
     engine::{Engine, Unavailable},
     schematic,
-    simulation::{pinhole_size, Classification},
+    simulation::{self, pinhole_size, Classification},
     starting_sequence::{Activation, StartingStep},
+    stats,
 };
 use anyhow::Result;
-use fmdb_core::{transform::direction, Block, MovementMode, Pos};
+use fmdb_core::{transform::direction, AssumedMcjeVersionSupport, Block, MovementMode, Pos};
 use nucleation::{formats::snapshot::to_snapshot, Entity};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub struct Report {
@@ -23,6 +25,8 @@ pub struct Variant {
     pub block_count: usize,
     pub dimensions: [u32; 3],
     pub build_cost: Option<f64>,
+    #[serde(default)]
+    pub sticky_piston_swaps: usize,
     /// The opening for each movement mode in catalog order.
     pub pinhole_sizes: Vec<u32>,
     pub starting_sequence: Vec<Vec<StartingStep>>,
@@ -66,11 +70,12 @@ impl Replay<'_> {
 
 pub(crate) fn optimize(
     engine: Engine,
+    version: AssumedMcjeVersionSupport,
     classification: &Classification,
     original: &[Block],
     entities: &[Entity],
     max_ticks: u32,
-    name: &str,
+    required_engines: &[String],
     enabled: bool,
 ) -> Result<Optimization> {
     let starting_sequence = &classification.starting_sequence;
@@ -109,38 +114,73 @@ pub(crate) fn optimize(
     let works = |blocks: &[Block]| replay.preserves_modes(blocks, &activations);
 
     let mut blocks = original.to_vec();
-    remove_blocks(&mut blocks, &works)?;
-    replace_blocks(&mut blocks, "minecraft:stone", adhesive, &works)?;
-    replace_blocks(
-        &mut blocks,
-        "minecraft:glass",
-        |name| adhesive(name) || matches!(name, "minecraft:stone" | "minecraft:cobblestone"),
-        &works,
-    )?;
-    rotate_pistons(&mut blocks, replay.modes, &works)?;
+    simplify_layout(&mut blocks, replay.modes, &works)?;
+
+    // Further edits must preserve the original's published flight support.
+    let preserves_support = |candidate: &[Block]| {
+        if !works(candidate)? {
+            return Ok(false);
+        }
+        let mut candidate = candidate.to_vec();
+        let mut starts = starting_sequence.clone();
+        let mut entities = entities.to_vec();
+        if rebase_layout(&mut candidate, &mut starts, &mut entities).is_err() {
+            return Ok(false);
+        }
+        let modes = match simulation::classify_machine(
+            version,
+            engine,
+            Some(engine),
+            &candidate,
+            &entities,
+            max_ticks,
+            &starts,
+        ) {
+            Ok((_, found)) => found.modes,
+            Err(error) if error.is::<Unavailable>() => return Err(error),
+            Err(_) => return Ok(false),
+        };
+        if modes.len() != replay.modes.len()
+            || modes.iter().zip(replay.modes).any(|(new, old)| {
+                (new.x, new.y, new.z, &new.cycle_gt) != (old.x, old.y, old.z, &old.cycle_gt)
+                    || new.transformation_mask & old.transformation_mask != old.transformation_mask
+            })
+        {
+            return Ok(false);
+        }
+        let verification = stats::verify(
+            version,
+            engine,
+            &candidate,
+            &entities,
+            &modes,
+            max_ticks,
+            &BTreeMap::new(),
+            &starts,
+        )?;
+        Ok(required_engines.iter().all(|engine| {
+            verification
+                .verified
+                .get("movement_modes")
+                .is_some_and(|engines| engines.contains(engine))
+        }))
+    };
+    let sticky_piston_swaps =
+        simplify_after_piston_changes(&mut blocks, replay.modes, &preserves_support)?;
     if blocks == original {
         return Ok(result);
     }
 
-    let (origin, _) = schematic::occupied_bounds(&blocks)?;
-    let Ok(dimensions) = schematic::rebase(&mut blocks) else {
+    let mut starting_sequence = starting_sequence.clone();
+    let mut entities = entities.to_vec();
+    let Ok(dimensions) = rebase_layout(&mut blocks, &mut starting_sequence, &mut entities) else {
         return Ok(result);
     };
-    let mut starting_sequence = starting_sequence.clone();
-    for step in starting_sequence.iter_mut().flatten() {
-        step.rebase(origin);
-    }
     let Ok(activations) =
         crate::starting_sequence::activations(&blocks, &starting_sequence, max_ticks)
     else {
         return Ok(result);
     };
-    let mut entities = entities.to_vec();
-    for entity in &mut entities {
-        entity.position.0 -= f64::from(origin.x);
-        entity.position.1 -= f64::from(origin.y);
-        entity.position.2 -= f64::from(origin.z);
-    }
     let full_budgets = vec![max_ticks; replay.modes.len()];
     let replay = Replay {
         entities: &entities,
@@ -151,6 +191,7 @@ pub(crate) fn optimize(
         return Ok(result);
     }
 
+    let name = fmdb_core::machine_name(&classification.modes);
     let mut schematic = schematic::to_schematic(&blocks, &format!("{name} (optimized)"));
     for entity in entities {
         schematic.add_entity(entity);
@@ -160,10 +201,94 @@ pub(crate) fn optimize(
         block_count: blocks.len(),
         dimensions,
         build_cost: crate::build_cost::points(&schematic::palette(&blocks), &schematic),
+        sticky_piston_swaps,
         pinhole_sizes: openings(&blocks, &classification.modes)?,
         starting_sequence,
     });
     Ok(result)
+}
+
+fn rebase_layout(
+    blocks: &mut [Block],
+    starting_sequence: &mut [Vec<StartingStep>],
+    entities: &mut [Entity],
+) -> Result<[u32; 3]> {
+    let (origin, _) = schematic::occupied_bounds(blocks)?;
+    let dimensions = schematic::rebase(blocks)?;
+    for step in starting_sequence.iter_mut().flatten() {
+        step.rebase(origin);
+    }
+    for entity in entities {
+        entity.position.0 -= f64::from(origin.x);
+        entity.position.1 -= f64::from(origin.y);
+        entity.position.2 -= f64::from(origin.z);
+    }
+    Ok(dimensions)
+}
+
+fn simplify_layout(
+    blocks: &mut Vec<Block>,
+    modes: &[MovementMode],
+    works: &(impl Fn(&[Block]) -> Result<bool> + Sync),
+) -> Result<()> {
+    remove_blocks(blocks, works)?;
+    replace_blocks(
+        blocks,
+        |block| adhesive(&block.name),
+        material("minecraft:stone"),
+        works,
+    )?;
+    replace_blocks(
+        blocks,
+        |block| {
+            adhesive(&block.name)
+                || matches!(
+                    block.name.as_str(),
+                    "minecraft:stone" | "minecraft:cobblestone"
+                )
+        },
+        material("minecraft:glass"),
+        works,
+    )?;
+    rotate_pistons(blocks, modes, works)
+}
+
+fn simplify_after_piston_changes(
+    blocks: &mut Vec<Block>,
+    modes: &[MovementMode],
+    works: &(impl Fn(&[Block]) -> Result<bool> + Sync),
+) -> Result<usize> {
+    let mut sticky_piston_swaps = 0;
+    loop {
+        let previous = blocks.clone();
+        sticky_piston_swaps += replace_blocks(
+            blocks,
+            |block| block.name == "minecraft:sticky_piston",
+            replace_sticky_piston,
+            works,
+        )?;
+        simplify_layout(blocks, modes, works)?;
+        if *blocks == previous {
+            return Ok(sticky_piston_swaps);
+        }
+    }
+}
+
+fn material(name: &str) -> impl Fn(&mut [Block], usize) -> Result<()> + Sync + '_ {
+    move |blocks, index| {
+        blocks[index].name = name.into();
+        blocks[index].properties.clear();
+        Ok(())
+    }
+}
+
+fn replace_sticky_piston(blocks: &mut [Block], index: usize) -> Result<()> {
+    if let Some(head) = piston_head(blocks, &blocks[index])? {
+        let block = blocks.iter_mut().find(|block| block.pos == head).unwrap();
+        block.properties.insert("type".into(), "normal".into());
+    }
+    blocks[index].name = "minecraft:piston".into();
+    Ok(())
 }
 
 fn adhesive(name: &str) -> bool {
@@ -245,32 +370,32 @@ fn removal_candidate(
 }
 
 fn replace_blocks(
-    blocks: &mut [Block],
-    replacement: &str,
-    eligible: impl Fn(&str) -> bool + Sync,
+    blocks: &mut Vec<Block>,
+    eligible: impl Fn(&Block) -> bool + Sync,
+    replace: impl Fn(&mut [Block], usize) -> Result<()> + Sync,
     works: &(impl Fn(&[Block]) -> Result<bool> + Sync),
-) -> Result<()> {
+) -> Result<usize> {
+    let mut replaced = 0;
     loop {
         let mut index = 0;
-        while let Some(accepted) = (index..blocks.len())
+        while let Some((accepted, candidate)) = (index..blocks.len())
             .into_par_iter()
-            .filter(|&i| eligible(&blocks[i].name))
+            .filter(|&i| eligible(&blocks[i]))
             .find_map_first(|i| {
-                let mut candidate = blocks.to_vec();
-                candidate[i].name = replacement.into();
-                candidate[i].properties.clear();
-                works(&candidate)
-                    .map(|valid| valid.then_some(i))
+                let mut candidate = blocks.clone();
+                replace(&mut candidate, i)
+                    .and_then(|()| works(&candidate))
+                    .map(|valid| valid.then_some((i, candidate)))
                     .transpose()
             })
             .transpose()?
         {
-            blocks[accepted].name = replacement.into();
-            blocks[accepted].properties.clear();
+            *blocks = candidate;
+            replaced += 1;
             index = accepted + 1;
         }
         if index == 0 {
-            return Ok(());
+            return Ok(replaced);
         }
     }
 }
@@ -343,5 +468,80 @@ fn rotate_pistons(
         if !changed {
             return Ok(());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rotation_can_enable_a_swap_and_the_swap_can_enable_a_removal() -> Result<()> {
+        let piston_pos = Pos::new(0, 0, 1);
+        let anchor_pos = Pos::new(2, 0, 1);
+        let spare_pos = Pos::new(3, 0, 1);
+        let block = |pos, name: &str, properties: &[(&str, &str)]| Block {
+            pos,
+            name: format!("minecraft:{name}"),
+            properties: properties
+                .iter()
+                .map(|&(key, value)| (key.into(), value.into()))
+                .collect(),
+        };
+        let mut blocks = vec![
+            block(
+                Pos::new(0, 0, 0),
+                "piston_head",
+                &[("facing", "north"), ("type", "sticky")],
+            ),
+            block(
+                piston_pos,
+                "sticky_piston",
+                &[("facing", "north"), ("extended", "true")],
+            ),
+            block(anchor_pos, "obsidian", &[]),
+            block(spare_pos, "obsidian", &[]),
+        ];
+        let modes = [MovementMode {
+            x: 1,
+            y: 0,
+            z: 0,
+            cycle_gt: 6.into(),
+            transformation_mask: 1,
+            pinhole_size: None,
+            minimal_push_limit: None,
+        }];
+        let works = |candidate: &[Block]| {
+            let Some(body) = candidate.iter().find(|block| block.pos == piston_pos) else {
+                return Ok(false);
+            };
+            let needs_spare = body.name == "minecraft:sticky_piston";
+            let facing = &body.properties["facing"];
+            let anchor = candidate.iter().any(|block| block.pos == anchor_pos);
+            let spare = candidate.iter().any(|block| block.pos == spare_pos);
+            Ok(anchor
+                && (facing == "east" || needs_spare && facing == "north")
+                && (!needs_spare || spare)
+                && schematic::normalize_blocks(candidate.to_vec()).is_ok())
+        };
+
+        assert!(works(&blocks)?);
+        assert_eq!(
+            simplify_after_piston_changes(&mut blocks, &modes, &works)?,
+            1
+        );
+        assert!(works(&blocks)?);
+        assert_eq!(blocks.len(), 3);
+        let body = blocks.iter().find(|block| block.pos == piston_pos).unwrap();
+        assert_eq!(body.name, "minecraft:piston");
+        assert_eq!(body.properties["facing"], "east");
+        assert_eq!(body.properties["extended"], "true");
+        let head = blocks
+            .iter()
+            .find(|block| block.name == "minecraft:piston_head")
+            .unwrap();
+        assert_eq!(head.pos, Pos::new(1, 0, 1));
+        assert_eq!(head.properties["type"], "normal");
+        Ok(())
     }
 }

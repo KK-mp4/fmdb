@@ -7,12 +7,20 @@ import type { Mesh, MeshStandardMaterial, Object3D, OrthographicCamera } from 't
 test('open problem document routes and join instructions work in development', async ({ page, request }) => {
   const response = await page.goto('/open-problems');
   expect(response?.headers()['content-type']).toContain('text/html');
-  await expect(page.locator('.problem-list-link')).toHaveCount(12);
+  await expect(page.locator('.problem-list-link')).toHaveCount(14);
   await expect(page.locator('.problem-list-link[href="/open-problems/2"] .problem-status')).toHaveText('Solved');
   await page.goto('/open-problems/5');
   await expect(page.getByRole('heading', { name: 'Goal', exact: true })).toBeVisible();
   await expect.poll(() => page.getByRole('article').getByRole('img').first()
     .evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  await page.goto('/open-problems/13');
+  await expect(page.locator('.problem-detail .problem-status')).toHaveText('Solved');
+  const chart = page.getByRole('img', { name: /445 distinct speeds/ });
+  await expect.poll(() => chart.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  await page.goto('/open-problems/14');
+  await expect(page.locator('.problem-detail .problem-status')).toHaveText('Solved');
+  const diagram = page.getByRole('img', { name: /48 headings from the Farey sequence/ });
+  await expect.poll(() => diagram.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   const instructions = await request.get('/join.txt');
   expect(instructions.ok()).toBe(true);
   expect(instructions.headers()['content-type']).toContain('text/plain');

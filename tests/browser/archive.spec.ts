@@ -800,21 +800,23 @@ test('open problem cards show stored status, difficulty, and Goal previews in nu
     [1, false, 100], [2, true, 100], [3, false, 80], [4, false, 60],
     [5, false, 70], [6, false, 15], [7, false, 90], [8, false, 100],
     [9, false, 80], [10, false, 30], [11, false, 70], [12, false, 100],
+    [13, true, 15], [14, true, 20],
   ]);
   await page.goto('/open-problems');
   const cards = page.locator('.problem-list-link');
-  await expect(cards).toHaveCount(12);
-  await expect(cards.locator('.eyebrow')).toHaveText(Array.from({ length: 12 }, (_, index) => `#${index + 1}`));
-  await expect(cards.locator('.problem-status.solved')).toHaveCount(1);
+  await expect(cards).toHaveCount(14);
+  await expect(cards.locator('.eyebrow')).toHaveText(Array.from({ length: 14 }, (_, index) => `#${index + 1}`));
+  await expect(cards.locator('.problem-status.solved')).toHaveCount(3);
   await expect(cards.nth(1).locator('.problem-status')).toHaveText('Solved');
+  await expect(cards.last().locator('.problem-status')).toHaveText('Solved');
   await expect(cards.nth(2).locator('.problem-goal')).toContainText('Construct a unidirectional horizontal flying machine with a slimeball cost of at most 4');
   await expect(cards.nth(2).locator('.problem-goal')).toHaveText(/…$/);
-  await expect(cards.first().locator('.problem-goal')).toHaveText('Goal coming soon.');
+  await expect(cards.first().locator('.problem-goal')).toContainText('Improve the upper bound on flying machine speed.');
   await expect(cards.nth(5).getByRole('meter', { name: 'Difficulty' })).toHaveAttribute('value', '15');
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 
-  await cards.last().click();
+  await page.locator('.problem-list-link[href="/open-problems/12"]').click();
   await expect(page).toHaveURL('/open-problems/12');
   await expect(page.getByRole('heading', { name: 'The function', exact: true })).toBeVisible();
   await expect(page.locator('.problem-detail > .problem-meta')).toContainText('Difficulty 100/100');

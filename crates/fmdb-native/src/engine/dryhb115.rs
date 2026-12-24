@@ -27,6 +27,7 @@ pub fn block_line(b: &Block) -> Result<String> {
     Ok(match name {
         "cobblestone" | "stone" | "sandstone" => "sandstone".into(),
         "glass" => "glass".into(),
+        "cobblestone_wall" => super::wall_line(b, super::Engine::Mc115CoreTnt)?,
         "slime_block" | "honey_block" | "redstone_block" | "obsidian" => name.into(),
         "tnt" => {
             ensure!(

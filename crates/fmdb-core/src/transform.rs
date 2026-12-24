@@ -97,11 +97,23 @@ pub fn transform_block(block: &Block, t: Transform) -> Result<Block> {
     out.pos = t.apply(block.pos);
     let upright_only = block.name.contains("rail")
         || block.name.ends_with("fence_gate")
+        || block.name.ends_with("_wall")
         || block.name.ends_with("_glazed_terracotta")
         || block.name.ends_with("anvil")
         || block.name == "minecraft:note_block";
     if upright_only && t.apply(Pos::new(0, 1, 0)) != Pos::new(0, 1, 0) {
         bail!("{} has no equivalent state in this orientation", block.name);
+    }
+    if block.name.ends_with("_wall") {
+        for side in ["north", "east", "south", "west"] {
+            out.properties.remove(side);
+        }
+        for side in ["north", "east", "south", "west"] {
+            if let Some(height) = block.properties.get(side) {
+                let rotated = direction_name(t.apply(direction(side)?))?;
+                out.properties.insert(rotated.into(), height.clone());
+            }
+        }
     }
     if block.name.ends_with("trapdoor") {
         let up = t.apply(Pos::new(0, 1, 0));
@@ -186,6 +198,28 @@ mod tests {
         assert!(transform_block(&block, sideways).is_err());
         block.name = "minecraft:rail".into();
         assert!(transform_block(&block, flip_y).is_err());
+    }
+    #[test]
+    fn walls_rotate_and_mirror_their_connections() {
+        let wall = Block {
+            pos: Pos::default(),
+            name: "minecraft:cobblestone_wall".into(),
+            properties: [
+                ("north".into(), "low".into()),
+                ("east".into(), "tall".into()),
+                ("up".into(), "true".into()),
+            ]
+            .into(),
+        };
+        let rotation = Transform([[0, 0, -1], [0, 1, 0], [1, 0, 0]]);
+        let rotated = transform_block(&wall, rotation).unwrap();
+        assert_eq!(rotated.properties["east"], "low");
+        assert_eq!(rotated.properties["south"], "tall");
+        assert_eq!(rotated.properties["up"], "true");
+        let mirror = Transform([[-1, 0, 0], [0, 1, 0], [0, 0, 1]]);
+        let mirrored = transform_block(&rotated, mirror).unwrap();
+        assert_eq!(mirrored.properties["west"], "low");
+        assert!(!mirrored.properties.contains_key("east"));
     }
     #[test]
     fn group_and_bit_order_are_stable() {

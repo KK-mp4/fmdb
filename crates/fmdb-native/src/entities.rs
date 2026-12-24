@@ -150,6 +150,10 @@ pub(crate) fn extract(schematic: &UniversalSchematic) -> Result<Vec<Entity>> {
                     }
                 }
             }
+            // Version conversion can omit an explicit zero fall distance.
+            if matches!(entity.nbt.get("fall_distance"), Some(NbtValue::Double(0.0))) {
+                entity.nbt.remove("fall_distance");
+            }
             // Version conversion materializes these default display states. They do
             // not change an entity and must compare equal to an omitted default.
             let default_state = |value: Option<&NbtValue>, expected: &str| match value {

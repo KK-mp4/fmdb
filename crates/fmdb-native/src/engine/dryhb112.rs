@@ -180,6 +180,7 @@ pub fn block_line(b: &Block) -> Result<String> {
         // Inert full solids: the engine has one (sandstone).
         "cobblestone" | "stone" | "sandstone" => "sandstone".into(),
         "glass" => "glass".into(),
+        "cobblestone_wall" => super::wall_line(b, super::Engine::Mc112CoreTnt)?,
         "slime_block" => "slime".into(),
         "redstone_block" => "redstone_block".into(),
         "obsidian" => "obsidian".into(),

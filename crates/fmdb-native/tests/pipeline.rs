@@ -338,21 +338,35 @@ fn import_checks_version_before_replacing_wall_and_terracotta_materials() -> Res
         .any(|b| b.pos == Pos::new(0, 0, 1) && b.name == "minecraft:cobblestone"));
     verified_export(&terracotta.schematic, "1.12.2", "litematic")?;
 
+    // The slime block immediately north of the wall connects to it.
     source.set_block(
         4,
         0,
         1,
-        &nucleation::BlockState::new("minecraft:mossy_cobblestone_wall"),
+        &nucleation::BlockState::new("minecraft:mossy_cobblestone_wall")
+            .with_property("north", "low"),
     );
     let imported = prepare(&source).context("wall version routing")?;
     assert_eq!(
         imported.assumed_mcje_version_support,
-        AssumedMcjeVersionSupport::V1_13
+        AssumedMcjeVersionSupport::V1_8
     );
-    assert!(imported.blocks.iter().any(|b| b.name == "minecraft:glass"));
-    let mc115 = fmdb_native::engine::Engine::Mc115CoreTnt.label();
-    let modern = fmdb_native::engine::Engine::Mc263CoreTnt.label();
-    assert_eq!(imported.verified["movement_modes"], [mc115, modern]);
+    assert!(imported
+        .blocks
+        .iter()
+        .any(|b| b.name == "minecraft:cobblestone_wall" && b.properties["north"] == "low"));
+    use fmdb_native::engine::Engine;
+    let mc115 = Engine::Mc115CoreTnt.label();
+    let modern = Engine::Mc263CoreTnt.label();
+    assert_eq!(
+        imported.verified["movement_modes"],
+        [
+            Engine::Mc18CoreTnt.label(),
+            Engine::Mc112CoreTnt.label(),
+            mc115,
+            modern
+        ]
+    );
 
     // Replace all slime with honey in a working machine: mixed slime/honey do not adhere.
     let fixture = prepared("test_engine_2.schematic");
@@ -459,9 +473,11 @@ fn supported_entities_survive_schematic_export() -> Result<()> {
                 .nbt
                 .insert("fuse".into(), nucleation::NbtValue::Int(17));
         }
-        entity
-            .nbt
-            .insert("fall_distance".into(), nucleation::NbtValue::Double(4.));
+        let fall_distance = if kind == "minecart" { 0. } else { 4. };
+        entity.nbt.insert(
+            "fall_distance".into(),
+            nucleation::NbtValue::Double(fall_distance),
+        );
         if kind == "chest_minecart" || kind == "hopper_minecart" {
             entity.nbt.insert(
                 "Items".into(),

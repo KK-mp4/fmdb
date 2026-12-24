@@ -25,7 +25,10 @@ const MINECART: u64 = 5 * IRON_INGOT;
 
 fn block_cost(name: &str) -> Option<u64> {
     Some(match name {
-        "minecraft:cobblestone" | "minecraft:stone" | "minecraft:glass" => COBBLESTONE,
+        "minecraft:cobblestone"
+        | "minecraft:cobblestone_wall"
+        | "minecraft:stone"
+        | "minecraft:glass" => COBBLESTONE,
         "minecraft:sand" => SAND,
         // The archive normalizes all trapdoors to iron.
         "minecraft:iron_trapdoor" => WOODEN_TRAPDOOR,

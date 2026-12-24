@@ -19,7 +19,7 @@ Every trial returns the same `Trial`. Engine-specific block mapping, native call
 and output decoding are private wrappers in `engine/xcom.rs`, `dryhb18.rs`, `dryhb112.rs`,
 `dryhb115.rs` and `dryhb263.rs`. Classification, geometry, statistics, caching and the website do
 not need to understand upstream data structures. Assumed versions through 1.12
-use Xcom for admission and the 48-transformation mask; TNT, sand, anvils or entities
+use Xcom for admission and the 48-transformation mask. Walls, TNT, sand, anvils or entities
 select Dryhb 1.12.2 instead. Newer versions use Dryhb 26.3 for admission. Other applicable
 engines check the imported orientation (Dryhb 1.8.9 runs on assumed versions through 1.8,
 and Dryhb 1.15.2 runs on all supported versions). `trial_with_entities` also accepts supported

@@ -36,6 +36,25 @@ use fmdb_core::{AssumedMcjeVersionSupport, Block, Pos};
 use nucleation::Entity;
 use std::{fmt, str::FromStr};
 
+// The 1.8.9 and 1.12.2 drivers use a boolean connection for each side.
+fn wall_line(block: &Block, engine: Engine) -> Result<String> {
+    let up = u8::from(block.properties.get("up").is_none_or(|v| v == "true"));
+    let mut line = format!("cobblestone_wall up={up}");
+    for side in ["north", "east", "south", "west"] {
+        let height = block.properties.get(side).map_or("none", String::as_str);
+        ensure!(
+            matches!(height, "none" | "low" | "tall"),
+            "invalid wall state {side}={height}"
+        );
+        if matches!(engine, Engine::Mc18CoreTnt | Engine::Mc112CoreTnt) {
+            line.push_str(&format!(" {side}={}", u8::from(height != "none")));
+        } else {
+            line.push_str(&format!(" {side}={height}"));
+        }
+    }
+    Ok(line)
+}
+
 /// Returned (inside an `anyhow::Error`) when an engine cannot run at all on this machine, as opposed to failing on one
 /// machine: a missing binary or a platform the engine's C does not build on. Callers that store results must not treat it
 /// as "this machine failed" (`err.is::<Unavailable>()`).
@@ -87,14 +106,15 @@ impl Engine {
             Self::Mc263CoreTnt
         } else if has_entities
             || blocks.iter().any(|b| {
-                matches!(
-                    b.name.as_str(),
-                    "minecraft:tnt"
-                        | "minecraft:sand"
-                        | "minecraft:anvil"
-                        | "minecraft:chipped_anvil"
-                        | "minecraft:damaged_anvil"
-                )
+                b.name.ends_with("_wall")
+                    || matches!(
+                        b.name.as_str(),
+                        "minecraft:tnt"
+                            | "minecraft:sand"
+                            | "minecraft:anvil"
+                            | "minecraft:chipped_anvil"
+                            | "minecraft:damaged_anvil"
+                    )
             })
         {
             Self::Mc112CoreTnt
@@ -115,7 +135,9 @@ impl Engine {
         {
             Some("Skipped: assumed MCJE version is newer than 1.12")
         } else if primary == Self::Mc112CoreTnt && self == Self::Upstream {
-            Some("Skipped: this build requires Dryhb's TNT, falling-block or entity mechanics")
+            Some(
+                "Skipped: this build requires Dryhb's wall, TNT, falling-block or entity mechanics",
+            )
         } else {
             None
         }

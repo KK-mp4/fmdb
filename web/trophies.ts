@@ -13,5 +13,6 @@ export const machineTrophies: ReadonlyMap<number, readonly string[]> = new Map([
   [1363, ['First flying machine that has all external blocks moving in the same game tick']],
   [1373, ['First tridirectional flying machine']],
   [1509, ['First engine to use faster extension concept by hacker mann']],
-  [1745, ['First active and reload resistant and collision resistant flying machine']],
+  [1768, ['First active and reload resistant and collision resistant flying machine']],
+  [1753, ['First flying machine to reach 5 blocks/s speed']],
 ]);

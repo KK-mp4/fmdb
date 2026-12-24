@@ -132,6 +132,7 @@ pub fn block_line(b: &Block) -> Result<String> {
         // Inert full solids: the engine has one (sandstone).
         "cobblestone" | "stone" | "sandstone" => "sandstone".into(),
         "glass" => "glass".into(),
+        "cobblestone_wall" => super::wall_line(b, super::Engine::Mc18CoreTnt)?,
         "slime_block" => "slime".into(),
         "redstone_block" => "redstone_block".into(),
         "obsidian" => "obsidian".into(),
@@ -463,6 +464,9 @@ fn body_item(rest: &str) -> Option<String> {
             let ignored: &[&str] = match name {
                 "piston" | "sticky_piston" => &["extended"],
                 "golden_rail" | "activator_rail" | "detector_rail" => &["powered"],
+                // Pistons carry the wall's connections computed from its neighbors.
+                // The full snapshot still checks these, but only the variant is material.
+                "cobblestone_wall" => &["up", "north", "east", "south", "west"],
                 "iron_trapdoor" => &["open"],
                 "fence_gate" => &["open", "powered"],
                 _ => &[],

@@ -180,6 +180,20 @@ pub(crate) fn compatible_engine_revision(revision: String) -> String {
         "ccb12d1d25d95bf435bcc7ffd046e19bc99b1b4643c2a45a37c1a49c50eb213e" => {
             "c19de40132cc3cd9ffb5c5733420e30388859b9a4bd65f743f689ac57ccf0ca2".into()
         }
+        // Only the material check for wall connections changed. The existing
+        // catalog's sole wall machine (FM-1789) retains its modes and startup.
+        "e30cd22e9e469b58fe624d550530b4deda781518abcc47a850c3c78a79c75608" => {
+            "5bff1fa4e521a20895443c604938c93c2c1deaab744e7aca2cd4e8018482f74b".into()
+        }
+        "56ff7a4b0930ea061e306051bdcef3969742a7f470e75a8c8df7d8311a6da32a" => {
+            "32366f618d330bbe92be3cf2615af38f6e1b639df988857505dca976c463200f".into()
+        }
+        "e37326a0942ae1ec09c7bdb7de0fdb49776e925d221c904874c52dc29a03e0b3" => {
+            "f557eda2da6450d9e5bf8f5028dddb1020e3bb4b6b361b02c71148b89e3b6e02".into()
+        }
+        "5832489e7f30fa5a2ca639cf7a3d828ab65acb00c2f7696896b6a2ac908c323c" => {
+            "3506083a4f7d460df11428cb810066b5aed2f150ffa5e36eebe2b5c2792e523f".into()
+        }
         _ => revision,
     }
 }

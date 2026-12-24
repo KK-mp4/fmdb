@@ -15,6 +15,7 @@
   },
   "blocks": [
     "cobblestone",
+    "cobblestone_wall",
     "stone",
     "cyan_terracotta",
     "sandstone",

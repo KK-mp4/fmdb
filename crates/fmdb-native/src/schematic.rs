@@ -222,9 +222,7 @@ pub(crate) fn assumed_mcje_version_support(blocks: &[Block]) -> AssumedMcjeVersi
             "minecraft:slime_block" => V1_8,
             "minecraft:observer" => V1_11,
             name if is_glazed_terracotta(name) => V1_12,
-            "minecraft:note_block"
-            | "minecraft:cobblestone_wall"
-            | "minecraft:mossy_cobblestone_wall" => V1_13,
+            "minecraft:note_block" => V1_13,
             "minecraft:honey_block" => V1_15,
             _ => Beta1_7,
         })
@@ -327,13 +325,18 @@ pub fn normalize(mut block: Block) -> Result<Block> {
             block.name,
             facts.kind
         );
-        block.name = if facts.transparent || !facts.full_cube {
-            "minecraft:glass"
+        if facts.kind == "minecraft:wall" {
+            // Minecarts collide with the post and connected sides above the wall.
+            block.name = "minecraft:cobblestone_wall".into();
         } else {
-            "minecraft:cobblestone"
+            block.name = if facts.transparent || !facts.full_cube {
+                "minecraft:glass"
+            } else {
+                "minecraft:cobblestone"
+            }
+            .into();
+            block.properties.clear();
         }
-        .into();
-        block.properties.clear();
     }
     if let Some(facts) = blockpedia::get_block(&block.name) {
         let source = block.properties.clone();
@@ -490,6 +493,7 @@ mod tests {
             ("piston", "Beta 1.7+"),
             ("redstone_block", "1.5+"),
             ("slime_block", "1.8+"),
+            ("cobblestone_wall", "1.8+"),
             ("observer", "1.11+"),
             ("terracotta", "1.11+"),
             ("red_terracotta", "1.11+"),

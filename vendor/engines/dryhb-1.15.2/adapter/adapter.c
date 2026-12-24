@@ -72,7 +72,8 @@ static uint64_t mc115_block_hash(const char *str) {
     static const struct { const char *block, *keys; } ignored[] = {
         {"piston", ",extended,"}, {"sticky_piston", ",extended,"}, {"observer", ",powered,"}, {"powered_rail", ",powered,"},
         {"activator_rail", ",powered,"}, {"detector_rail", ",powered,"}, {"iron_trapdoor", ",open,powered,"},
-        {"oak_fence_gate", ",open,powered,"}, {"redstone_lamp", ",lit,"}};
+        {"oak_fence_gate", ",open,powered,"}, {"redstone_lamp", ",lit,"},
+        {"cobblestone_wall", ",up,north,east,south,west,"}};
     const char *bracket = strchr(str, '[');
     size_t name_len = bracket ? (size_t)(bracket - str) : strlen(str);
     const char *drop = "";

@@ -103,6 +103,19 @@ fn umcases_program() -> Result<std::sync::Arc<tempfile::TempDir>> {
 #[cfg(test)]
 mod helper_tests {
     #[test]
+    fn wall_connections_affect_cycles_but_not_material() -> anyhow::Result<()> {
+        let trace = "T 0\nB 0 100 0 cobblestone_wall up=true west=false variant=cobblestone\n\
+                     T 1\nB 1 100 0 cobblestone_wall up=true west=true variant=cobblestone\n\
+                     T 2\nB 2 100 0 cobblestone_wall up=true west=true variant=cobblestone\n";
+        let sentinels = [(999, 999, 999); 2];
+        let cycle = super::analyse(trace, &sentinels, None)?.unwrap();
+        assert_eq!((cycle.start, cycle.period), (1, 1));
+        let changed = trace.replacen("variant=cobblestone", "variant=mossy_cobblestone", 1);
+        assert!(super::analyse(&changed, &sentinels, None).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn entity_snapshots_compare_translation_motion_fuses_and_order() {
         let snapshot = |tick: i32, velocity: f64, fuse: i32, reverse: bool| {
             let cart = format!(
@@ -518,6 +531,9 @@ fn body_item(rest: &str) -> Option<String> {
             let ignored: &[&str] = match name {
                 "piston" | "sticky_piston" => &["extended"],
                 "observer" | "golden_rail" | "activator_rail" | "detector_rail" => &["powered"],
+                // Pistons carry the wall's connections computed from its neighbors.
+                // The full snapshot still checks these, but only the variant is material.
+                "cobblestone_wall" => &["up", "north", "east", "south", "west"],
                 "iron_trapdoor" => &["open"],
                 "fence_gate" => &["open", "powered"],
                 _ => &[],

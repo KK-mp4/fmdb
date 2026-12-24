@@ -464,6 +464,9 @@ fn body_item(rest: &str) -> Option<String> {
             let ignored: &[&str] = match name {
                 "piston" | "sticky_piston" => &["extended"],
                 "golden_rail" | "activator_rail" | "detector_rail" => &["powered"],
+                // Pistons carry the wall's connections computed from its neighbors.
+                // The full snapshot still checks these, but only the variant is material.
+                "cobblestone_wall" => &["up", "north", "east", "south", "west"],
                 "iron_trapdoor" => &["open"],
                 "fence_gate" => &["open", "powered"],
                 _ => &[],

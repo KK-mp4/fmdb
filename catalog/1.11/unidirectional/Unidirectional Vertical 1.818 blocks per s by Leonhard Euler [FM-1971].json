@@ -1,0 +1,41 @@
+{
+  "source_url": "https://discord.com/channels/770358260905148416/964947217658044436/1158207623389257798",
+  "creation_date": "2023-10-02 04:03:00+03:00",
+  "designers": [
+    {
+      "dc_username": "userlocation"
+    }
+  ],
+  "starting_sequence": [
+    [
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          0,
+          2,
+          0
+        ]
+      },
+      {
+        "tick": 1,
+        "action": "power",
+        "pos": [
+          0,
+          0,
+          0
+        ],
+        "duration": 1
+      },
+      {
+        "tick": 4,
+        "action": "update",
+        "pos": [
+          0,
+          2,
+          0
+        ]
+      }
+    ]
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "source_url": "https://discord.com/channels/770358260905148416/964947217658044436/1174450971980607538",
+  "creation_date": "2023-11-15 23:48:00+03:00",
+  "designers": [
+    {
+      "dc_username": "dividedbyzer0_"
+    }
+  ],
+  "starting_sequence": [
+    [
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          5,
+          1,
+          0
+        ]
+      },
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          2,
+          3,
+          0
+        ]
+      }
+    ]
+  ]
+}

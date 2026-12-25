@@ -1,0 +1,94 @@
+{
+  "source_url": "https://youtu.be/cMVTG7eTyv8",
+  "creation_date": "2016-05-29 18:07:00+03:00",
+  "designers": [
+    {
+      "youtube_username": "DicoTheRedstoner"
+    },
+    {
+      "youtube_username": "Sidney600MC"
+    }
+  ],
+  "starting_sequence": [
+    [
+      { "tick": 0, "action": "update", "pos": [25, 0, 3] }
+    ],
+    [
+      { "tick": 0, "action": "update", "pos": [2, 0, 8] },
+      { "tick": 8, "action": "update", "pos": [25, 0, 3] }
+    ],
+    [
+      { "tick": 0, "action": "update", "pos": [8, 0, 8] },
+      { "tick": 8, "action": "update", "pos": [25, 0, 3] }
+    ],
+    [
+      { "tick": 0, "action": "update", "pos": [2, 0, 8] },
+      { "tick": 0, "action": "update", "pos": [8, 0, 8] },
+      { "tick": 8, "action": "update", "pos": [25, 0, 3] }
+    ],
+    [
+      { "tick": 0, "action": "update", "pos": [14, 0, 8] },
+      { "tick": 8, "action": "update", "pos": [25, 0, 3] }
+    ],
+    [
+      { "tick": 0, "action": "update", "pos": [2, 0, 8] },
+      { "tick": 0, "action": "update", "pos": [14, 0, 8] },
+      { "tick": 8, "action": "update", "pos": [25, 0, 3] }
+    ],
+    [
+      { "tick": 0, "action": "update", "pos": [8, 0, 8] },
+      { "tick": 0, "action": "update", "pos": [14, 0, 8] },
+      { "tick": 8, "action": "update", "pos": [25, 0, 3] }
+    ],
+    [
+      { "tick": 0, "action": "update", "pos": [2, 0, 8] },
+      { "tick": 0, "action": "update", "pos": [8, 0, 8] },
+      { "tick": 0, "action": "update", "pos": [14, 0, 8] },
+      { "tick": 8, "action": "update", "pos": [25, 0, 3] }
+    ],
+    [
+      { "tick": 0, "action": "update", "pos": [20, 0, 8] },
+      { "tick": 8, "action": "update", "pos": [25, 0, 3] }
+    ],
+    [
+      { "tick": 0, "action": "update", "pos": [2, 0, 8] },
+      { "tick": 0, "action": "update", "pos": [20, 0, 8] },
+      { "tick": 8, "action": "update", "pos": [25, 0, 3] }
+    ],
+    [
+      { "tick": 0, "action": "update", "pos": [8, 0, 8] },
+      { "tick": 0, "action": "update", "pos": [20, 0, 8] },
+      { "tick": 8, "action": "update", "pos": [25, 0, 3] }
+    ],
+    [
+      { "tick": 0, "action": "update", "pos": [2, 0, 8] },
+      { "tick": 0, "action": "update", "pos": [8, 0, 8] },
+      { "tick": 0, "action": "update", "pos": [20, 0, 8] },
+      { "tick": 8, "action": "update", "pos": [25, 0, 3] }
+    ],
+    [
+      { "tick": 0, "action": "update", "pos": [14, 0, 8] },
+      { "tick": 0, "action": "update", "pos": [20, 0, 8] },
+      { "tick": 8, "action": "update", "pos": [25, 0, 3] }
+    ],
+    [
+      { "tick": 0, "action": "update", "pos": [2, 0, 8] },
+      { "tick": 0, "action": "update", "pos": [14, 0, 8] },
+      { "tick": 0, "action": "update", "pos": [20, 0, 8] },
+      { "tick": 8, "action": "update", "pos": [25, 0, 3] }
+    ],
+    [
+      { "tick": 0, "action": "update", "pos": [8, 0, 8] },
+      { "tick": 0, "action": "update", "pos": [14, 0, 8] },
+      { "tick": 0, "action": "update", "pos": [20, 0, 8] },
+      { "tick": 8, "action": "update", "pos": [25, 0, 3] }
+    ],
+    [
+      { "tick": 0, "action": "update", "pos": [2, 0, 8] },
+      { "tick": 0, "action": "update", "pos": [8, 0, 8] },
+      { "tick": 0, "action": "update", "pos": [14, 0, 8] },
+      { "tick": 0, "action": "update", "pos": [20, 0, 8] },
+      { "tick": 8, "action": "update", "pos": [25, 0, 3] }
+    ]
+  ]
+}

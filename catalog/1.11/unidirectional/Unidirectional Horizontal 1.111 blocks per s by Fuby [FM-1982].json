@@ -1,0 +1,23 @@
+{
+  "source_url": "https://discord.com/channels/770358260905148416/964947217658044436/967595037707886632",
+  "creation_date": "2022-04-24 04:17:00+03:00",
+  "designers": [
+    {
+      "dc_username": "skyepk"
+    }
+  ],
+  "starting_sequence": [
+    [
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          6,
+          4,
+          1
+        ]
+      }
+    ]
+  ],
+  "simulation_engine": "dryhb-26.3"
+}

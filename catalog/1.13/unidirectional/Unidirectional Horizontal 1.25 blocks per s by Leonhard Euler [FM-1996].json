@@ -1,0 +1,130 @@
+{
+  "source_url": "https://discord.com/channels/770358260905148416/964947217658044436/1157879209906159667",
+  "creation_date": "2023-10-01 06:18:00+03:00",
+  "designers": [
+    {
+      "dc_username": "userlocation"
+    }
+  ],
+  "starting_sequence": [
+    [
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          9,
+          1,
+          1
+        ]
+      },
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          7,
+          1,
+          1
+        ]
+      },
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          5,
+          1,
+          1
+        ]
+      },
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          3,
+          1,
+          1
+        ]
+      },
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          5,
+          3,
+          1
+        ]
+      },
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          4,
+          2,
+          0
+        ]
+      },
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          6,
+          0,
+          1
+        ]
+      },
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          8,
+          1,
+          0
+        ]
+      },
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          7,
+          1,
+          0
+        ]
+      },
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          5,
+          1,
+          0
+        ]
+      },
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          9,
+          1,
+          2
+        ]
+      },
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          0,
+          1,
+          1
+        ]
+      },
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          6,
+          1,
+          2
+        ]
+      }
+    ]
+  ]
+}

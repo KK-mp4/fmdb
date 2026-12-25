@@ -1,0 +1,27 @@
+{
+  "source_url": "https://discord.com/channels/770358260905148416/964947217658044436/1168888776500711535",
+  "creation_date": "2023-10-31 15:26:00+03:00",
+  "designers": [
+    {
+      "dc_username": "dividedbyzer0_"
+    },
+    {
+      "dc_username": "__shinji__"
+    }
+  ],
+  "starting_sequence": [
+    [
+      {
+        "tick": 0,
+        "action": "power",
+        "pos": [
+          2,
+          0,
+          5
+        ],
+        "duration": 4
+      }
+    ]
+  ],
+  "simulation_engine": "dryhb-26.3"
+}

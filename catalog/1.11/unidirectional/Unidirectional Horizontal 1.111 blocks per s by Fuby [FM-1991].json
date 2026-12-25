@@ -1,0 +1,22 @@
+{
+  "source_url": "https://discord.com/channels/770358260905148416/964947217658044436/1155160304804691998",
+  "creation_date": "2023-09-23 18:14:00+03:00",
+  "designers": [
+    {
+      "dc_username": "skyepk"
+    }
+  ],
+  "starting_sequence": [
+    [
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          6,
+          4,
+          2
+        ]
+      }
+    ]
+  ]
+}

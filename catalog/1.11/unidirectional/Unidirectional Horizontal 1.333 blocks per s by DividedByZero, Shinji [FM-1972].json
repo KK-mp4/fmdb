@@ -1,0 +1,45 @@
+{
+  "source_url": "https://discord.com/channels/770358260905148416/964947217658044436/1159387878388924476",
+  "creation_date": "2023-10-05 10:13:00+03:00",
+  "designers": [
+    {
+      "dc_username": "dividedbyzer0_"
+    },
+    {
+      "dc_username": "__shinji__"
+    }
+  ],
+  "starting_sequence": [
+    [
+      {
+        "tick": 0,
+        "action": "power",
+        "pos": [
+          4,
+          2,
+          3
+        ],
+        "duration": 1
+      },
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          3,
+          2,
+          2
+        ]
+      },
+      {
+        "tick": 2,
+        "action": "update",
+        "pos": [
+          4,
+          3,
+          1
+        ]
+      }
+    ]
+  ],
+  "simulation_engine": "dryhb-26.3"
+}

@@ -1,0 +1,176 @@
+{
+  "source_url": "https://discord.com/channels/770358260905148416/964947217658044436/1177161545462059028",
+  "creation_date": "2023-11-23 11:19:00+03:00",
+  "designers": [
+    {
+      "dc_username": "dividedbyzer0_"
+    }
+  ],
+  "starting_sequence": [
+    [
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          5,
+          2,
+          2
+        ]
+      },
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          4,
+          2,
+          2
+        ]
+      },
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "tick": 2,
+        "action": "update",
+        "pos": [
+          0,
+          3,
+          1
+        ]
+      },
+      {
+        "tick": 2,
+        "action": "update",
+        "pos": [
+          2,
+          3,
+          1
+        ]
+      },
+      {
+        "tick": 2,
+        "action": "update",
+        "pos": [
+          4,
+          3,
+          1
+        ]
+      },
+      {
+        "tick": 2,
+        "action": "update",
+        "pos": [
+          3,
+          2,
+          0
+        ]
+      },
+      {
+        "tick": 2,
+        "action": "update",
+        "pos": [
+          6,
+          2,
+          0
+        ]
+      },
+      {
+        "tick": 2,
+        "action": "update",
+        "pos": [
+          6,
+          0,
+          1
+        ]
+      },
+      {
+        "tick": 2,
+        "action": "update",
+        "pos": [
+          1,
+          1,
+          0
+        ]
+      },
+      {
+        "tick": 2,
+        "action": "update",
+        "pos": [
+          3,
+          1,
+          0
+        ]
+      },
+      {
+        "tick": 2,
+        "action": "update",
+        "pos": [
+          6,
+          1,
+          0
+        ]
+      },
+      {
+        "tick": 2,
+        "action": "update",
+        "pos": [
+          2,
+          1,
+          2
+        ]
+      },
+      {
+        "tick": 2,
+        "action": "update",
+        "pos": [
+          5,
+          1,
+          2
+        ]
+      },
+      {
+        "tick": 2,
+        "action": "update",
+        "pos": [
+          6,
+          1,
+          2
+        ]
+      },
+      {
+        "tick": 2,
+        "action": "update",
+        "pos": [
+          5,
+          2,
+          1
+        ]
+      },
+      {
+        "tick": 2,
+        "action": "update",
+        "pos": [
+          3,
+          0,
+          1
+        ]
+      },
+      {
+        "tick": 2,
+        "action": "update",
+        "pos": [
+          9,
+          1,
+          1
+        ]
+      }
+    ]
+  ],
+  "simulation_engine": "dryhb-1.15.2"
+}

@@ -1,0 +1,54 @@
+{
+  "source_url": "https://discord.com/channels/1272115372312629248/1272115372312629251/1586217245430775980",
+  "creation_date": "2026-12-26 05:56:00+03:00",
+  "designers": [
+    {
+      "dc_username": "mythicalpingu"
+    },
+    {
+      "youtube_name": "Claude Opus 5.6"
+    }
+  ],
+  "starting_sequence": [
+    [
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          6,
+          1,
+          0
+        ]
+      },
+      {
+        "tick": 12,
+        "action": "update",
+        "pos": [
+          6,
+          1,
+          0
+        ]
+      }
+    ],
+    [
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          7,
+          1,
+          2
+        ]
+      },
+      {
+        "tick": 12,
+        "action": "update",
+        "pos": [
+          7,
+          1,
+          2
+        ]
+      }
+    ]
+  ]
+}

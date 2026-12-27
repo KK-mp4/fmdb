@@ -151,6 +151,11 @@ pub fn pipeline_revision() -> String {
     if revision == "f18c42a9eae5599789cfa96821fb16732bb020dff6683fa7a397edb2bf413096" {
         return "119f73bcc03c181ee73c71a22d9fff9154ddcdfed1423b0b8d8abb6d65def86e".into();
     }
+    // No unlocked catalog source contains glass panes, so the new pane
+    // normalization rule preserves the stored simulations and thumbnails.
+    if revision == "9c16e1891f52271eb41415d8f15bf60d6ea0ff5c9acadb4277b6887549d3f2d3" {
+        return "dfeb84bb67dc513b2efc6e93742d386bfdcdc90a25785c730649071010e0a2c4".into();
+    }
     revision
 }
 
@@ -192,6 +197,20 @@ pub(crate) fn compatible_engine_revision(revision: String) -> String {
             "f557eda2da6450d9e5bf8f5028dddb1020e3bb4b6b361b02c71148b89e3b6e02".into()
         }
         "5832489e7f30fa5a2ca639cf7a3d828ab65acb00c2f7696896b6a2ac908c323c" => {
+            "3506083a4f7d460df11428cb810066b5aed2f150ffa5e36eebe2b5c2792e523f".into()
+        }
+        // Glass panes now select wall-capable engines. The simulators still
+        // measure the same normalized wall states.
+        "7ca0a91df57e5e3f310113a7f4e85794661c05a916bf4969446bd48266c4c5be" => {
+            "5bff1fa4e521a20895443c604938c93c2c1deaab744e7aca2cd4e8018482f74b".into()
+        }
+        "1c856a132bdaf367b848f34f746ac14c641807d0ab13c53b4cbf98a53b39851f" => {
+            "32366f618d330bbe92be3cf2615af38f6e1b639df988857505dca976c463200f".into()
+        }
+        "f45c97bb73d8e17d36261bc91d487c2bbbb03b4d7a2c753b61037521e19ea638" => {
+            "f557eda2da6450d9e5bf8f5028dddb1020e3bb4b6b361b02c71148b89e3b6e02".into()
+        }
+        "c01e45533653f392f0e60dbf6b7ae44b1dd3dcb975e72733d8581c2e09da32e6" => {
             "3506083a4f7d460df11428cb810066b5aed2f150ffa5e36eebe2b5c2792e523f".into()
         }
         _ => revision,

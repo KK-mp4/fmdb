@@ -213,6 +213,13 @@ pub(crate) fn is_glazed_terracotta(name: &str) -> bool {
         && blockpedia::get_block(name).is_some()
 }
 
+pub(crate) fn is_glass_pane(name: &str) -> bool {
+    name == "minecraft:glass_pane"
+        || (name.starts_with("minecraft:")
+            && name.ends_with("_stained_glass_pane")
+            && blockpedia::get_block(name).is_some())
+}
+
 pub(crate) fn assumed_mcje_version_support(blocks: &[Block]) -> AssumedMcjeVersionSupport {
     use AssumedMcjeVersionSupport::*;
     blocks
@@ -263,6 +270,18 @@ pub fn normalize(mut block: Block) -> Result<Block> {
             .retain(|k, _| ["facing", "half", "open", "powered"].contains(&k.as_str()));
     } else if short.ends_with("fence_gate") {
         block.name = "minecraft:oak_fence_gate".into();
+    } else if is_glass_pane(&block.name) {
+        // Panes use boolean connections. Let the wall defaults fill in missing sides and the post.
+        block.properties.remove("waterlogged");
+        for (side, value) in &mut block.properties {
+            *value = match value.as_str() {
+                "true" => "low",
+                "false" => "none",
+                _ => bail!("invalid state {}[{side}={value}]", block.name),
+            }
+            .into();
+        }
+        block.name = "minecraft:cobblestone_wall".into();
     } else if is_glazed_terracotta(&block.name) {
         block.name = "minecraft:orange_glazed_terracotta".into();
     } else if [

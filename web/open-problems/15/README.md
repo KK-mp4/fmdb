@@ -20,7 +20,7 @@ The world border may be used to make the machine bounce, and we can assume that 
 
 Some ideas:
  * Follow a well-known space-filling curve, such as the [Hilbert curve](https://en.wikipedia.org/wiki/Hilbert_curve).
- * Build it like a 3D printer: an XZ scan that bounces on the world border, carrying a four-way flying machine that can move up and down on its own. The Y step is triggered each time the scan reaches a corner, going from corner to corner.
+ * Build it like a 3D printer: an XZ scan that bounces on the world border, carrying a quadridirectional flying machine that can move up and down on its own. The Y step is triggered each time the scan reaches a corner, going from corner to corner.
 
 ## How long would it take?
 

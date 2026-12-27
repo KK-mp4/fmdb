@@ -7,7 +7,7 @@ import type { Mesh, MeshStandardMaterial, Object3D, OrthographicCamera } from 't
 test('open problem document routes and join instructions work in development', async ({ page, request }) => {
   const response = await page.goto('/open-problems');
   expect(response?.headers()['content-type']).toContain('text/html');
-  await expect(page.locator('.problem-list-link')).toHaveCount(18);
+  await expect(page.locator('.problem-list-link')).toHaveCount(22);
   await expect(page.locator('.problem-list-link[href="/open-problems/2"] .problem-status')).toHaveText('Solved');
   await page.goto('/open-problems/5');
   await expect(page.getByRole('heading', { name: 'Goal', exact: true })).toBeVisible();

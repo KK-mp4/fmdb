@@ -35,7 +35,7 @@ Opus's search notes describe four actions for descent. The saved FM-1967 schemat
 
 Claude Opus 5.6 worked for just under an hour in Extra mode using the Flying Machine DB's [simulators](/?page=engines), catalog and analyzer. With 69 blocks, an exhaustive search of whole machines was impractical. Opus designed the layout first, then used the simulator to search for parts that needed precise timing.
 
-1. **Trace existing machines.** Opus followed the movements of several one-way engines, including [FM-863](/?id=863). The 1.12.2 simulator could run hundreds to thousands of short tests per second. [Dryhb's validation report](https://github.com/Dryhb/Lean-MineCraft-Model/blob/24e7434d390fef74a0c134ad2ca266346b29e8f8/ai/engines/MC1.12/Core_tnt/c/README.md) describes tick-by-tick comparisons against the vanilla server.
+1. **Trace existing machines.** Opus followed the movements of several unidirectional engines, including [FM-863](/?id=863). The 1.12.2 simulator could run hundreds to thousands of short tests per second. [Dryhb's validation report](https://github.com/Dryhb/Lean-MineCraft-Model/blob/24e7434d390fef74a0c134ad2ca266346b29e8f8/ai/engines/MC1.12/Core_tnt/c/README.md) describes tick-by-tick comparisons against the vanilla server.
 2. **Choose a layout.** Four columns surround a central stack of sticky pistons. The stack stores the direction through its position. When the top pistons fire, they push the machine down. Otherwise, the engine below carries it up.
 3. **Time the columns.** Opus recorded the pulses from several thousand chains of observers, lamps and pistons. It selected chains that fired at the required ticks after each move in both directions.
 4. **Find an engine.** Opus tested over a million stacks for steady upward movement. About 1,200 could climb. The engine also had to stay passive when pushed down at different speeds. Opus took the three best candidates forward.
@@ -52,7 +52,7 @@ The same designers later built [FM-2006](/?id=2006), a related 64-block horizont
 
 KK, Pingu, and Euler briefly explored this idea while working on a downward engine, then set it aside without completing a bidirectional design.
 
-The related constructions below show the history of two-way piston technology. Some require manual activation or stationary infrastructure, so they should be read as related work rather than solutions to the vertical flying-machine problem.
+The related constructions below show the history of bidirectional piston technology. Some require manual activation or stationary infrastructure, so they should be read as related work rather than solutions to the vertical flying-machine problem.
 
 ## Related constructions
 
@@ -62,16 +62,16 @@ The related constructions below show the history of two-way piston technology. S
 
 ### Vanilla Beta 1.7
 
-- [Two-way manually activated piston worm by thegoodplays](https://youtu.be/s5_-rjXFHhw), published on 16 July 2011.
-- [Movable two-way manually activated piston worm by Myst 777](https://youtu.be/GLxVsZtt5Zk), published on 14 December 2024.
-- [Two-way infinitely extendable piston bridge by KK](https://discord.com/channels/1272115372312629248/1272124308994527312/1273408001780355072), posted on 15 August 2024.
+- [Bidirectional manually activated piston worm by thegoodplays](https://youtu.be/s5_-rjXFHhw), published on 16 July 2011.
+- [Movable bidirectional manually activated piston worm by Myst 777](https://youtu.be/GLxVsZtt5Zk), published on 14 December 2024.
+- [Bidirectional infinitely extendable piston bridge by KK](https://discord.com/channels/1272115372312629248/1272124308994527312/1273408001780355072), posted on 15 August 2024.
 
 ### Java Edition 1.5
 
-- [Two-way infinitely extendable piston bridge by Mxi and Jan](https://discord.com/channels/1272115372312629248/1272123147000479834/1272701144879337494).
+- [Bidirectional infinitely extendable piston bridge by Mxi and Jan](https://discord.com/channels/1272115372312629248/1272123147000479834/1272701144879337494).
 
 ### Later slime-block-free engines
 
-- [Two-way horizontal engine by Modiseus](https://youtu.be/Q1HtI5X4jic), published on 17 March 2021 and demonstrated in Java Edition 1.16.5. It is a horizontal example in a later version, rather than a vertical construction verified in 1.11.
+- [Bidirectional horizontal engine by Modiseus](https://youtu.be/Q1HtI5X4jic), published on 17 March 2021 and demonstrated in Java Edition 1.16.5. It is a horizontal example in a later version, rather than a vertical construction verified in 1.11.
 
 For the history of slime-block-based bidirectional designs, see [this playlist of related achievements](https://www.youtube.com/playlist?list=PLI-RNUGw-AeSxOwL4TRiyDrn2k4J8W6iA).

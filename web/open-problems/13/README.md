@@ -26,7 +26,7 @@ These delays sum to every positive integer except 1, 2 and 5. A working engine a
 
 For faster speeds, a machine can travel several blocks per cycle. [FM-987](/?id=987) moves 3 blocks in 12 ticks for 5 blocks per second. [FM-404](/?id=404) moves 2 blocks in 10 ticks for 4 blocks per second. [FM-1510](/?id=1510) moves 1 block in 6 ticks for 10/3 blocks per second.
 
-To get slower speeds, bounce a two-way engine between two moving stations. If the stations are `d` blocks apart and the engine takes `Q` ticks per block, a round trip takes `T = 2dQ + R₁ + R₂` ticks, where `R₁` and `R₂` are the delays for reversing direction. If each station advances one block per round trip, the overall speed is `20/T` blocks per second.
+To get slower speeds, bounce a bidirectional engine between two moving stations. If the stations are `d` blocks apart and the engine takes `Q` ticks per block, a round trip takes `T = 2dQ + R₁ + R₂` ticks, where `R₁` and `R₂` are the delays for reversing direction. If each station advances one block per round trip, the overall speed is `20/T` blocks per second.
 
 For a reversible lamp engine with `Q = 10`, this gives `T = 20d + R₁ + R₂`. As the separation grows, the speed approaches `1/d` blocks per second.
 

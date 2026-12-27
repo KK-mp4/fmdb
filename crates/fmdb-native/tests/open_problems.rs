@@ -28,6 +28,7 @@ fn problem_metadata_migrates_and_preserves_edits_on_reopen() -> Result<()> {
     let problems = archive.open_problems()?;
     let difficulties = [
         100, 100, 80, 60, 70, 15, 90, 100, 80, 30, 70, 100, 70, 70, 100, 90, 70, 80,
+        65, 90, 100, 90,
     ];
     assert_eq!(problems.len(), difficulties.len());
     for (index, (problem, difficulty)) in problems.iter().zip(difficulties).enumerate() {

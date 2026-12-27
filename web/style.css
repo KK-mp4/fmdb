@@ -113,6 +113,7 @@ a.trophy-badge:hover,a.trophy-badge:focus-visible{
 @media(max-width:760px){.site-nav{gap:4px clamp(8px,2.8vw,20px)}}
 
 .open-problems{max-width:1080px}
+.problem-heading{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px}
 .problem-detail{max-width:760px}
 .problem-content [id]{scroll-margin-top:calc(var(--site-header-height) + 16px)}
 .problem-intro{max-width:65ch;margin-top:12px}

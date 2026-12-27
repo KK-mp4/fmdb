@@ -31,7 +31,7 @@ A good way to start is to look at the current status at the [Minimal push limit 
 
 The usual 10 gt engine works in all six cardinal directions with a push limit of 3. The archive includes [horizontal](/?id=1738), [upward](/?id=1739) and [downward](/?id=1744) examples.
 
-[KK](/designers?id=311) and [DividedByZero](/designers?id=104) built a [one-way horizontal engine with a minimal push limit of 2](/?id=1163).
+[KK](/designers?id=311) and [DividedByZero](/designers?id=104) built a [unidirectional horizontal engine with a minimal push limit of 2](/?id=1163).
 
 [Matthew Bolan](https://flying-machine-db.vercel.app/designers?id=319) and [dutchen](https://flying-machine-db.vercel.app/designers?id=320) managed to create a 'universal' [engine](https://flying-machine-db.vercel.app/?id=1161) that requires only push limit 1.
 It is composed roughly of two symmetric parts A and B.

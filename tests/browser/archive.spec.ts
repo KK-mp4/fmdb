@@ -807,12 +807,14 @@ test('open problem cards show stored status, difficulty, and Goal previews in nu
     [5, false, 70], [6, false, 15], [7, false, 90], [8, false, 100],
     [9, false, 80], [10, true, 30], [11, false, 70], [12, false, 100],
     [13, false, 70], [14, true, 70], [15, false, 100], [16, false, 90],
-    [17, false, 70], [18, false, 80],
+    [17, false, 70], [18, false, 80], [19, false, 65], [20, false, 90],
+    [21, false, 100], [22, false, 90],
   ]);
   await page.goto('/open-problems');
   const cards = page.locator('.problem-list-link');
-  await expect(cards).toHaveCount(18);
-  await expect(cards.locator('.eyebrow')).toHaveText(Array.from({ length: 18 }, (_, index) => `#${index + 1}`));
+  await expect(page.locator('.problem-heading p')).toHaveText('19 open · 3 closed');
+  await expect(cards).toHaveCount(22);
+  await expect(cards.locator('.eyebrow')).toHaveText(Array.from({ length: 22 }, (_, index) => `#${index + 1}`));
   await expect(cards.locator('.problem-status.solved')).toHaveCount(3);
   await expect(cards.nth(1).locator('.problem-status')).toHaveText('Solved');
   await expect(cards.nth(9).locator('.problem-status')).toHaveText('Solved');

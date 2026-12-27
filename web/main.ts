@@ -903,7 +903,9 @@ function renderOpenProblems(slug?: string) {
     return section;
   }
 
-  section.append(el('h1', '', 'Open problems'));
+  const heading = el('div', 'problem-heading');
+  heading.append(el('h1', '', 'Open problems'));
+  section.append(heading);
   section.append(el('p', 'muted problem-intro', 'Explore the limits of Minecraft flying machines. Build an engine, prove a bound, or put your agent to work.'));
   section.append(renderProblemJoin());
   if (!openProblems.size) {
@@ -912,10 +914,14 @@ function renderOpenProblems(slug?: string) {
   }
   const list = el('ul', 'problem-list');
   const entries = [...openProblems].sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
+  let openCount = 0;
+  let closedCount = 0;
   for (const [slug, { title, goal }] of entries) {
     const item = el('li');
     const card = internalLink('', `/open-problems/${slug}`, 'problem-list-link panel');
     const problem = metadata.get(slug);
+    if (problem?.solved === false) openCount++;
+    if (problem?.solved === true) closedCount++;
     const meta = el('div', 'problem-meta');
     meta.append(el('span', 'eyebrow', `#${slug}`), problemStatus(problem?.solved));
     const preview = goal.length > 190 ? goal.slice(0, 190).replace(/\s+\S*$/, '').replace(/[.,;:!?]+$/, '') + '…' : goal;
@@ -923,6 +929,7 @@ function renderOpenProblems(slug?: string) {
     item.append(card);
     list.append(item);
   }
+  heading.append(el('p', 'muted', `${openCount} open · ${closedCount} closed`));
   section.append(list);
   return section;
 }

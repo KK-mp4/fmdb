@@ -22,6 +22,6 @@ Using the same idea KK made a bidirectional flying machine with four movement mo
 
 ![Machine #1646, with two directions of travel and four movement modes of 13 and 15 gt/cycle](assets/2.webp)
 
-A four-way flying machine can have 4 movement modes, one for each direction. For example, [machine #1298](/?id=1298) has modes `(-1, 0, 0, 10)`, `(1, 0, 0, 10)`, `(0, 0, -1, 10)`, and `(0, 0, 1, 10)`.
+A quadridirectional flying machine can have 4 movement modes, one for each direction. For example, [machine #1298](/?id=1298) has modes `(-1, 0, 0, 10)`, `(1, 0, 0, 10)`, `(0, 0, -1, 10)`, and `(0, 0, 1, 10)`.
 
 [FM-1965](/?id=1965) by DicoTheRedstoner and Sidney600MC has 16 modes in a single direction. It moves one block per cycle with periods from 57 to 84 game ticks in steps of 3, then 90, 96, 102, 105, 108 and 114 ticks. This gives a lower bound of 16 on the maximum number of modes.

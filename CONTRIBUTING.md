@@ -56,5 +56,6 @@ Commit the vendored changes and refreshed `data/fmdb.sqlite3` in the same PR. Ma
 ## Website and archive changes
 
 - For local web development, install `wasm-pack` 0.13.1, then run `pnpm build:wasm`, `pnpm catalog:sync`, and `pnpm dev`. For web PRs, run `pnpm build`, `pnpm exec tsc --noEmit`, and `pnpm test:browser`. [CI workflow](.github/workflows/ci.yml)
-- For a new open problem, add `web/open-problems/<id>.md` with a title and `## Goal`. Add the same numeric ID to `open_problems` in SQLite with `solved = 0` and a difficulty from 0 to 100.
+- For a new open problem, add `web/open-problems/<id>/README.md` with a title and `## Goal`. Add the same numeric ID to `open_problems` in SQLite with `solved = 0` and a difficulty from 0 to 100. Commit the updated `data/fmdb.sqlite3` and refresh the site data as described below.
+- Number attachments within each problem's `assets/` directory in order of first use, keeping their extensions. Use relative links such as `![Engine](assets/1.webp)` and `[Download schematic](assets/2.schematic)`. Link to another problem with `[Problem #13](../13/README.md#relaxed-definition)`.
 - For timeline milestones, add a row to `timeline_events` with the title, UTC Unix timestamp, and date precision (`day`, `minute`, or `second`). Use SQLite 3.45+ when editing the database directly, commit `data/fmdb.sqlite3`, and refresh local site data with `cargo run --locked -p fmdb-native -- build-site --out .cache/site`.

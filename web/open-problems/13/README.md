@@ -1,51 +1,48 @@
-# Constructing all flying machine speeds
+# Constructing all rational flying machine speeds
 
 ## Statement
 
 We define a flying machine as a non-empty (contains at least one block) set of blocks that has at least one displacement vector v in Z^3 different from 0 and a period T > 0 such that, when the 'flying machine' is activated, it translates by v in T game ticks.
 
-For a valid flying machine, we define its speed (in blocks per game-tick) as |v|_1/T with |v|_1 the [taxicab norm](https://en.wikipedia.org/wiki/Taxicab_geometry) of the displacement vector.
-The speed s in blocks per second is 20*|v|_1/T.
+For a valid flying machine, we define its speed (in blocks per game tick) as `|v|_1/T` with `|v|_1` the [taxicab norm](https://en.wikipedia.org/wiki/Taxicab_geometry) of the displacement vector.
+The speed in blocks per second is `20 × |v|_1/T`.
 
 ## Goal
 
-For all rational numbers 'x' strictly greater than 0 and up to the current known upper bound (see [Open problem n°1](1.md)), create a horizontal unidirectional engine with a speed of 'x' blocks per second.
+For each positive rational speed up to the current upper bound in [problem #1](../1/README.md), construct a horizontal unidirectional engine that reaches that speed.
 
 The goal assumes an unlimited world (see [In-game limits](#in-game-limits)).
 
 
 ## How to start
 
-(Upcoming page to visualize all speeds achieved)
+For engines that move one block per cycle, the speed is `20/T`. A starting point is to combine three common piston extension delays into a period `T = 3a + 4b + 6c` for nonnegative integers `a`, `b` and `c`.
 
-Slow speeds are easiest as, for most common engines, |v|_1=1 so the speed is 20/T.
-Easy periods include all integer coefficients (a,b,c) in N^3 giving T=3a+4b+6c, as there are 3 common '1-piston' extension delays:
  * 3 gt by pushing a normal piston into a position where it is powered by a redstone block
  * 4 gt by pushing any piston alongside an observer
  * 6 gt by pushing a sticky piston alongside an observer that will retract 6gt later
-This gives that all integers T are constructible except 1, 2 and 5. The minimum number of a+b+c = number of extensions is ceil(T/2) - floor(T/3) ~ T/6.
-For T=3gt, this gives the speed 6.666... which is not realizable in game (proven bound <6.2 bps), but T=4gt was done in the [5bps engine by Mythical Pingu and ZooM Strike](https://flying-machine-db.vercel.app/?id=987), T=5gt gives a 4bps engine like [this one](https://flying-machine-db.vercel.app/?id=404), T=6gt gives the classic [supercharged engine]() for example. Bigger periods / slower speeds are tracked on the website and are more doable as T increases.
 
-Another class of easily constructable engines are big engine speeds: from 2 moving stations that bounce a flying machine (with period Q) and the stations move one forward after the return of the bouncer (a 2-way engine), then with the two stations separated by a distance d, the bouncer travels 2d per period T, and takes T=2d*Q+R_1+R_2 game ticks, with R_1 & R_2 the tick delay time for each return (time to change direction).
+These delays sum to every positive integer except 1, 2 and 5. A working engine also has to move its own components within the piston push limit. For instance, the 3-tick sum would give 20/3 blocks per second, above the proven bound for classic horizontal engines.
 
-With the 2-way reversible lamp design, get the ticks; then with Q = 10gt, we get R_1+R_2+20*d=T ==> 20/T ~ 1/d, all the Egyptian fractions-ish.
+For faster speeds, a machine can travel several blocks per cycle. [FM-987](/?id=987) moves 3 blocks in 12 ticks for 5 blocks per second. [FM-404](/?id=404) moves 2 blocks in 10 ticks for 4 blocks per second. [FM-1510](/?id=1510) moves 1 block in 6 ticks for 10/3 blocks per second.
 
-A more complex way forward would be to use the bouncer idea but with a least common multiple detection to go one block forward. With 2 machines of cycle P1 and P2, they both arrive at the same time in lcm(P1,P2)=P1\*P2 if they are coprime, thus bringing the ability to multiply speeds, as P1 ==> speed S1 = 1/P1 bpgt (blocks per game tick) and S2 = 1/P2 bpgt but the lcm-machine period is P1\*P2 thus S = 1/(P1\*P2) bpgt = S1*S2.
-Note that this allows easier constructions of slower flying machines but does not give any new speeds, as the period set is still the integers.
+To get slower speeds, bounce a two-way engine between two moving stations. If the stations are `d` blocks apart and the engine takes `Q` ticks per block, a round trip takes `T = 2dQ + R₁ + R₂` ticks, where `R₁` and `R₂` are the delays for reversing direction. If each station advances one block per round trip, the overall speed is `20/T` blocks per second.
 
-## Solved: which speeds are possible
+For a reversible lamp engine with `Q = 10`, this gives `T = 20d + R₁ + R₂`. As the separation grows, the speed approaches `1/d` blocks per second.
 
-This section is about timing only: it does not say that a flying machine exists for each speed.
+Another approach is to advance one block whenever two engines with periods `P₁` and `P₂` return to their starting phases together. For coprime periods, this happens every `P₁ × P₂` ticks. This can produce a long period from two short ones.
+
+## Timing result
+
+The timing model gives a pair of integers for every speed in its range. Constructing a machine for each speed remains open.
 
 Assume a minimum of 3 game ticks per block of net displacement, so that 3|v|_1 ≤ T. **The speeds allowed by this timing are exactly the rational numbers x with 0 < x ≤ 20/3 blocks per second.** The value 20/3 is only the timing limit: the proven upper bounds on real engines are lower.
 
 ### Proof of rationality for simple engines
-For any engine with a displacement vector v and a period T, the speed is 20*|v|_1/T bps, which is always a rational number as |v|_1 and T are integers.
+For any engine with a displacement vector v and a period T, the speed is `20 × |v|_1/T` blocks per second, which is always a rational number as `|v|_1` and `T` are integers.
 Any strict flying machine according to the [Statement](#statement) has a rational speed.
 
-Conversely, for any rational a/b in the interval, with positive integers a and b, choose |v|_1 = a and T = 20b. This gives 20*|v|_1/T = a/b, and a/b ≤ 20/3 gives 3|v|_1 ≤ T.
-
-Take a bouncer between two stations that each move by 1 block when bouncing the bouncer back. The overall speed is U_0=1/P with P the total period.
+Conversely, for any rational a/b in the interval, with positive integers a and b, choose `|v|_1 = a` and `T = 20b`. This gives `20 × |v|_1/T = a/b`, and `a/b ≤ 20/3` gives `3|v|_1 ≤ T`.
 
 ### In-game limits
 
@@ -70,7 +67,7 @@ def speeds(max_blocks):
 
 ### Speed sequence
 
-[![Scatter plot of 445 distinct speeds grouped by displacement from 1 to 6 blocks per cycle. Each group descends as cycle length increases. A dashed line marks 5 blocks per second.](images/cycle-speed-sequence.webp)](images/cycle-speed-sequence.webp)
+[![Scatter plot of 445 distinct speeds grouped by displacement from 1 to 6 blocks per cycle. Each group descends as cycle length increases. A dashed line marks 5 blocks per second.](assets/1.webp)](assets/1.webp)
 
 The first group runs from `20/3` to `1/2` blocks per second. The two-block group starts at `40/7` because the six-tick pair is already represented. The dashed line marks the 5 blocks per second catalog record at the time of writing. [Machine #987](https://flying-machine-db.vercel.app/?id=987) moves 3 blocks in 12 game ticks per cycle.
 

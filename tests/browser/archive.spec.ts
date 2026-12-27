@@ -782,12 +782,17 @@ test('open problem pages render Markdown and local images after direct navigatio
   await expect(article.getByRole('heading', { name: title, level: 1 })).toBeVisible();
   await expect(article.getByRole('heading', { name: 'Goal', level: 2 })).toBeVisible();
   await expect(article.getByRole('heading', { name: 'Known upper bound', level: 2 })).toBeVisible();
+  await expect(article.getByRole('link', { name: 'FM-452' })).toHaveAttribute('href', '/?id=452');
+  await expect(article.getByRole('link', { name: 'FM-1987' })).toHaveAttribute('href', '/?id=1987');
   await expect(page.locator('.problem-detail > .problem-meta')).toContainText('Problem #3');
   await expect(page.locator('.problem-detail > .problem-meta')).toContainText('Difficulty 80/100');
   await page.reload();
   await expect(page).toHaveTitle(`${title} | Flying Machine DB`);
-  const image = article.getByRole('img', { name: 'Horizontal flying machine with 5 sticky pistons, 25 gt/cycle, by DividedByZero and Shinji' });
-  await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0);
+  const images = article.getByRole('img');
+  await expect(images).toHaveCount(3);
+  await expect(images.last()).toHaveAccessibleName(/18 gt\/cycle/);
+  await expect.poll(() => images.evaluateAll(elements =>
+    elements.every(element => (element as HTMLImageElement).naturalWidth > 0))).toBe(true);
 
   await page.getByRole('link', { name: '← Open problems' }).click();
   await expect(page).toHaveURL('/open-problems');
@@ -800,18 +805,20 @@ test('open problem cards show stored status, difficulty, and Goal previews in nu
   expect(catalog.open_problems?.map(problem => [problem.id, problem.solved, problem.difficulty])).toEqual([
     [1, false, 100], [2, true, 100], [3, false, 80], [4, false, 60],
     [5, false, 70], [6, false, 15], [7, false, 90], [8, false, 100],
-    [9, false, 80], [10, false, 30], [11, false, 70], [12, false, 100],
-    [13, true, 15], [14, true, 20],
+    [9, false, 80], [10, true, 30], [11, false, 70], [12, false, 100],
+    [13, false, 70], [14, true, 70], [15, false, 100], [16, false, 90],
+    [17, false, 70], [18, false, 80],
   ]);
   await page.goto('/open-problems');
   const cards = page.locator('.problem-list-link');
-  await expect(cards).toHaveCount(14);
-  await expect(cards.locator('.eyebrow')).toHaveText(Array.from({ length: 14 }, (_, index) => `#${index + 1}`));
+  await expect(cards).toHaveCount(18);
+  await expect(cards.locator('.eyebrow')).toHaveText(Array.from({ length: 18 }, (_, index) => `#${index + 1}`));
   await expect(cards.locator('.problem-status.solved')).toHaveCount(3);
   await expect(cards.nth(1).locator('.problem-status')).toHaveText('Solved');
-  await expect(cards.last().locator('.problem-status')).toHaveText('Solved');
+  await expect(cards.nth(9).locator('.problem-status')).toHaveText('Solved');
+  await expect(cards.last().locator('.problem-status')).toHaveText('Open');
   await expect(cards.nth(2).locator('.problem-goal')).toContainText('Construct a unidirectional horizontal flying machine with a slimeball cost of at most 4');
-  await expect(cards.nth(2).locator('.problem-goal')).toHaveText(/…$/);
+  await expect(cards.nth(2).locator('.problem-goal')).toContainText('no honey blocks');
   await expect(cards.first().locator('.problem-goal')).toContainText('Improve the upper bound on flying machine speed.');
   await expect(cards.nth(5).getByRole('meter', { name: 'Difficulty' })).toHaveAttribute('value', '15');
   await page.setViewportSize({ width: 390, height: 844 });
@@ -823,10 +830,19 @@ test('open problem cards show stored status, difficulty, and Goal previews in nu
   await expect(page.locator('.problem-detail > .problem-meta')).toContainText('Difficulty 100/100');
   const attachment = page.getByRole('link', { name: '4 × 4 × 4 challenge spreadsheet' });
   const attachmentUrl = await attachment.getAttribute('href');
-  expect(attachmentUrl).toMatch(/^\/assets\/4x4x4-chart-.*\.xlsx$/);
+  expect(attachmentUrl).toMatch(/^\/assets\/1-.*\.xlsx$/);
   const spreadsheet = await request.get(attachmentUrl!);
   expect(spreadsheet.ok()).toBe(true);
   expect((await spreadsheet.body()).subarray(0, 2).toString()).toBe('PK');
+
+  await page.goto('/open-problems/10');
+  await expect(page.locator('.problem-detail .problem-status')).toHaveText('Solved');
+  await expect(page.getByRole('link', { name: 'FM-1967' })).toHaveAttribute('href', '/?id=1967');
+  await expect(page.getByRole('link', { name: 'FM-2006' })).toHaveAttribute('href', '/?id=2006');
+  const schematic = page.getByRole('link', { name: 'original schematic' });
+  const original = await request.get((await schematic.getAttribute('href'))!);
+  expect(createHash('sha256').update(await original.body()).digest('hex'))
+    .toBe(catalog.machines.find(machine => machine.id === 1967)!.original_sha256);
 });
 
 test('agent prompt copies the site join instructions and handles clipboard failure', async ({ page, context, request }) => {
@@ -834,6 +850,7 @@ test('agent prompt copies the site join instructions and handles clipboard failu
   expect(response.ok()).toBe(true);
   expect(response.headers()['content-type']).toContain('text/plain');
   const instructions = await response.text();
+  expect(instructions).toContain('/web/open-problems/N/README.md');
   expect(instructions).toContain('https://github.com/Dryhb/Lean-MineCraft-Model/pulls');
   expect(instructions).toContain('https://github.com/KK-mp4/fmdb/pulls');
 

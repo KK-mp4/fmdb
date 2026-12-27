@@ -42,7 +42,7 @@ Also investigate the boundary cases: is `f(1)` undefined because no qualifying m
 
 ## Results of the 4 × 4 × 4 challenge
 
-The original results are preserved in the [4 × 4 × 4 challenge spreadsheet](data/4x4x4-chart.xlsx). It separates deterministic linear, deterministic nonlinear, random linear, and random nonlinear designs. Its travel-time formulas use distance as their variable; that variable is distinct from the cube side length `n` used above.
+The original results are preserved in the [4 × 4 × 4 challenge spreadsheet](assets/1.xlsx). It separates deterministic linear, deterministic nonlinear, random linear, and random nonlinear designs. Its travel-time formulas use distance as their variable; that variable is distinct from the cube side length `n` used above.
 
 Selected entries from its **Deterministic Linear** sheet are reproduced below. The times are recorded challenge results, not certified values of `f(4)` under this problem's rules.
 

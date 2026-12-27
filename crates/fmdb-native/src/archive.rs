@@ -10,7 +10,7 @@ use nucleation::formats::snapshot::from_snapshot;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::{collections::BTreeMap, path::Path};
 
-const SCHEMA_VERSION: i32 = 17;
+const SCHEMA_VERSION: i32 = 18;
 
 pub struct Archive {
     pub connection: Connection,
@@ -305,6 +305,9 @@ impl Archive {
         }
         if version < 17 {
             tx.execute_batch(include_str!("../../../migrations/017_designer_display_name.sql"))?;
+        }
+        if version < 18 {
+            tx.execute_batch(include_str!("../../../migrations/018_open_problem_updates.sql"))?;
         }
         if version < SCHEMA_VERSION {
             tx.execute("UPDATE archive_meta SET value = ?1 WHERE key = 'schema_version'", [SCHEMA_VERSION.to_string()])?;

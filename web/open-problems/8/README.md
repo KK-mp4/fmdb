@@ -1,4 +1,4 @@
-# Existence of unidirectional horizontal flying machine in Minecraft Beta 1.7
+# Existence of a unidirectional horizontal flying machine in Minecraft Beta 1.7
 
 ## Statement
 
@@ -9,11 +9,9 @@ The required components in a flying machine (>= 2 pistons and a movable power so
 
 ## Goal
 
-Realize:
- * a valid flying machine in Beta 1.7, or
- * prove it is not possible
+Construct a unidirectional horizontal flying machine in Minecraft Beta 1.7, or prove that no such machine exists.
 
 
 ## How to start
 
-A good way to start is to look at [xxx_limoguy_xxx]() work in the [Slimeless Tech Archive](https://discord.gg/D6xSnEQYgu), where the current design that is the closest is a flying machine that requires a detector rail support track.
+The closest known design by xxx_limoguy_xxx in the [Slimeless Tech Archive](https://discord.gg/D6xSnEQYgu) requires a detector rail support track.

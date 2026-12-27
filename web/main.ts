@@ -947,6 +947,7 @@ function render() {
     disposePage = mountPareto(root, matchingMachines(), machine => machineCard(machine, true), catalogFilterLink());
   } else if (page === 'open-problems') {
     root.append(renderOpenProblems(openProblemsRoute.exec(location.pathname)?.[1]));
+    if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
   } else if (page === 'engines') {
     mountModels(root, catalog, archiveLink);
   } else if (page === 'about') {

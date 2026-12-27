@@ -114,6 +114,7 @@ a.trophy-badge:hover,a.trophy-badge:focus-visible{
 
 .open-problems{max-width:1080px}
 .problem-detail{max-width:760px}
+.problem-content [id]{scroll-margin-top:calc(var(--site-header-height) + 16px)}
 .problem-intro{max-width:65ch;margin-top:12px}
 .problem-join{display:grid;gap:12px;margin:26px 0;padding:24px}
 .problem-join>p:empty{display:none}

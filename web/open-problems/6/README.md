@@ -20,13 +20,17 @@ The separate [argument ruling out machines made only of pistons](https://github.
 
 The current horizontal record, proposed by KK and built by Pingu, uses 2 pistons and 1 detector rail, giving a redstone dust cost of 2 + 1/6 = 13/6.
 
-![Horizontal flying machine with a redstone dust cost of 13/6, proposed by KK and built by Pingu](images/3%20redstone.webp)
+![Horizontal flying machine with a redstone dust cost of 13/6, proposed by KK and built by Pingu](assets/1.webp)
 
-## Downward construction
+## Downward constructions
+
+On 28 January 2022, Leonhard Euler built [FM-1998](/?id=1998). It descends one block every 41 game ticks. A minecart activates its detector rail, and the two pistons and rail cost 2 + 1/6 = 13/6 redstone dust.
+
+![FM-1998 by Leonhard Euler, a downward flying machine with two pistons and a minecart on a detector rail](assets/3.webp)
 
 On 9 December 2026, Dryhb created a unidirectional downward flying machine with a redstone dust cost of 2. This establishes an upper bound of 2 for downward flight; the horizontal problem above remains open.
 
-![Unidirectional downward flying machine with a redstone dust cost of 2, created by Dryhb on 9 December 2026](images/2%20redstone.webp)
+![Unidirectional downward flying machine with a redstone dust cost of 2, created by Dryhb on 9 December 2026](assets/2.webp)
 
 ## Movable power sources
 

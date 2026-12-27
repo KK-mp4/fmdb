@@ -53,7 +53,7 @@ Another example, with a 3.33... blocks per second [ilmango engine](https://flyin
 
 The current best upper bound rests on the fact that, without slime nor honey, there is no way to move rows without having pistons for that row.
 The bound is 80*(C-m)/(13C-12m+11r) blocks per second.
-For example, the fastest engine in the database right now, this [18 gt = 1.111... bps engine](https://flying-machine-db.vercel.app/?id=1164), C=164, n=67, m=97, r=15, u=0 ==> upper bound of 4.73... blocks per second.
+For the [18 gt = 1.111... bps engine](https://flying-machine-db.vercel.app/?id=1164), C=164, n=67, m=97, r=15, u=0 ==> upper bound of 4.73... blocks per second. [FM-1995](/?id=1995) by Shinji and DividedByZero reaches 2.222... blocks per second with a 9 gt cycle.
 
 ### Classic Vertical
 

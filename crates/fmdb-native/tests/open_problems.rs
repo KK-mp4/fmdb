@@ -26,11 +26,13 @@ fn problem_metadata_migrates_and_preserves_edits_on_reopen() -> Result<()> {
 
     let archive = Archive::open(&path)?;
     let problems = archive.open_problems()?;
-    let difficulties = [100, 100, 80, 60, 70, 15, 90, 100, 80, 30, 70];
+    let difficulties = [
+        100, 100, 80, 60, 70, 15, 90, 100, 80, 30, 70, 100, 70, 70, 100, 90, 70, 80,
+    ];
     assert_eq!(problems.len(), difficulties.len());
     for (index, (problem, difficulty)) in problems.iter().zip(difficulties).enumerate() {
         assert_eq!(problem.id, index as i64 + 1);
-        assert_eq!(problem.solved, index == 1);
+        assert_eq!(problem.solved, matches!(problem.id, 2 | 10 | 14));
         assert_eq!(problem.difficulty, difficulty);
     }
     assert!(archive

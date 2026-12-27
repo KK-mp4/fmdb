@@ -8,7 +8,7 @@ We define P(t) as the period of the machine at time t. A period requires the mac
 
 **A flying machine is aperiodic if its period function P(t) is not itself periodic.**
 
-A machine that never comes back to an earlier state, even up to a displacement, cannot be a flying machine in the strict sense. It is acceptable here if it fits a looser definition, such as the [relaxed or loose ones](13.md#relaxed-definition).
+A machine that never comes back to an earlier state, even up to a displacement, cannot be a flying machine in the strict sense. It is acceptable here if it fits a looser definition, such as the [relaxed or loose ones](../13/README.md#relaxed-definition).
 
 ## Goal
 
@@ -25,6 +25,6 @@ Further questions: how complex can the period function be?
 
 ## How to start
 
-Nonlinear machines, such as [relaxed flying machines](13.md#relaxed-definition) with growing gaps, break constant periodicity.
+Nonlinear machines, such as [relaxed flying machines](../13/README.md#relaxed-definition) with growing gaps, break constant periodicity.
 
 Some fast flying machines push and pull with timings of 3 and 4 game ticks. These are not different periods in the sense above, as the machine looks different at each step and has not come back to the same state.

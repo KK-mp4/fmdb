@@ -18,20 +18,20 @@ A nonempty flying machine has a pinhole size of at least 1, so the upward record
 
 The current records give upper bounds on the minimum pinhole size. For horizontal and downward flight, the lower bound of 1 leaves a gap to the known constructions of size 3.
 
-| Direction | Lower bound | Best known construction | Designers | Date | Source |
-| --- | ---: | ---: | --- | --- | --- |
-| Upwards | 1 | 1 | Eddxample | 29 October 2017 | [Video](https://youtu.be/EU_4QeRMyUQ) |
-| Downwards | 1 | 3 | KK and Pingu | 19 September 2021 | [Video](https://youtu.be/6lySlmnePDI) |
-| Horizontal | 1 | 3 | Euler | 18 June 2023 | [Video](https://youtu.be/JMhO5sycFTM) |
+| Direction | Lower bound | Best known construction | Machine | Designers | Date | Source |
+| --- | ---: | ---: | --- | --- | --- | --- |
+| Upwards | 1 | 1 | [FM-453](/?id=453) | EDDxample | 29 October 2017 | [Video](https://youtu.be/EU_4QeRMyUQ) |
+| Horizontal | 1 | 3 | [FM-1992](/?id=1992) | Leonhard Euler | 27 September 2023 | [Discord](https://discord.com/channels/770358260905148416/964947217658044436/1156388916111347773) |
+| Downwards | 1 | 3 | [FM-863](/?id=863) | KK and MythicalPingu | 19 September 2021 | [Video](https://youtu.be/6lySlmnePDI) |
 
 ### Upwards: pinhole size 1
 
-![Upward flying machine with pinhole size 1, by Eddxample](images/pinhole%20upwards.webp)
+[![FM-453 by EDDxample, an upward flying machine with pinhole size 1](assets/1.webp)](/?id=453)
 
 ### Horizontal: pinhole size 3
 
-![Horizontal flying machine with pinhole size 3, by Euler](images/pinhole%203%20horizontal.webp)
+[![FM-1992 by Leonhard Euler, a horizontal flying machine with pinhole size 3](assets/2.webp)](/?id=1992)
 
 ### Downwards: pinhole size 3
 
-![Downward flying machine with pinhole size 3, by KK and Pingu](images/pinhole%20downwards.webp)
+[![FM-863 by KK and MythicalPingu, a downward flying machine with pinhole size 3](assets/3.webp)](/?id=863)

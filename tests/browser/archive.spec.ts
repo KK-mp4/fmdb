@@ -883,6 +883,8 @@ test('Pareto frontier compares machine metrics, groups ties, and supports zoom a
   const desktopControls = (await y.boundingBox())!;
   expect(desktopChart.x).toBeGreaterThan(desktopControls.x + desktopControls.width);
   expect(desktopChart.y + desktopChart.height).toBeCloseTo(page.viewportSize()!.height, 0);
+  const footer = (await page.locator('.site-footer').boundingBox())!;
+  expect(footer.x + footer.width).toBeLessThanOrEqual(desktopChart.x);
   await expect(count).toHaveText('5 plotted · 3 on the frontier · 1 missing data');
   await expect(tie).toHaveText('2');
   await expect(scatterplot.getByRole('button', { name: /^Slower ·/ })).not.toHaveAccessibleName(/On the frontier/);
@@ -891,9 +893,12 @@ test('Pareto frontier compares machine metrics, groups ties, and supports zoom a
 
   await tie.hover();
   await expect(page.locator('#pareto-preview')).toContainText('2 machines at this point');
+  await expect(page.locator('#pareto-preview .machine-card h3')).toHaveText(['Compact', 'Compact twin']);
+  await expect(page.locator('#pareto-preview img')).toHaveCount(2);
   await tie.click();
+  await expect(page.locator('#pareto-preview')).toBeHidden();
   await expect(page.getByRole('link', { name: 'Compact', exact: true })).toHaveAttribute('href', '/?id=102');
-  await expect(page.getByRole('link', { name: 'Compact twin' })).toHaveAttribute('href', '/?id=103');
+  await expect(page.getByRole('link', { name: 'Compact twin', exact: true })).toHaveAttribute('href', '/?id=103');
 
   const box = (await scatterplot.boundingBox())!;
   const transform = () => tie.evaluate(button => button.style.transform);
@@ -910,6 +915,10 @@ test('Pareto frontier compares machine metrics, groups ties, and supports zoom a
   await expect.poll(transform).not.toBe(zoomed);
   await reset.click();
   await expect.poll(transform).toBe(original);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 500);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
 
   await y.selectOption('speed');
   await expect(x).toHaveValue('blocks');
@@ -926,6 +935,33 @@ test('Pareto frontier compares machine metrics, groups ties, and supports zoom a
   expect(mobileChart.y).toBeGreaterThan(mobileControls.y + mobileControls.height);
   expect(mobileChart.width).toBe(390);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
+test('Pareto previews limit large ties and let users browse all machines after selection', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const machines = Array.from({ length: 13 }, (_, i) => ({ ...catalog.machines[0], id: i + 1, name: `Machine ${i + 1}` }));
+  await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
+  await page.goto('/?page=pareto');
+  const point = page.locator('.pareto-point');
+  const preview = page.locator('#pareto-preview');
+  const selection = page.locator('#pareto-selection');
+  await point.hover();
+  await expect(preview.locator('.machine-card')).toHaveCount(3);
+  await expect(preview).toContainText('+10 more');
+  await page.mouse.move(0, 0);
+  await expect(preview).toBeHidden();
+  await point.focus();
+  await expect(preview).toBeVisible();
+  await point.press('Enter');
+  await expect(selection.locator('.machine-card')).toHaveCount(6);
+  await expect(page.getByLabel('Horizontal axis')).toBeInViewport();
+  const more = selection.getByRole('button', { name: /Show more/ });
+  await more.click();
+  await more.click();
+  await expect(more).toBeHidden();
+  await expect(selection.locator('h3')).toHaveText(machines.map(machine => machine.name));
+  await page.getByLabel('Horizontal axis').selectOption('volume');
+  await expect(selection).toBeHidden();
 });
 
 test('Pareto frontier applies the cycle limit on all axes', async ({ page, request }) => {

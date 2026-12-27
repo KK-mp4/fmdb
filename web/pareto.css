@@ -6,30 +6,48 @@
 .pareto-layout {
   --plot-point: var(--accent);
   --plot-frontier: var(--primary);
-  --pareto-sidebar-padding: clamp(16px, 2vw, 24px);
+  --pareto-sidebar-padding: clamp(14px, 1.5vw, 22px);
   display: grid;
-  grid-template-columns: clamp(242px, 21vw, 280px) minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
-  grid-template-areas:
-    "controls chart"
-    "readout chart";
-  min-height: calc(100dvh - var(--site-header-height, 0px));
+  grid-template-columns: clamp(270px, 24vw, 340px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "sidebar chart";
+  height: calc(100dvh - var(--site-header-height, 0px));
 }
 
-.pareto-sidebar,
-.pareto-readout {
+.pareto-sidebar {
+  grid-area: sidebar;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   min-width: 0;
-  padding-inline: var(--pareto-sidebar-padding);
   border-inline-end: 1px solid var(--border);
   background: var(--panel);
 }
 
-.pareto-sidebar {
+.pareto-controls,
+.pareto-readout {
+  padding-inline: var(--pareto-sidebar-padding);
+}
+
+.pareto-controls {
   grid-area: controls;
   display: grid;
-  align-content: start;
-  gap: 20px;
-  padding-block: 24px 16px;
+  gap: 16px;
+  padding-block: 20px 16px;
+}
+
+.pareto-sidebar .site-footer {
+  grid-area: footer;
+  margin: auto 0 0;
+  padding: 16px var(--pareto-sidebar-padding);
+  font-size: .75rem;
+  color: var(--muted);
+}
+
+.pareto-sidebar .site-footer p {
+  margin-bottom: 8px;
+  font-size: inherit;
 }
 
 .pareto-sidebar h1 {
@@ -70,7 +88,7 @@
 .pareto-stage {
   grid-area: chart;
   position: relative;
-  min-height: 360px;
+  min-height: 0;
 }
 
 .pareto-chart,
@@ -146,8 +164,11 @@
 }
 
 .pareto-point:not(:empty) {
-  width: 21px;
+  min-width: 21px;
+  width: auto;
   height: 21px;
+  padding-inline: 4px;
+  border-radius: 12px;
   background: var(--point-color);
   border: 1px solid var(--background);
 }
@@ -187,36 +208,90 @@
 
 .pareto-readout {
   grid-area: readout;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-bottom: 24px;
+  padding-bottom: 20px;
   overflow-wrap: anywhere;
 }
 
-.pareto-readout ul {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  list-style: none;
-  margin: 4px 0 0;
+#pareto-selection,
+#pareto-preview,
+.pareto-cards {
+  display: grid;
+  gap: 8px;
+}
+
+#pareto-preview {
+  position: absolute;
+  z-index: 2;
+  width: min(320px, 100% - 16px);
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--background);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 45%);
+  pointer-events: none;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.pareto-cards .machine-card {
+  display: grid;
+  grid-template-columns: 32% minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+}
+
+.pareto-cards .thumbnail-link,
+.pareto-cards .card-designer {
+  margin: 0;
+}
+
+.pareto-cards .card-content {
   padding: 0;
+}
+
+.pareto-cards h3 {
+  margin: 2px 0;
+  font-size: .88rem;
+  line-height: 1.25;
+}
+
+.pareto-cards .card-designer {
+  font-size: .78rem;
+  min-height: 0;
+}
+
+#pareto-preview h3 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+#pareto-preview .card-designer {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 @media (max-width: 760px) {
   .pareto-layout {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto;
-    grid-template-areas: "controls" "chart" "readout";
-    align-content: start;
-  }
-
-  .pareto-sidebar,
-  .pareto-readout {
-    border-inline-end: 0;
+    grid-template-areas: "controls" "chart" "readout" "footer";
+    height: auto;
   }
 
   .pareto-sidebar {
+    display: contents;
+  }
+
+  .pareto-controls,
+  .pareto-readout {
+    background: var(--panel);
+  }
+
+  .pareto-controls {
     gap: 12px;
     padding-block: 16px;
     border-bottom: 1px solid var(--border);

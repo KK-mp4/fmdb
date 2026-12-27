@@ -506,7 +506,7 @@ function trophyList(machines: readonly Machine[], linkToMachine = false) {
   return list.childElementCount ? list : null;
 }
 
-function machineCard(machine: Machine) {
+function machineCard(machine: Machine, compact = false) {
   const { id, name, creation_date, movement_modes } = machine;
   const card = el('article', 'machine-card');
   const imageLink = archiveLink('', id, 'thumbnail-link'); imageLink.setAttribute('aria-label', `View ${name}`);
@@ -521,6 +521,8 @@ function machineCard(machine: Machine) {
   }
   const content = el('div', 'card-content'); content.append(meta);
   const title = el('h3'); title.append(archiveLink(name, id)); content.append(title, el('p', 'muted card-designer', designerNames(machine)));
+  card.append(imageLink, content);
+  if (compact) return card;
   const trophies = trophyList([machine]);
   if (trophies) content.append(trophies);
   const stats = el('p', 'card-stats'); stats.append(el('span', '', `${machine.block_count} blocks`), el('span', 'muted', dimensions(machine)));
@@ -531,7 +533,6 @@ function machineCard(machine: Machine) {
     : '';
   const modes = `${count} movement ${count === 1 ? 'mode' : 'modes'}`;
   content.append(stats, el('p', 'accent small', `${cycle}${modes}`), archiveLink('View machine →', id, 'button card-open'));
-  card.append(imageLink, content);
   return card;
 }
 
@@ -943,7 +944,7 @@ function render() {
   } else if (page === 'timeline') {
     root.append(renderTimeline());
   } else if (page === 'pareto') {
-    disposePage = mountPareto(root, matchingMachines(), archiveLink, catalogFilterLink());
+    disposePage = mountPareto(root, matchingMachines(), machine => machineCard(machine, true), catalogFilterLink());
   } else if (page === 'open-problems') {
     root.append(renderOpenProblems(openProblemsRoute.exec(location.pathname)?.[1]));
   } else if (page === 'engines') {

@@ -10,7 +10,7 @@ use nucleation::formats::snapshot::from_snapshot;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::{collections::BTreeMap, path::Path};
 
-const SCHEMA_VERSION: i32 = 16;
+const SCHEMA_VERSION: i32 = 17;
 
 pub struct Archive {
     pub connection: Connection,
@@ -151,6 +151,15 @@ pub fn pipeline_revision() -> String {
     if revision == "f18c42a9eae5599789cfa96821fb16732bb020dff6683fa7a397edb2bf413096" {
         return "119f73bcc03c181ee73c71a22d9fff9154ddcdfed1423b0b8d8abb6d65def86e".into();
     }
+    // No unlocked catalog source contains glass panes. The subsequent addition
+    // of Designer.display_name only changes catalog metadata.
+    if matches!(
+        revision.as_str(),
+        "9c16e1891f52271eb41415d8f15bf60d6ea0ff5c9acadb4277b6887549d3f2d3"
+            | "e951584698de4043a2f4d4a6a208db7c39972a8b4d18020aadc9ea290e129738"
+    ) {
+        return "dfeb84bb67dc513b2efc6e93742d386bfdcdc90a25785c730649071010e0a2c4".into();
+    }
     revision
 }
 
@@ -192,6 +201,20 @@ pub(crate) fn compatible_engine_revision(revision: String) -> String {
             "f557eda2da6450d9e5bf8f5028dddb1020e3bb4b6b361b02c71148b89e3b6e02".into()
         }
         "5832489e7f30fa5a2ca639cf7a3d828ab65acb00c2f7696896b6a2ac908c323c" => {
+            "3506083a4f7d460df11428cb810066b5aed2f150ffa5e36eebe2b5c2792e523f".into()
+        }
+        // Glass panes now select wall-capable engines. The simulators still
+        // measure the same normalized wall states.
+        "7ca0a91df57e5e3f310113a7f4e85794661c05a916bf4969446bd48266c4c5be" => {
+            "5bff1fa4e521a20895443c604938c93c2c1deaab744e7aca2cd4e8018482f74b".into()
+        }
+        "1c856a132bdaf367b848f34f746ac14c641807d0ab13c53b4cbf98a53b39851f" => {
+            "32366f618d330bbe92be3cf2615af38f6e1b639df988857505dca976c463200f".into()
+        }
+        "f45c97bb73d8e17d36261bc91d487c2bbbb03b4d7a2c753b61037521e19ea638" => {
+            "f557eda2da6450d9e5bf8f5028dddb1020e3bb4b6b361b02c71148b89e3b6e02".into()
+        }
+        "c01e45533653f392f0e60dbf6b7ae44b1dd3dcb975e72733d8581c2e09da32e6" => {
             "3506083a4f7d460df11428cb810066b5aed2f150ffa5e36eebe2b5c2792e523f".into()
         }
         _ => revision,
@@ -279,6 +302,9 @@ impl Archive {
         }
         if version < 16 {
             tx.execute_batch(include_str!("../../../migrations/016_optimized_publication.sql"))?;
+        }
+        if version < 17 {
+            tx.execute_batch(include_str!("../../../migrations/017_designer_display_name.sql"))?;
         }
         if version < SCHEMA_VERSION {
             tx.execute("UPDATE archive_meta SET value = ?1 WHERE key = 'schema_version'", [SCHEMA_VERSION.to_string()])?;
@@ -546,13 +572,14 @@ impl Archive {
         let table = designer_storage_name(self.schema_version);
         let youtube_columns = designer_youtube_columns(self.schema_version);
         let dc_user_id = designer_discord_id_column(self.schema_version);
+        let display_name = designer_display_name_column(self.schema_version);
         let mut statement = self.connection.prepare(&format!(
             "SELECT id, dc_username, dc_name, mc_uuid, mc_name, {youtube_columns},
-                    {dc_user_id}, avatar IS NOT NULL FROM {table} ORDER BY id"
+                    {dc_user_id}, {display_name}, avatar IS NOT NULL FROM {table} ORDER BY id"
         ))?;
         let rows = statement.query_map([], |row| {
             let id: i64 = row.get(0)?;
-            let has_avatar: bool = row.get(8)?;
+            let has_avatar: bool = row.get(9)?;
             Ok(Designer {
                 id,
                 dc_username: row.get(1)?,
@@ -562,6 +589,7 @@ impl Archive {
                 youtube_name: row.get(5)?,
                 youtube_username: row.get(6)?,
                 dc_user_id: row.get(7)?,
+                display_name: row.get(8)?,
                 avatar_url: has_avatar.then(|| format!("/files/designers/{id}.webp")),
             })
         })?;
@@ -698,6 +726,14 @@ fn designer_youtube_columns(schema_version: i32) -> &'static str {
     }
 }
 
+fn designer_display_name_column(schema_version: i32) -> &'static str {
+    if schema_version >= 17 {
+        "display_name"
+    } else {
+        "NULL AS display_name"
+    }
+}
+
 fn match_designer(
     connection: &Connection,
     schema_version: i32,
@@ -707,12 +743,14 @@ fn match_designer(
     let table = designer_storage_name(schema_version);
     let youtube_columns = designer_youtube_columns(schema_version);
     let dc_user_id = designer_discord_id_column(schema_version);
+    let display_name = designer_display_name_column(schema_version);
     let mut statement = connection.prepare_cached(&format!(
         "SELECT id FROM (
-            SELECT id, dc_username, dc_name, mc_name, {youtube_columns}, {dc_user_id} FROM {table}
+            SELECT id, dc_username, dc_name, mc_name, {youtube_columns}, {dc_user_id}, {display_name}
+            FROM {table}
          )
          WHERE dc_username=?1 OR dc_name=?2 OR mc_name=?3 OR youtube_name=?4 OR youtube_username=?5
-               OR dc_user_id=?6
+               OR dc_user_id=?6 OR display_name=?7
          ORDER BY id LIMIT 2"
     ))?;
     let mut rows = statement.query(params![
@@ -722,6 +760,7 @@ fn match_designer(
         profile.youtube_name,
         profile.youtube_username,
         profile.dc_user_id,
+        profile.display_name,
     ])?;
     let first = rows.next()?.map(|row| row.get::<_, i64>(0)).transpose()?;
     if let (Some(first), Some(second)) = (first, rows.next()?) {
@@ -742,16 +781,19 @@ fn store_designer_ids(tx: &Connection, metadata: &Metadata) -> Result<String> {
             profile.youtube_name,
             profile.youtube_username,
             profile.dc_user_id,
+            profile.display_name,
         ];
         let id = if let Some(id) = match_designer(tx, SCHEMA_VERSION, &profile)? {
             tx.execute(
                 "UPDATE designers SET dc_username=coalesce(dc_username,?1), dc_name=coalesce(dc_name,?2),
                     mc_name=coalesce(mc_name,?3), youtube_name=coalesce(youtube_name,?4),
-                    youtube_username=coalesce(youtube_username,?5), dc_user_id=coalesce(dc_user_id,?6)
-                 WHERE id=?7 AND (
+                    youtube_username=coalesce(youtube_username,?5), dc_user_id=coalesce(dc_user_id,?6),
+                    display_name=coalesce(display_name,?7)
+                 WHERE id=?8 AND (
                     (dc_username IS NULL AND ?1 IS NOT NULL) OR (dc_name IS NULL AND ?2 IS NOT NULL)
                     OR (mc_name IS NULL AND ?3 IS NOT NULL) OR (youtube_name IS NULL AND ?4 IS NOT NULL)
                     OR (youtube_username IS NULL AND ?5 IS NOT NULL) OR (dc_user_id IS NULL AND ?6 IS NOT NULL)
+                    OR (display_name IS NULL AND ?7 IS NOT NULL)
                  )",
                 params![
                     profile.dc_username,
@@ -760,14 +802,15 @@ fn store_designer_ids(tx: &Connection, metadata: &Metadata) -> Result<String> {
                     profile.youtube_name,
                     profile.youtube_username,
                     profile.dc_user_id,
+                    profile.display_name,
                     id,
                 ],
             )?;
             id
         } else {
             tx.execute(
-                "INSERT INTO designers(dc_username, dc_name, mc_name, youtube_name, youtube_username, dc_user_id)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO designers(dc_username, dc_name, mc_name, youtube_name, youtube_username, dc_user_id, display_name)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 values,
             )?;
             tx.last_insert_rowid()

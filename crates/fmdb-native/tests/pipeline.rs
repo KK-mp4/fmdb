@@ -268,6 +268,8 @@ fn normalization_keeps_functional_blocks_and_rejects_unsupported_content() {
         "red",
         "black",
     ] {
+        let pane = schematic::normalize(block(&format!("{color}_stained_glass_pane"))).unwrap();
+        assert_eq!(pane.name, "minecraft:cobblestone_wall");
         let plain = schematic::normalize(block(&format!("{color}_terracotta"))).unwrap();
         assert_eq!(plain.name, "minecraft:cobblestone");
         assert!(plain.properties.is_empty());
@@ -300,16 +302,65 @@ fn normalization_keeps_functional_blocks_and_rejects_unsupported_content() {
             format!("minecraft:{name}")
         );
     }
-    for name in ["water", "lava", "red_sand", "gravel", "redstone_wire"] {
+    for name in [
+        "water",
+        "lava",
+        "red_sand",
+        "gravel",
+        "redstone_wire",
+        "iron_bars",
+    ] {
         assert!(schematic::normalize(block(name)).is_err(), "{name}");
     }
-    let mut wet = block("oak_slab");
-    wet.properties.insert("waterlogged".into(), "true".into());
-    assert!(schematic::normalize(wet).is_err());
+    for name in ["oak_slab", "glass_pane", "blue_stained_glass_pane"] {
+        let mut wet = block(name);
+        wet.properties.insert("waterlogged".into(), "true".into());
+        assert!(schematic::normalize(wet).is_err());
+    }
     assert_eq!(
         schematic::normalize(block("oak_trapdoor")).unwrap().name,
         "minecraft:iron_trapdoor"
     );
+}
+
+#[test]
+fn import_normalizes_glass_panes_as_connected_walls() -> Result<()> {
+    let mut source = prepared("test_engine_1.schematic").schematic;
+    for (x, name) in [
+        (0, "minecraft:glass_pane"),
+        (4, "minecraft:blue_stained_glass_pane"),
+    ] {
+        source.set_block(
+            x,
+            0,
+            1,
+            &nucleation::BlockState::new(name)
+                .with_property("north", "true")
+                .with_property("east", "false")
+                .with_property("waterlogged", "false"),
+        );
+    }
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("engine.litematic");
+    std::fs::write(
+        &path,
+        nucleation::formats::litematic::to_litematic(&source)?,
+    )?;
+    let imported = import::prepare(&path, temp.path(), 6000)?;
+    for x in [0, 4] {
+        let wall = imported
+            .blocks
+            .iter()
+            .find(|b| b.pos == Pos::new(x, 0, 1))
+            .context("missing normalized pane")?;
+        assert_eq!(wall.name, "minecraft:cobblestone_wall");
+        assert_eq!(wall.properties["north"], "low");
+        assert_eq!(wall.properties["east"], "none");
+        assert_eq!(wall.properties["up"], "true");
+        assert!(!wall.properties.contains_key("waterlogged"));
+    }
+    verified_export(&imported.schematic, "1.15.2", "litematic")?;
+    Ok(())
 }
 
 #[test]
@@ -703,10 +754,11 @@ fn designer_profiles_resolve_by_any_field_and_reject_ambiguous_matches() -> Resu
     std::fs::write(&sidecar, r#"{"authors":["engine"]}"#)?;
     let machine = import::prepare(&path, temp.path(), 6000)?;
     archive.put(&machine, &test_image(), 6000)?;
-    let profiles = r#"{"designers":[{"dc_username":"engine","dc_user_id":"123456789012345678"},
+    let profiles = r#"{"designers":[{"dc_username":"engine","dc_user_id":"123456789012345678","display_name":"Engine"},
+            {"display_name":"Engine"},
             {"dc_name":"Engine on Discord"},{"mc_name":"EngineMC"},{"dc_user_id":"123456789012345678"},
             {"youtube_name":"Engine on YouTube"},{"youtube_username":"@engine"},
-            {"youtube_name":"Another creator"}]}"#;
+            {"display_name":"Another creator"}]}"#;
     std::fs::write(&sidecar, profiles)?;
     let report = import::import_directory(&mut archive, temp.path(), 6000)?;
     assert!(report.failed.is_empty());
@@ -723,21 +775,23 @@ fn designer_profiles_resolve_by_any_field_and_reject_ambiguous_matches() -> Resu
     let designers = &catalog.machines[0].designers;
     assert_eq!(designers.len(), 2);
     assert_eq!(designers[0].id, 7);
+    assert_eq!(designers[0].display_name.as_deref(), Some("Engine"));
     assert_eq!(designers[0].youtube_username.as_deref(), Some("@engine"));
     assert_eq!(
         designers[0].dc_user_id.as_deref(),
         Some("123456789012345678")
     );
     assert_eq!(
-        designers[1].youtube_name.as_deref(),
+        designers[1].display_name.as_deref(),
         Some("Another creator")
     );
+    assert_eq!(designers[1].youtube_name, None);
     assert_eq!(designers[1].dc_username, None);
     import::verify(&archive, temp.path(), false)?;
 
     std::fs::write(
         &sidecar,
-        r#"{"designers":[{"mc_name":"EngineMC","youtube_name":"Another creator"}]}"#,
+        r#"{"designers":[{"mc_name":"EngineMC","display_name":"Another creator"}]}"#,
     )?;
     let report = import::import_directory(&mut archive, temp.path(), 6000)?;
     assert_eq!(report.failed.len(), 1);

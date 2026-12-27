@@ -107,6 +107,7 @@ impl Engine {
         } else if has_entities
             || blocks.iter().any(|b| {
                 b.name.ends_with("_wall")
+                    || crate::schematic::is_glass_pane(&b.name)
                     || matches!(
                         b.name.as_str(),
                         "minecraft:tnt"

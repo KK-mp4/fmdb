@@ -1,0 +1,12 @@
+{
+  "source_url": "https://discord.com/channels/770358260905148416/808761783677616219/877740331918057542",
+  "creation_date": "2021-08-19 05:26:00+03:00",
+  "designers": [
+    {
+      "dc_username": "mythicalpingu"
+    }
+  ],
+  "starting_sequence": [
+    { "tick": 0, "action": "power", "pos": [1, 1, 4], "duration": 0 }
+  ]
+}

@@ -108,7 +108,10 @@ const dimensions = (m: Machine) => `${m.size_x} × ${m.size_y} × ${m.size_z}`;
 const signed = (v: number) => `${v >= 0 ? '+' : ''}${v}`;
 const vector = (m: MovementMode) => `(${signed(m.x)}, ${signed(m.y)}, ${signed(m.z)})`;
 function designerName(designer: Designer) {
-  const names = [designer.youtube_name, designer.dc_name, designer.mc_name, designer.youtube_username, designer.dc_username, designer.mc_uuid];
+  const names = [
+    designer.display_name, designer.youtube_name, designer.dc_name, designer.mc_name,
+    designer.youtube_username, designer.dc_username, designer.mc_uuid,
+  ];
   return names.find(name => name?.trim())?.trim() || 'Unknown designer';
 }
 const designerNames = (m: Machine) => m.designers.map(designerName).join(', ') || 'Unknown designer';
@@ -240,6 +243,34 @@ const presetRows: { name: string; options: FilterPreset[]; multiple?: boolean }[
       ['Push-only', '{ block_palette: { none: { block: { eq: "minecraft:sticky_piston" } } } }'],
       ['Slimeball-less', '{ block_palette: { none: { block: { in: ["minecraft:sticky_piston", "minecraft:slime_block"] } } } }'],
       ['No redstone blocks', '{ block_palette: { none: { block: { eq: "minecraft:redstone_block" } } } }'],
+      ['One power source', `{ or: [
+        { block_palette: {
+          some: { block: { eq: "minecraft:redstone_block" }, count: { eq: 1 } },
+          none: { block: { in: ["minecraft:observer", "minecraft:detector_rail"] } }
+        } },
+        { block_palette: {
+          some: { block: { eq: "minecraft:observer" }, count: { eq: 1 } },
+          none: { block: { in: ["minecraft:redstone_block", "minecraft:detector_rail"] } }
+        } },
+        { block_palette: {
+          some: { block: { eq: "minecraft:detector_rail" }, count: { eq: 1 } },
+          none: { block: { in: ["minecraft:redstone_block", "minecraft:observer"] } }
+        } }
+      ] }`],
+      ['Two pistons', `{ or: [
+        { block_palette: {
+          some: { block: { eq: "minecraft:piston" }, count: { eq: 2 } },
+          none: { block: { eq: "minecraft:sticky_piston" } }
+        } },
+        { block_palette: {
+          some: { block: { eq: "minecraft:sticky_piston" }, count: { eq: 2 } },
+          none: { block: { eq: "minecraft:piston" } }
+        } },
+        { and: [
+          { block_palette: { some: { block: { eq: "minecraft:piston" }, count: { eq: 1 } } } },
+          { block_palette: { some: { block: { eq: "minecraft:sticky_piston" }, count: { eq: 1 } } } }
+        ] }
+      ] }`],
       ['No entities', '{ entity_count: { eq: 0 } }'],
       ['Directonality ≠ movement modes', '{ movement_mode_count: { ne_field: "direction_count" } }', 'What?'],
       ['Sunlight transparent', `{

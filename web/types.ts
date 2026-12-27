@@ -4,6 +4,7 @@ export interface MovementMode {
 }
 export interface Designer {
   id: number;
+  display_name: string | null;
   youtube_name: string | null;
   dc_name: string | null;
   mc_name: string | null;

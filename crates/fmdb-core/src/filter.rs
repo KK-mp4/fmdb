@@ -142,8 +142,8 @@ fn field_type(kind: Kind, field: &str) -> Result<FieldType> {
         (Kind::Mode, "speed") => Number,
         (
             Kind::Designer,
-            "dc_username" | "dc_user_id" | "dc_name" | "mc_uuid" | "mc_name" | "youtube_name"
-            | "youtube_username",
+            "display_name" | "dc_username" | "dc_user_id" | "dc_name" | "mc_uuid" | "mc_name"
+            | "youtube_name" | "youtube_username",
         )
         | (Kind::Mode, "alignment")
         | (Kind::Palette, "block") => Text,

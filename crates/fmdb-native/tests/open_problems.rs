@@ -14,6 +14,7 @@ fn problem_metadata_migrates_and_preserves_edits_on_reopen() -> Result<()> {
     archive.connection.execute_batch(
         "DROP TABLE open_problems;
          DROP TABLE optimized_publication;
+         ALTER TABLE designers DROP COLUMN display_name;
          ALTER TABLE flying_machines DROP COLUMN optimized_ir;
          ALTER TABLE flying_machines DROP COLUMN optimization_json;
          ALTER TABLE flying_machines DROP COLUMN reimport_locked;

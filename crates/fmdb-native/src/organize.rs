@@ -11,6 +11,7 @@ const DIRECTIONS: [&str; 3] = ["unidirectional", "bidirectional", "multidirectio
 
 fn designer_name(designer: &Designer) -> &str {
     [
+        &designer.display_name,
         &designer.youtube_name,
         &designer.dc_name,
         &designer.mc_name,

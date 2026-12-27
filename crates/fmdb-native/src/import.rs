@@ -42,6 +42,8 @@ impl DesignerInput {
 #[serde(deny_unknown_fields)]
 pub struct DesignerProfile {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub dc_username: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dc_name: Option<String>,
@@ -58,6 +60,7 @@ pub struct DesignerProfile {
 impl DesignerProfile {
     pub(crate) fn validate(&self) -> Result<()> {
         let fields = [
+            ("display_name", &self.display_name),
             ("dc_username", &self.dc_username),
             ("dc_name", &self.dc_name),
             ("mc_name", &self.mc_name),

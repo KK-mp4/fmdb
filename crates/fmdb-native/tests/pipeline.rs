@@ -754,10 +754,11 @@ fn designer_profiles_resolve_by_any_field_and_reject_ambiguous_matches() -> Resu
     std::fs::write(&sidecar, r#"{"authors":["engine"]}"#)?;
     let machine = import::prepare(&path, temp.path(), 6000)?;
     archive.put(&machine, &test_image(), 6000)?;
-    let profiles = r#"{"designers":[{"dc_username":"engine","dc_user_id":"123456789012345678"},
+    let profiles = r#"{"designers":[{"dc_username":"engine","dc_user_id":"123456789012345678","display_name":"Engine"},
+            {"display_name":"Engine"},
             {"dc_name":"Engine on Discord"},{"mc_name":"EngineMC"},{"dc_user_id":"123456789012345678"},
             {"youtube_name":"Engine on YouTube"},{"youtube_username":"@engine"},
-            {"youtube_name":"Another creator"}]}"#;
+            {"display_name":"Another creator"}]}"#;
     std::fs::write(&sidecar, profiles)?;
     let report = import::import_directory(&mut archive, temp.path(), 6000)?;
     assert!(report.failed.is_empty());
@@ -774,21 +775,23 @@ fn designer_profiles_resolve_by_any_field_and_reject_ambiguous_matches() -> Resu
     let designers = &catalog.machines[0].designers;
     assert_eq!(designers.len(), 2);
     assert_eq!(designers[0].id, 7);
+    assert_eq!(designers[0].display_name.as_deref(), Some("Engine"));
     assert_eq!(designers[0].youtube_username.as_deref(), Some("@engine"));
     assert_eq!(
         designers[0].dc_user_id.as_deref(),
         Some("123456789012345678")
     );
     assert_eq!(
-        designers[1].youtube_name.as_deref(),
+        designers[1].display_name.as_deref(),
         Some("Another creator")
     );
+    assert_eq!(designers[1].youtube_name, None);
     assert_eq!(designers[1].dc_username, None);
     import::verify(&archive, temp.path(), false)?;
 
     std::fs::write(
         &sidecar,
-        r#"{"designers":[{"mc_name":"EngineMC","youtube_name":"Another creator"}]}"#,
+        r#"{"designers":[{"mc_name":"EngineMC","display_name":"Another creator"}]}"#,
     )?;
     let report = import::import_directory(&mut archive, temp.path(), 6000)?;
     assert_eq!(report.failed.len(), 1);

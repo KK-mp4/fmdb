@@ -210,6 +210,7 @@ impl AssumedMcjeVersionSupport {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Designer {
     pub id: i64,
+    pub display_name: Option<String>,
     pub dc_username: Option<String>,
     pub dc_user_id: Option<String>,
     pub dc_name: Option<String>,

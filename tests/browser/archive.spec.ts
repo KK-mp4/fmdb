@@ -212,16 +212,17 @@ test('designer names follow profile priority and detail avatars use custom and d
   const machine = catalog.machines.find(entry => entry.id === 21)!;
   const customAvatar = machine.designers[0].avatar_url!;
   expect(customAvatar).toBeTruthy();
-  const names = ['YouTube name', 'Discord name', 'Minecraft name', '@youtube', 'discord.user', 'minecraft-uuid'];
+  const names = ['Display name', 'YouTube name', 'Discord name', 'Minecraft name', '@youtube', 'discord.user', 'minecraft-uuid'];
   machine.designers = names.map((_, index): Designer => ({
     id: index,
-    youtube_name: index === 0 ? names[0] : ' ',
-    dc_name: index <= 1 ? names[1] : null,
-    mc_name: index <= 2 ? names[2] : null,
-    youtube_username: index <= 3 ? names[3] : null,
-    dc_username: index <= 4 ? names[4] : null,
+    display_name: index === 0 ? names[0] : ' ',
+    youtube_name: index <= 1 ? names[1] : ' ',
+    dc_name: index <= 2 ? names[2] : null,
+    mc_name: index <= 3 ? names[3] : null,
+    youtube_username: index <= 4 ? names[4] : null,
+    dc_username: index <= 5 ? names[5] : null,
     dc_user_id: null,
-    mc_uuid: names[5],
+    mc_uuid: names[6],
     avatar_url: index === 0 ? customAvatar : null,
   }));
   await page.route('**/catalog.json', route => route.fulfill({ json: catalog }));

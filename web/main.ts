@@ -108,7 +108,10 @@ const dimensions = (m: Machine) => `${m.size_x} × ${m.size_y} × ${m.size_z}`;
 const signed = (v: number) => `${v >= 0 ? '+' : ''}${v}`;
 const vector = (m: MovementMode) => `(${signed(m.x)}, ${signed(m.y)}, ${signed(m.z)})`;
 function designerName(designer: Designer) {
-  const names = [designer.youtube_name, designer.dc_name, designer.mc_name, designer.youtube_username, designer.dc_username, designer.mc_uuid];
+  const names = [
+    designer.display_name, designer.youtube_name, designer.dc_name, designer.mc_name,
+    designer.youtube_username, designer.dc_username, designer.mc_uuid,
+  ];
   return names.find(name => name?.trim())?.trim() || 'Unknown designer';
 }
 const designerNames = (m: Machine) => m.designers.map(designerName).join(', ') || 'Unknown designer';

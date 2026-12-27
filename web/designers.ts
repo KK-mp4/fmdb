@@ -1,9 +1,10 @@
 import { hierarchy, pack } from 'd3-hierarchy';
 import { select } from 'd3-selection';
 import { zoom, zoomIdentity, zoomTransform } from 'd3-zoom';
+import { machineTrophies } from './trophies';
 import type { Designer, Machine } from './types';
 
-interface Profile { designer: Designer; contributions: Machine[] }
+export interface DesignerProfile { designer: Designer; contributions: Machine[] }
 
 // A superellipse (exponent 4), shared by every avatar regardless of its size.
 const squircle = `polygon(${Array.from({ length: 128 }, (_, index) => {
@@ -14,10 +15,11 @@ const squircle = `polygon(${Array.from({ length: 128 }, (_, index) => {
 
 export function mountDesigners(
   root: HTMLElement,
-  profiles: Profile[],
+  profiles: DesignerProfile[],
   name: (designer: Designer) => string,
   link: (text: string, designer: Designer, className: string) => HTMLAnchorElement,
   avatar: (designer: Designer, size: number) => HTMLImageElement,
+  filterLink?: HTMLAnchorElement,
 ) {
   document.body.classList.add('designers-page');
   const section = document.createElement('section');
@@ -45,13 +47,16 @@ export function mountDesigners(
   const bubbles = section.querySelector<HTMLDivElement>('.designer-chart-bubbles')!;
   const tooltip = section.querySelector<HTMLDivElement>('.designer-chart-tooltip')!;
   const heading = section.querySelector<HTMLElement>('.designer-chart-heading')!;
+  if (filterLink) heading.append(filterLink);
   const help = section.querySelector<HTMLElement>('.designer-chart-help')!;
   const tools = section.querySelector<HTMLElement>('.designer-chart-tools')!;
   const footer = document.querySelector<HTMLElement>('.site-footer')!;
   const [zoomOut, zoomIn, reset] = Array.from(section.querySelectorAll<HTMLButtonElement>('.designer-chart-tools button'));
   const entries = profiles.filter(profile => profile.contributions.length).sort((a, b) =>
     b.contributions.length - a.contributions.length || name(a.designer).localeCompare(name(b.designer)) || a.designer.id - b.designer.id);
-  section.querySelector<HTMLElement>('.designer-chart-empty')!.hidden = !!entries.length;
+  const empty = section.querySelector<HTMLElement>('.designer-chart-empty')!;
+  empty.hidden = !!entries.length;
+  if (filterLink) empty.textContent = 'No credited designers match the catalog filter.';
 
   const hideTooltip = () => { tooltip.hidden = true; };
   const selection = select(surface);
@@ -86,16 +91,15 @@ export function mountDesigners(
     event.preventDefault();
   });
 
-  function showTooltip(anchor: HTMLAnchorElement, profile: Profile) {
+  function showTooltip(anchor: HTMLAnchorElement, designer: Designer, summary: string) {
     if (surface.classList.contains('is-panning')) return;
-    const count = profile.contributions.length;
     tooltip.replaceChildren();
     const title = document.createElement('strong');
-    title.textContent = name(profile.designer);
+    title.textContent = name(designer);
     const detail = document.createElement('span');
     // Show the Minecraft username too when the public display name differs.
-    const username = profile.designer.mc_name?.trim();
-    detail.textContent = `${username && username !== title.textContent ? `${username} · ` : ''}${count} ${count === 1 ? 'machine' : 'machines'}`;
+    const username = designer.mc_name?.trim();
+    detail.textContent = `${username && username !== title.textContent ? `${username} · ` : ''}${summary}`;
     tooltip.append(title, detail);
     tooltip.hidden = false;
     anchor.setAttribute('aria-describedby', tooltip.id);
@@ -109,25 +113,34 @@ export function mountDesigners(
     tooltip.style.top = `${Math.max(minTop, Math.min(maxTop, y))}px`;
   }
 
-  const tree = hierarchy<{ profile?: Profile; children?: { profile: Profile }[] }>({
+  const tree = hierarchy<{ profile?: DesignerProfile; children?: { profile: DesignerProfile }[] }>({
     children: entries.map(profile => ({ profile })),
   }).sum(datum => datum.profile?.contributions.length ?? 0);
   // Each squircle fits inside its packing circle. All sides scale with sqrt(count),
   // so avatar areas are proportional to counts and their footprints cannot overlap.
   const points = entries.length ? pack<typeof tree.data>().radius(node => Math.sqrt(node.value ?? 0)).padding(0.18)(tree).leaves() : [];
   const markers = points.map(point => {
-    const profile = point.data.profile!;
-    const anchor = link('', profile.designer, 'designer-bubble');
-    const count = profile.contributions.length;
-    anchor.setAttribute('aria-label', `${name(profile.designer)} · ${count} ${count === 1 ? 'machine' : 'machines'}`);
-    const image = avatar(profile.designer, 16);
+    const { designer, contributions } = point.data.profile!;
+    const anchor = link('', designer, 'designer-bubble');
+    const count = contributions.length;
+    const trophies = contributions.reduce((total, machine) => total + (machineTrophies.get(machine.id)?.length ?? 0), 0);
+    const awards = trophies ? `${trophies} ${trophies === 1 ? 'trophy' : 'trophies'} · ` : '';
+    const summary = `${awards}${count} ${count === 1 ? 'machine' : 'machines'}`;
+    anchor.setAttribute('aria-label', `${name(designer)} · ${summary}`);
+    const image = avatar(designer, 16);
     image.draggable = false;
     image.style.clipPath = squircle;
     // The default face also covers an unavailable or invalid custom avatar.
-    image.addEventListener('error', () => { image.src = avatar({ ...profile.designer, avatar_url: null }, 16).src; }, { once: true });
+    image.addEventListener('error', () => { image.src = avatar({ ...designer, avatar_url: null }, 16).src; }, { once: true });
     anchor.append(image);
+    if (trophies) {
+      const icon = document.createElement('span');
+      icon.className = 'trophy-icon';
+      icon.setAttribute('aria-hidden', 'true');
+      anchor.append(icon);
+    }
     anchor.addEventListener('dragstart', event => event.preventDefault());
-    anchor.addEventListener('pointerenter', event => { if (event.pointerType !== 'touch') showTooltip(anchor, profile); });
+    anchor.addEventListener('pointerenter', event => { if (event.pointerType !== 'touch') showTooltip(anchor, designer, summary); });
     anchor.addEventListener('pointerleave', () => { hideTooltip(); anchor.removeAttribute('aria-describedby'); });
     anchor.addEventListener('focus', () => {
       // Bring keyboard-focused bubbles back into view after a pan.
@@ -135,7 +148,7 @@ export function mountDesigners(
       if (bounds.left < viewport.left || bounds.right > viewport.right || bounds.top < viewport.top || bounds.bottom > viewport.bottom) {
         selection.call(behavior.transform, zoomIdentity);
       }
-      showTooltip(anchor, profile);
+      showTooltip(anchor, designer, summary);
     });
     anchor.addEventListener('blur', hideTooltip);
     bubbles.append(anchor);

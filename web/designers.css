@@ -54,6 +54,7 @@ body.designers-page {
 
 .designer-chart-heading h1 { font-size: clamp(1.65rem, 2.5vw, 2.1rem); }
 .designer-chart-heading p { margin-top: 6px; }
+.designer-chart-heading a { pointer-events: auto; }
 
 .designer-chart-surface {
   position: absolute;
@@ -73,6 +74,7 @@ body.designers-page {
 .designer-bubble {
   position: absolute;
   display: block;
+  container-type: inline-size;
   border-radius: 28%;
   -webkit-user-drag: none;
 }
@@ -82,6 +84,15 @@ body.designers-page {
   height: 100%;
   border-radius: 0;
   image-rendering: pixelated;
+  pointer-events: none;
+}
+
+.designer-bubble .trophy-icon {
+  position: absolute;
+  top: 3%;
+  right: 3%;
+  font-size: 1.75cqw;
+  filter: drop-shadow(-1.5em 1.5em 0 rgb(0 0 0 / 80%));
   pointer-events: none;
 }
 

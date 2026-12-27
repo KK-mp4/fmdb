@@ -782,12 +782,17 @@ test('open problem pages render Markdown and local images after direct navigatio
   await expect(article.getByRole('heading', { name: title, level: 1 })).toBeVisible();
   await expect(article.getByRole('heading', { name: 'Goal', level: 2 })).toBeVisible();
   await expect(article.getByRole('heading', { name: 'Known upper bound', level: 2 })).toBeVisible();
+  await expect(article.getByRole('link', { name: 'FM-452' })).toHaveAttribute('href', '/?id=452');
+  await expect(article.getByRole('link', { name: 'FM-1987' })).toHaveAttribute('href', '/?id=1987');
   await expect(page.locator('.problem-detail > .problem-meta')).toContainText('Problem #3');
   await expect(page.locator('.problem-detail > .problem-meta')).toContainText('Difficulty 80/100');
   await page.reload();
   await expect(page).toHaveTitle(`${title} | Flying Machine DB`);
-  const image = article.getByRole('img', { name: 'Horizontal flying machine with 5 sticky pistons, 25 gt/cycle, by DividedByZero and Shinji' });
-  await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0);
+  const images = article.getByRole('img');
+  await expect(images).toHaveCount(3);
+  await expect(images.last()).toHaveAccessibleName(/18 gt\/cycle/);
+  await expect.poll(() => images.evaluateAll(elements =>
+    elements.every(element => (element as HTMLImageElement).naturalWidth > 0))).toBe(true);
 
   await page.getByRole('link', { name: '← Open problems' }).click();
   await expect(page).toHaveURL('/open-problems');
@@ -800,18 +805,22 @@ test('open problem cards show stored status, difficulty, and Goal previews in nu
   expect(catalog.open_problems?.map(problem => [problem.id, problem.solved, problem.difficulty])).toEqual([
     [1, false, 100], [2, true, 100], [3, false, 80], [4, false, 60],
     [5, false, 70], [6, false, 15], [7, false, 90], [8, false, 100],
-    [9, false, 80], [10, false, 30], [11, false, 70], [12, false, 100],
-    [13, true, 15], [14, true, 20],
+    [9, false, 80], [10, true, 30], [11, false, 70], [12, false, 100],
+    [13, false, 70], [14, true, 70], [15, false, 100], [16, false, 90],
+    [17, false, 70], [18, false, 80], [19, false, 65], [20, false, 90],
+    [21, false, 100], [22, false, 90],
   ]);
   await page.goto('/open-problems');
   const cards = page.locator('.problem-list-link');
-  await expect(cards).toHaveCount(14);
-  await expect(cards.locator('.eyebrow')).toHaveText(Array.from({ length: 14 }, (_, index) => `#${index + 1}`));
+  await expect(page.locator('.problem-heading p')).toHaveText('19 open · 3 closed');
+  await expect(cards).toHaveCount(22);
+  await expect(cards.locator('.eyebrow')).toHaveText(Array.from({ length: 22 }, (_, index) => `#${index + 1}`));
   await expect(cards.locator('.problem-status.solved')).toHaveCount(3);
   await expect(cards.nth(1).locator('.problem-status')).toHaveText('Solved');
-  await expect(cards.last().locator('.problem-status')).toHaveText('Solved');
+  await expect(cards.nth(9).locator('.problem-status')).toHaveText('Solved');
+  await expect(cards.last().locator('.problem-status')).toHaveText('Open');
   await expect(cards.nth(2).locator('.problem-goal')).toContainText('Construct a unidirectional horizontal flying machine with a slimeball cost of at most 4');
-  await expect(cards.nth(2).locator('.problem-goal')).toHaveText(/…$/);
+  await expect(cards.nth(2).locator('.problem-goal')).toContainText('no honey blocks');
   await expect(cards.first().locator('.problem-goal')).toContainText('Improve the upper bound on flying machine speed.');
   await expect(cards.nth(5).getByRole('meter', { name: 'Difficulty' })).toHaveAttribute('value', '15');
   await page.setViewportSize({ width: 390, height: 844 });
@@ -823,10 +832,19 @@ test('open problem cards show stored status, difficulty, and Goal previews in nu
   await expect(page.locator('.problem-detail > .problem-meta')).toContainText('Difficulty 100/100');
   const attachment = page.getByRole('link', { name: '4 × 4 × 4 challenge spreadsheet' });
   const attachmentUrl = await attachment.getAttribute('href');
-  expect(attachmentUrl).toMatch(/^\/assets\/4x4x4-chart-.*\.xlsx$/);
+  expect(attachmentUrl).toMatch(/^\/assets\/1-.*\.xlsx$/);
   const spreadsheet = await request.get(attachmentUrl!);
   expect(spreadsheet.ok()).toBe(true);
   expect((await spreadsheet.body()).subarray(0, 2).toString()).toBe('PK');
+
+  await page.goto('/open-problems/10');
+  await expect(page.locator('.problem-detail .problem-status')).toHaveText('Solved');
+  await expect(page.getByRole('link', { name: 'FM-1967' })).toHaveAttribute('href', '/?id=1967');
+  await expect(page.getByRole('link', { name: 'FM-2006' })).toHaveAttribute('href', '/?id=2006');
+  const schematic = page.getByRole('link', { name: 'original schematic' });
+  const original = await request.get((await schematic.getAttribute('href'))!);
+  expect(createHash('sha256').update(await original.body()).digest('hex'))
+    .toBe(catalog.machines.find(machine => machine.id === 1967)!.original_sha256);
 });
 
 test('agent prompt copies the site join instructions and handles clipboard failure', async ({ page, context, request }) => {
@@ -834,6 +852,7 @@ test('agent prompt copies the site join instructions and handles clipboard failu
   expect(response.ok()).toBe(true);
   expect(response.headers()['content-type']).toContain('text/plain');
   const instructions = await response.text();
+  expect(instructions).toContain('/web/open-problems/N/README.md');
   expect(instructions).toContain('https://github.com/Dryhb/Lean-MineCraft-Model/pulls');
   expect(instructions).toContain('https://github.com/KK-mp4/fmdb/pulls');
 
@@ -883,6 +902,8 @@ test('Pareto frontier compares machine metrics, groups ties, and supports zoom a
   const desktopControls = (await y.boundingBox())!;
   expect(desktopChart.x).toBeGreaterThan(desktopControls.x + desktopControls.width);
   expect(desktopChart.y + desktopChart.height).toBeCloseTo(page.viewportSize()!.height, 0);
+  const footer = (await page.locator('.site-footer').boundingBox())!;
+  expect(footer.x + footer.width).toBeLessThanOrEqual(desktopChart.x);
   await expect(count).toHaveText('5 plotted · 3 on the frontier · 1 missing data');
   await expect(tie).toHaveText('2');
   await expect(scatterplot.getByRole('button', { name: /^Slower ·/ })).not.toHaveAccessibleName(/On the frontier/);
@@ -891,9 +912,12 @@ test('Pareto frontier compares machine metrics, groups ties, and supports zoom a
 
   await tie.hover();
   await expect(page.locator('#pareto-preview')).toContainText('2 machines at this point');
+  await expect(page.locator('#pareto-preview .machine-card h3')).toHaveText(['Compact', 'Compact twin']);
+  await expect(page.locator('#pareto-preview img')).toHaveCount(2);
   await tie.click();
+  await expect(page.locator('#pareto-preview')).toBeHidden();
   await expect(page.getByRole('link', { name: 'Compact', exact: true })).toHaveAttribute('href', '/?id=102');
-  await expect(page.getByRole('link', { name: 'Compact twin' })).toHaveAttribute('href', '/?id=103');
+  await expect(page.getByRole('link', { name: 'Compact twin', exact: true })).toHaveAttribute('href', '/?id=103');
 
   const box = (await scatterplot.boundingBox())!;
   const transform = () => tie.evaluate(button => button.style.transform);
@@ -910,6 +934,10 @@ test('Pareto frontier compares machine metrics, groups ties, and supports zoom a
   await expect.poll(transform).not.toBe(zoomed);
   await reset.click();
   await expect.poll(transform).toBe(original);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 500);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
 
   await y.selectOption('speed');
   await expect(x).toHaveValue('blocks');
@@ -926,6 +954,33 @@ test('Pareto frontier compares machine metrics, groups ties, and supports zoom a
   expect(mobileChart.y).toBeGreaterThan(mobileControls.y + mobileControls.height);
   expect(mobileChart.width).toBe(390);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
+test('Pareto previews limit large ties and let users browse all machines after selection', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const machines = Array.from({ length: 13 }, (_, i) => ({ ...catalog.machines[0], id: i + 1, name: `Machine ${i + 1}` }));
+  await page.route('**/catalog.json', route => route.fulfill({ json: { ...catalog, machines } }));
+  await page.goto('/?page=pareto');
+  const point = page.locator('.pareto-point');
+  const preview = page.locator('#pareto-preview');
+  const selection = page.locator('#pareto-selection');
+  await point.hover();
+  await expect(preview.locator('.machine-card')).toHaveCount(3);
+  await expect(preview).toContainText('+10 more');
+  await page.mouse.move(0, 0);
+  await expect(preview).toBeHidden();
+  await point.focus();
+  await expect(preview).toBeVisible();
+  await point.press('Enter');
+  await expect(selection.locator('.machine-card')).toHaveCount(6);
+  await expect(page.getByLabel('Horizontal axis')).toBeInViewport();
+  const more = selection.getByRole('button', { name: /Show more/ });
+  await more.click();
+  await more.click();
+  await expect(more).toBeHidden();
+  await expect(selection.locator('h3')).toHaveText(machines.map(machine => machine.name));
+  await page.getByLabel('Horizontal axis').selectOption('volume');
+  await expect(selection).toBeHidden();
 });
 
 test('Pareto frontier applies the cycle limit on all axes', async ({ page, request }) => {

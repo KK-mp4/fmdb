@@ -6,7 +6,7 @@ import { renderReadme } from './about';
 import { openProblems } from './open-problems';
 import { mountModels } from './models';
 import { mountPareto } from './pareto';
-import { mountDesigners } from './designers';
+import { mountDesigners, type DesignerProfile } from './designers';
 import { mountViewer } from './viewer';
 import { machineTrophies } from './trophies';
 import './style.css';
@@ -18,7 +18,6 @@ const updateHeaderHeight = () => document.documentElement.style.setProperty('--s
 updateHeaderHeight();
 new ResizeObserver(updateHeaderHeight).observe(siteHeader);
 let catalog: Catalog, machinesById: Map<number, Machine>;
-const designerProfiles = new Map<string, { designer: Designer; contributions: Machine[] }>();
 let filteredIds: number[] = [], visibleIds: number[] = [];
 let sortMetric = 'date', sortDirection: 1 | -1 = -1;
 let filterQuery = '{}', customFilter = '{}', appliedQuery = '{}';
@@ -507,7 +506,7 @@ function trophyList(machines: readonly Machine[], linkToMachine = false) {
   return list.childElementCount ? list : null;
 }
 
-function machineCard(machine: Machine) {
+function machineCard(machine: Machine, compact = false) {
   const { id, name, creation_date, movement_modes } = machine;
   const card = el('article', 'machine-card');
   const imageLink = archiveLink('', id, 'thumbnail-link'); imageLink.setAttribute('aria-label', `View ${name}`);
@@ -522,6 +521,8 @@ function machineCard(machine: Machine) {
   }
   const content = el('div', 'card-content'); content.append(meta);
   const title = el('h3'); title.append(archiveLink(name, id)); content.append(title, el('p', 'muted card-designer', designerNames(machine)));
+  card.append(imageLink, content);
+  if (compact) return card;
   const trophies = trophyList([machine]);
   if (trophies) content.append(trophies);
   const stats = el('p', 'card-stats'); stats.append(el('span', '', `${machine.block_count} blocks`), el('span', 'muted', dimensions(machine)));
@@ -532,18 +533,29 @@ function machineCard(machine: Machine) {
     : '';
   const modes = `${count} movement ${count === 1 ? 'mode' : 'modes'}`;
   content.append(stats, el('p', 'accent small', `${cycle}${modes}`), archiveLink('View machine →', id, 'button card-open'));
-  card.append(imageLink, content);
   return card;
 }
 
-function renderDesignerProfile(route: string) {
+function matchingDesignerProfiles() {
+  const profiles = new Map<string, DesignerProfile>();
+  for (const designer of catalog.designers) profiles.set(String(designer.id), { designer, contributions: [] });
+  for (const machine of matchingMachines()) {
+    for (const id of new Set(machine.designers.map(designer => designer.id))) {
+      profiles.get(String(id))?.contributions.push(machine);
+    }
+  }
+  return profiles;
+}
+
+function renderDesignerProfile(profile?: DesignerProfile) {
   const section = el('section', 'designer-profile');
   section.append(internalLink('← Designers', '/designers', 'back-link'));
-  const profile = designerProfiles.get(route);
   if (!profile) {
     section.append(el('h1', 'designer-profile-title', 'Designer not found'));
     return section;
   }
+  const filterLink = catalogFilterLink();
+  if (filterLink) section.append(' · ', filterLink);
   const { designer, contributions } = profile;
   const name = designerName(designer);
   document.title = `${name} | Flying Machine DB`;
@@ -584,7 +596,8 @@ function renderDesignerProfile(route: string) {
     for (const machine of newestFirst) grid.append(machineCard(machine));
     section.append(grid);
   } else {
-    section.append(el('p', 'empty panel', 'No credited machines yet.'));
+    const message = filterLink ? 'No credited machines match the catalog filter.' : 'No credited machines yet.';
+    section.append(el('p', 'empty panel', message));
   }
   return section;
 }
@@ -890,7 +903,9 @@ function renderOpenProblems(slug?: string) {
     return section;
   }
 
-  section.append(el('h1', '', 'Open problems'));
+  const heading = el('div', 'problem-heading');
+  heading.append(el('h1', '', 'Open problems'));
+  section.append(heading);
   section.append(el('p', 'muted problem-intro', 'Explore the limits of Minecraft flying machines. Build an engine, prove a bound, or put your agent to work.'));
   section.append(renderProblemJoin());
   if (!openProblems.size) {
@@ -899,10 +914,14 @@ function renderOpenProblems(slug?: string) {
   }
   const list = el('ul', 'problem-list');
   const entries = [...openProblems].sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
+  let openCount = 0;
+  let closedCount = 0;
   for (const [slug, { title, goal }] of entries) {
     const item = el('li');
     const card = internalLink('', `/open-problems/${slug}`, 'problem-list-link panel');
     const problem = metadata.get(slug);
+    if (problem?.solved === false) openCount++;
+    if (problem?.solved === true) closedCount++;
     const meta = el('div', 'problem-meta');
     meta.append(el('span', 'eyebrow', `#${slug}`), problemStatus(problem?.solved));
     const preview = goal.length > 190 ? goal.slice(0, 190).replace(/\s+\S*$/, '').replace(/[.,;:!?]+$/, '') + '…' : goal;
@@ -910,6 +929,7 @@ function renderOpenProblems(slug?: string) {
     item.append(card);
     list.append(item);
   }
+  heading.append(el('p', 'muted', `${openCount} open · ${closedCount} closed`));
   section.append(list);
   return section;
 }
@@ -925,14 +945,16 @@ function render() {
     else item.removeAttribute('aria-current');
   });
   if (page === 'designers') {
-    if (route) root.append(renderDesignerProfile(route));
-    else disposePage = mountDesigners(root, [...designerProfiles.values()], designerName, designerLink, designerAvatar);
+    const profiles = matchingDesignerProfiles();
+    if (route) root.append(renderDesignerProfile(profiles.get(route)));
+    else disposePage = mountDesigners(root, [...profiles.values()], designerName, designerLink, designerAvatar, catalogFilterLink());
   } else if (page === 'timeline') {
     root.append(renderTimeline());
   } else if (page === 'pareto') {
-    disposePage = mountPareto(root, matchingMachines(), archiveLink, catalogFilterLink());
+    disposePage = mountPareto(root, matchingMachines(), machine => machineCard(machine, true), catalogFilterLink());
   } else if (page === 'open-problems') {
     root.append(renderOpenProblems(openProblemsRoute.exec(location.pathname)?.[1]));
+    if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
   } else if (page === 'engines') {
     mountModels(root, catalog, archiveLink);
   } else if (page === 'about') {
@@ -974,12 +996,6 @@ try {
   const response = await fetch('/catalog.json'); if (!response.ok) throw new Error(`Archive request failed (${response.status})`);
   const catalogText = await response.text(); catalog = JSON.parse(catalogText); await init();
   machinesById = new Map(catalog.machines.map(machine => [machine.id, machine]));
-  for (const designer of catalog.designers) designerProfiles.set(String(designer.id), { designer, contributions: [] });
-  for (const machine of catalog.machines) {
-    for (const id of new Set(machine.designers.map(designer => designer.id))) {
-      designerProfiles.get(String(id))?.contributions.push(machine);
-    }
-  }
   window.fmdbFilterIds = input => JSON.parse(filter_ids(catalogText, input));
   restoreCatalogPreferences(); visibleIds = sortIds(); render();
 } catch (error) {

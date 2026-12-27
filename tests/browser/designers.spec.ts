@@ -69,6 +69,42 @@ test('trophies appear on machine cards and link to the awarded builds on designe
   await expect(page).toHaveURL('/?id=1163');
 });
 
+test('saved filters control designer visibility, bubble size, and trophies', async ({ page, request }) => {
+  const catalog: Catalog = await (await request.get('/catalog.json')).json();
+  const [designer, collaborator] = catalog.machines.find(machine => machine.id === 1163)!.designers;
+  const bubble = (id: number) => page.locator(`.designer-bubble[href="/designers?id=${id}"]`);
+  const primary = bubble(designer.id), secondary = bubble(collaborator.id);
+  const apply = async (query: string) => {
+    await page.locator('#filter-input').fill(query);
+    await page.getByRole('button', { name: 'Apply filter' }).click();
+    await page.getByRole('link', { name: 'Designers', exact: true }).click();
+  };
+  await page.goto('/');
+  await apply('{ id: { in: [381, 1163] } }');
+  await page.reload();
+  await expect(page.locator('.designer-bubble')).toHaveCount(2);
+  await expect(primary).toHaveAccessibleName(/1 trophy · 2 machines$/);
+  await expect(secondary).toHaveAccessibleName(/1 trophy · 1 machine$/);
+  const first = (await primary.boundingBox())!, second = (await secondary.boundingBox())!;
+  expect(first.width ** 2 / second.width ** 2).toBeCloseTo(2, 2);
+  for (const [anchor, box] of [[primary, first], [secondary, second]] as const) {
+    const icon = (await anchor.locator('.trophy-icon').boundingBox())!;
+    expect(icon.width / box.width).toBeCloseTo(0.28, 2);
+    expect(icon.x).toBeGreaterThan(box.x + box.width / 2);
+    expect(icon.y).toBeLessThan(box.y + box.height / 2);
+  }
+  await primary.click();
+  await expect(page.locator('.designer-profile .machine-card')).toHaveCount(2);
+  await expect(page.locator('.designer-trophies a')).toHaveAttribute('href', '/?id=1163');
+  await page.getByRole('link', { name: 'Edit active catalog filter' }).click();
+  await apply('{ id: { eq: 381 } }');
+  await expect(page.locator('.designer-bubble')).toHaveCount(1);
+  await expect(primary.locator('.trophy-icon')).toHaveCount(0);
+  await primary.click();
+  await expect(page.locator('.designer-trophies')).toHaveCount(0);
+  await expect(page.locator('.designer-profile .machine-card')).toHaveCount(1);
+});
+
 test('designer bubble area represents contributions, with hover names and database avatars', async ({ page, request }) => {
   const catalog: Catalog = await (await request.get('/catalog.json')).json();
   await page.goto('/designers');

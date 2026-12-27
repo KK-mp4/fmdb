@@ -88,8 +88,8 @@
 .card-content>.trophy-list{margin-bottom:12px}
 .designer-trophies{margin-bottom:24px}
 .designer-trophies h2{margin-bottom:10px}
+.trophy-badge,.trophy-icon{--trophy-gold:#efc77e}
 .trophy-badge{
-  --trophy-gold:#efc77e;
   display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-radius:5px;
   border:1px solid color-mix(in srgb,var(--trophy-gold) 33%,var(--panel));
   background:color-mix(in srgb,var(--trophy-gold) 9%,var(--panel));
@@ -99,20 +99,23 @@ a.trophy-badge:hover,a.trophy-badge:focus-visible{
   border-color:var(--trophy-gold);
   background:color-mix(in srgb,var(--trophy-gold) 18%,var(--panel));
 }
-.trophy-icon{position:relative;flex:none;width:16px;height:16px}
+/* One em is one pixel of the 16 × 16 trophy artwork. */
+.trophy-icon{position:relative;flex:none;font-size:1px;width:16em;height:16em}
 .trophy-icon::before,.trophy-icon::after{content:'';position:absolute}
-.trophy-icon::before{inset:3px 0 6px;border:1px solid #d79c4d;border-radius:1px 1px 4px 4px}
+.trophy-icon::before{inset:3em 0 6em;border:1em solid #d79c4d;border-radius:1em 1em 4em 4em}
 .trophy-icon::after{
   inset:0;
   background:linear-gradient(90deg,#ffe4a8 0 33%,var(--trophy-gold) 33% 68%,#d79c4d 68%);
-  clip-path:polygon(3px 1px,13px 1px,13px 7px,12px 7px,12px 9px,10px 9px,10px 10px,9px 10px,
-    9px 13px,12px 13px,12px 15px,4px 15px,4px 13px,7px 13px,7px 10px,6px 10px,6px 9px,4px 9px,4px 7px,3px 7px);
+  clip-path:polygon(3em 1em,13em 1em,13em 7em,12em 7em,12em 9em,10em 9em,10em 10em,9em 10em,
+    9em 13em,12em 13em,12em 15em,4em 15em,4em 13em,7em 13em,7em 10em,6em 10em,6em 9em,4em 9em,4em 7em,3em 7em);
 }
 
 @media(max-width:760px){.site-nav{gap:4px clamp(8px,2.8vw,20px)}}
 
 .open-problems{max-width:1080px}
+.problem-heading{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px}
 .problem-detail{max-width:760px}
+.problem-content [id]{scroll-margin-top:calc(var(--site-header-height) + 16px)}
 .problem-intro{max-width:65ch;margin-top:12px}
 .problem-join{display:grid;gap:12px;margin:26px 0;padding:24px}
 .problem-join>p:empty{display:none}

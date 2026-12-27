@@ -16,6 +16,7 @@ interface Axis {
 interface Position { x: number; y: number }
 interface Range { min: number; max: number; logarithmic: boolean }
 interface Tick { value: number; label: string }
+interface Marker { point: ParetoPoint; button: HTMLButtonElement }
 
 const maxZoom = 64;
 const fullView = { scale: 1, x: 0, y: 0 };
@@ -74,7 +75,7 @@ export function mountParetoPlot(
   toolbar: { zoomIn: HTMLButtonElement; zoomOut: HTMLButtonElement; reset: HTMLButtonElement },
   callbacks: {
     label: (point: ParetoPoint) => string;
-    preview: (point: ParetoPoint | null) => void;
+    preview: (marker: Marker | null) => void;
     select: (point: ParetoPoint) => void;
   },
 ) {
@@ -86,11 +87,12 @@ export function mountParetoPlot(
   const theme = { grid: color('--border'), text: color('--muted'), axis: color('--text'), frontier: color('--primary') };
   let frame = 0, view = fullView;
   let axes: { horizontal: Axis; vertical: Axis; x: Range; y: Range } | undefined;
-  let markers: { point: ParetoPoint; button: HTMLButtonElement }[] = [], frontier: ParetoPoint[] = [];
+  let markers: Marker[] = [], frontier: ParetoPoint[] = [];
   let selected: HTMLButtonElement | undefined;
 
   function draw() {
     frame = 0;
+    callbacks.preview(null);
     const width = canvas.clientWidth, height = canvas.clientHeight;
     if (!axes || !width || !height) return;
     const dpr = window.devicePixelRatio;
@@ -200,9 +202,10 @@ export function mountParetoPlot(
   toolbar.zoomOut.addEventListener('click', () => zoom(1 / 1.5, center));
   toolbar.zoomIn.addEventListener('click', () => zoom(1.5, center));
   toolbar.reset.addEventListener('click', () => setView(1, 0, 0));
-  surface.addEventListener('wheel', event => {
-    if (!event.deltaY || (!event.ctrlKey && view.scale === 1 && event.deltaY > 0)) return;
+  chart.addEventListener('wheel', event => {
+    if (!event.deltaY) return;
     event.preventDefault();
+    if (view.scale === 1 && event.deltaY > 0) return;
     const units = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
       : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? surface.clientHeight : 1;
     zoom(Math.exp(-event.deltaY * units * 0.002), localPosition({ x: event.clientX, y: event.clientY }));
@@ -279,9 +282,10 @@ export function mountParetoPlot(
         button.setAttribute('aria-controls', 'pareto-selection');
         button.setAttribute('aria-pressed', 'false');
         if (point.machines.length > 1) button.textContent = String(point.machines.length);
-        const preview = () => { if (!pointers.size) callbacks.preview(point); };
+        const marker = { point, button };
+        const preview = () => { if (!pointers.size) callbacks.preview(marker); };
         const clearPreview = () => callbacks.preview(null);
-        button.addEventListener('pointerenter', preview);
+        button.addEventListener('pointerenter', event => { if (event.pointerType !== 'touch') preview(); });
         button.addEventListener('pointerleave', clearPreview);
         button.addEventListener('focus', preview);
         button.addEventListener('blur', clearPreview);
@@ -291,7 +295,7 @@ export function mountParetoPlot(
           button.setAttribute('aria-pressed', 'true');
           callbacks.select(point);
         });
-        return { point, button };
+        return marker;
       });
       surface.replaceChildren(...markers.map(marker => marker.button));
       setView(1, 0, 0);

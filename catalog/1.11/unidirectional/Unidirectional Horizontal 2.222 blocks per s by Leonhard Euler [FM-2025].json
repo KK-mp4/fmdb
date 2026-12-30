@@ -1,0 +1,188 @@
+{
+  "source_url": "https://discord.com/channels/770358260905148416/964947217658044436/1174288433355698226",
+  "creation_date": "2023-11-15 13:02:00+03:00",
+  "designers": [
+    {
+      "dc_username": "userlocation"
+    }
+  ],
+  "starting_sequence": [
+    [
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          1,
+          3,
+          3
+        ]
+      },
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          0,
+          2,
+          4
+        ]
+      },
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          1,
+          3,
+          12
+        ]
+      },
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          0,
+          0,
+          8
+        ]
+      },
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          0,
+          3,
+          14
+        ]
+      },
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          0,
+          3,
+          10
+        ]
+      },
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          0,
+          3,
+          8
+        ]
+      },
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          2,
+          3,
+          15
+        ]
+      },
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          1,
+          1,
+          10
+        ]
+      },
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          2,
+          1,
+          9
+        ]
+      },
+      {
+        "tick": 0,
+        "action": "power",
+        "pos": [
+          0,
+          0,
+          11
+        ],
+        "duration": 1
+      },
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          2,
+          0,
+          3
+        ]
+      },
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          0,
+          3,
+          5
+        ]
+      },
+      {
+        "tick": 1,
+        "action": "update",
+        "pos": [
+          1,
+          3,
+          13
+        ]
+      },
+      {
+        "tick": 1,
+        "action": "update",
+        "pos": [
+          1,
+          2,
+          4
+        ]
+      },
+      {
+        "tick": 1,
+        "action": "power",
+        "pos": [
+          2,
+          1,
+          12
+        ],
+        "duration": 0
+      },
+      {
+        "tick": 2,
+        "action": "update",
+        "pos": [
+          0,
+          2,
+          0
+        ]
+      },
+      {
+        "tick": 2,
+        "action": "update",
+        "pos": [
+          1,
+          3,
+          0
+        ]
+      },
+      {
+        "tick": 2,
+        "action": "power",
+        "pos": [
+          2,
+          1,
+          0
+        ],
+        "duration": 1
+      }
+    ]
+  ],
+  "simulation_engine": "dryhb-26.3"
+}

@@ -1,0 +1,25 @@
+{
+  "source_url": "https://discord.com/channels/770358260905148416/808761783677616219/1587567050723950706",
+  "creation_date": "2026-12-29 23:24:00+03:00",
+  "starting_sequence": [
+    [
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          3,
+          1,
+          2
+        ]
+      }
+    ]
+  ],
+  "designers": [
+    {
+      "dc_username": "nanashi1725"
+    },
+    {
+      "display_name": "GPT-6.3 Astra"
+    }
+  ]
+}

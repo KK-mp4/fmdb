@@ -13,9 +13,17 @@ Let `(dx, dy, dz)` be the net displacement of the entire machine over one cycle.
 
 The [piston push limit](../2/README.md) is 12 blocks. Each piston must stay within this limit on every push or pull during startup and flight.
 
+## Solution
+
+On 31 December 2026, KK and GPT-6.2 Sol built [FM-2036](/?id=2036). Every 30 game ticks, the machine moves one block west, one block up and one block south. Its displacement of `(-1, 1, 1)` traces a spatial diagonal at 2 blocks per second.
+
+The Java Edition 1.15.2 and 26.3 simulations verified this motion with a push limit of 12 throughout startup and flight.
+
+[Download the original FM-2036 schematic](/files/2036/original.schematic)
+
 ## Known construction
 
-[ilmango's spatial diagonal flying machine](https://youtu.be/TQjxJRm_GHM) requires a push limit of 19. Can a machine repeat a three-axis displacement with the vanilla limit of 12?
+[ilmango's spatial diagonal flying machine](https://youtu.be/TQjxJRm_GHM) requires a push limit of 19.
 
 [Download ilmango's spatial diagonal flying machine (.schematic)](assets/1.schematic)
 

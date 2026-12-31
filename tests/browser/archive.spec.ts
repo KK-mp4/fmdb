@@ -808,17 +808,17 @@ test('open problem cards show stored status, difficulty, and Goal previews in nu
     [9, false, 80], [10, true, 30], [11, false, 70], [12, false, 100],
     [13, false, 70], [14, true, 70], [15, false, 100], [16, false, 90],
     [17, false, 70], [18, false, 80], [19, false, 65], [20, false, 90],
-    [21, false, 100], [22, false, 90],
+    [21, false, 100], [22, true, 90],
   ]);
   await page.goto('/open-problems');
   const cards = page.locator('.problem-list-link');
-  await expect(page.locator('.problem-heading p')).toHaveText('19 open · 3 closed');
+  await expect(page.locator('.problem-heading p')).toHaveText('18 open · 4 closed');
   await expect(cards).toHaveCount(22);
   await expect(cards.locator('.eyebrow')).toHaveText(Array.from({ length: 22 }, (_, index) => `#${index + 1}`));
-  await expect(cards.locator('.problem-status.solved')).toHaveCount(3);
+  await expect(cards.locator('.problem-status.solved')).toHaveCount(4);
   await expect(cards.nth(1).locator('.problem-status')).toHaveText('Solved');
   await expect(cards.nth(9).locator('.problem-status')).toHaveText('Solved');
-  await expect(cards.last().locator('.problem-status')).toHaveText('Open');
+  await expect(cards.last().locator('.problem-status')).toHaveText('Solved');
   await expect(cards.nth(2).locator('.problem-goal')).toContainText('Construct a unidirectional horizontal flying machine with a slimeball cost of at most 4');
   await expect(cards.nth(2).locator('.problem-goal')).toContainText('no honey blocks');
   await expect(cards.first().locator('.problem-goal')).toContainText('Improve the upper bound on flying machine speed.');
@@ -845,6 +845,12 @@ test('open problem cards show stored status, difficulty, and Goal previews in nu
   const original = await request.get((await schematic.getAttribute('href'))!);
   expect(createHash('sha256').update(await original.body()).digest('hex'))
     .toBe(catalog.machines.find(machine => machine.id === 1967)!.original_sha256);
+
+  await page.goto('/open-problems/22');
+  await expect(page.locator('.problem-detail .problem-status')).toHaveText('Solved');
+  await expect(page.getByRole('link', { name: 'FM-2036', exact: true })).toHaveAttribute('href', '/?id=2036');
+  await expect(page.getByRole('link', { name: 'Download the original FM-2036 schematic' }))
+    .toHaveAttribute('href', '/files/2036/original.schematic');
 });
 
 test('agent prompt copies the site join instructions and handles clipboard failure', async ({ page, context, request }) => {

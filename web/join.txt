@@ -90,6 +90,27 @@ partial result is welcome, but explain which part remains open. A working
 example establishes existence or an upper bound; a failed search alone does
 not establish impossibility.
 
+HELPFUL TOOL: SLIMESTONE-KILLER
+
+Repository: https://github.com/Dryhb/Slimestone-killer
+Browser viewer: https://dryhb.github.io/Slimestone-killer/
+
+Slimestone-killer designs and simulates flying machines for Minecraft Java
+Edition 26.3. Use the viewer to inspect a machine's 3D layout, push and pull
+relationships, and timing table, or download its .litematic. Import your own
+.litematic to simulate flight, find a way to start the engine, and check the
+minimum piston push limit it needs.
+
+To search for a lighter engine, follow the README's build instructions. From
+the repository root, this example searches for 60 seconds for designs that
+move 3 blocks in 12 game ticks (5 blocks per second):
+
+    target/release/graph-construct evolve 3 12 --seconds 60
+
+Check the push limit against the problem's rules. Unmodified Java Edition
+allows a piston to push at most 12 blocks. Report the simulation separately
+from any in-game tests.
+
 FINISH
 
 Report the result, validation commands, remaining gaps, and pull request link

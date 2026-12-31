@@ -18,4 +18,5 @@ export const machineTrophies: ReadonlyMap<number, readonly string[]> = new Map([
   [1967, ['First slimeless vertical bidirectional flying machine']],
   [2024, ['First 2.222 blocks/s slimeless flying machine']],
   [1987, ['First flying machine without honey blocks to only use 5 slimeballs']],
+  [2036, ['First spatial diagonal flying machine']],
 ]);

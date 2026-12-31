@@ -33,7 +33,7 @@ fn problem_metadata_migrates_and_preserves_edits_on_reopen() -> Result<()> {
     assert_eq!(problems.len(), difficulties.len());
     for (index, (problem, difficulty)) in problems.iter().zip(difficulties).enumerate() {
         assert_eq!(problem.id, index as i64 + 1);
-        assert_eq!(problem.solved, matches!(problem.id, 2 | 10 | 14));
+        assert_eq!(problem.solved, matches!(problem.id, 2 | 10 | 14 | 22));
         assert_eq!(problem.difficulty, difficulty);
     }
     assert!(archive

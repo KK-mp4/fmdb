@@ -265,6 +265,7 @@ fn run_command(cli: Cli) -> Result<()> {
                             "movement_modes": p.modes,
                             "verified": p.verified,
                             "engine_results": p.engine_results,
+                            "starting_sequences": p.starting_sequences,
                             "optimization": p.optimization.map(|result| result.report),
                         })
                     ),

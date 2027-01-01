@@ -29,6 +29,7 @@
 use crate::{
     engine::{Engine, Unavailable},
     simulation::Trial,
+    starting_sequence::StartingStep,
 };
 use anyhow::Result;
 use fmdb_core::{Block, EngineMode, EngineResult, MovementMode, StatInfo};
@@ -125,7 +126,7 @@ const MAX_ERRORS: usize = 8;
 /// an error: its message is kept in [`EngineResult::errors`] (in activation order, so the result does not depend on
 /// scheduling). Only an engine that cannot run at all ([`Unavailable`]) is an `Err`.
 pub fn measure(engine: Engine, blocks: &[Block], max_ticks: u32) -> Result<EngineResult> {
-    measure_world(engine, blocks, &[], max_ticks, &[])
+    Ok(measure_world(engine, blocks, &[], max_ticks, &[])?.0)
 }
 
 fn measure_world(
@@ -133,17 +134,18 @@ fn measure_world(
     blocks: &[Block],
     entities: &[nucleation::Entity],
     max_ticks: u32,
-    starting_sequence: &[Vec<crate::starting_sequence::StartingStep>],
-) -> Result<EngineResult> {
+    starting_sequence: &[Vec<StartingStep>],
+) -> Result<(EngineResult, Vec<Vec<StartingStep>>)> {
     let jobs = crate::starting_sequence::activations(blocks, starting_sequence, max_ticks)?;
     if !jobs.is_empty() && !blocks.is_empty() {
         let (_, dimensions) = crate::schematic::occupied_bounds(blocks)?;
         if let Err(error) = engine.check_dimensions(dimensions) {
-            return Ok(EngineResult {
+            let skipped = EngineResult {
                 revision: engine.revision(),
                 modes: Vec::new(),
                 errors: vec![format!("Skipped: {error}")],
-            });
+            };
+            return Ok((skipped, Vec::new()));
         }
     }
     let _session = engine.session()?;
@@ -152,12 +154,16 @@ fn measure_world(
         .map(|activation| activation.run(engine, blocks, entities, max_ticks, true))
         .collect();
     let mut found = BTreeMap::<(i32, i32, i32, u32), EngineMode>::new();
+    let mut fastest = BTreeMap::new();
     let mut errors: Vec<String> = Vec::new();
-    for trial in trials {
+    for (index, trial) in trials.into_iter().enumerate() {
         match trial {
             Ok(t) if t.status == 1 => {
+                let key = (t.shift.x, t.shift.y, t.shift.z, t.period);
+                let best = fastest.entry(key).or_insert((t.ticks, index));
+                *best = (*best).min((t.ticks, index));
                 let mode = found
-                    .entry((t.shift.x, t.shift.y, t.shift.z, t.period))
+                    .entry(key)
                     .or_insert(EngineMode {
                         x: t.shift.x,
                         y: t.shift.y,
@@ -178,11 +184,19 @@ fn measure_world(
             }
         }
     }
-    Ok(EngineResult {
+    let launches = fastest
+        .into_values()
+        .map(|(_, index)| match starting_sequence.get(index) {
+            Some(sequence) => sequence.clone(),
+            None => jobs[index].automatic_sequence(),
+        })
+        .collect();
+    let result = EngineResult {
         revision: engine.revision(),
         modes: found.into_values().collect(),
         errors,
-    })
+    };
+    Ok((result, launches))
 }
 
 /// The outcome of checking a machine: who verifies each stat, and what every engine measured.
@@ -191,6 +205,9 @@ pub struct Verification {
     pub verified: BTreeMap<String, Vec<String>>,
     /// For every engine (by label), what it measured. Upstream's entry is the stored modes.
     pub results: BTreeMap<String, EngineResult>,
+    /// For every engine run here, its fastest successful startup for each of its modes, in the same order.
+    /// The primary engine and cached results are missing, because they are not run again.
+    pub starting_sequences: BTreeMap<String, Vec<Vec<StartingStep>>>,
 }
 
 /// Was any engine result measured by different engine code than the current one?
@@ -210,6 +227,7 @@ pub(crate) fn static_verification() -> Verification {
     Verification {
         verified,
         results: BTreeMap::new(),
+        starting_sequences: BTreeMap::new(),
     }
 }
 
@@ -224,27 +242,33 @@ pub fn verify(
     modes: &[MovementMode],
     max_ticks: u32,
     cache: &BTreeMap<String, EngineResult>,
-    starting_sequence: &[Vec<crate::starting_sequence::StartingStep>],
+    starting_sequence: &[Vec<StartingStep>],
 ) -> Result<Verification> {
-    let measured: Vec<Result<EngineResult>> = Engine::ALL
+    let measured: Vec<Result<(EngineResult, Vec<Vec<StartingStep>>)>> = Engine::ALL
         .par_iter()
         .map(|&engine| match cache.get(engine.label()) {
-            _ if engine.skip_reason(version, primary).is_some() => Ok(EngineResult {
-                revision: engine.revision(),
-                modes: Vec::new(),
-                errors: vec![engine.skip_reason(version, primary).unwrap().into()],
-            }),
-            _ if engine == primary => Ok(source_result(engine, modes)),
-            Some(result) if result.revision == engine.revision() => Ok(result.clone()),
+            _ if engine.skip_reason(version, primary).is_some() => {
+                let skipped = EngineResult {
+                    revision: engine.revision(),
+                    modes: Vec::new(),
+                    errors: vec![engine.skip_reason(version, primary).unwrap().into()],
+                };
+                Ok((skipped, Vec::new()))
+            }
+            _ if engine == primary => Ok((source_result(engine, modes), Vec::new())),
+            Some(result) if result.revision == engine.revision() => {
+                Ok((result.clone(), Vec::new()))
+            }
             _ => measure_world(engine, blocks, entities, max_ticks, starting_sequence),
         })
         .collect();
     let Verification {
         mut verified,
         mut results,
+        mut starting_sequences,
     } = static_verification();
     for (engine, result) in Engine::ALL.into_iter().zip(measured) {
-        let result = result?;
+        let (result, launches) = result?;
         for stat in &STATS {
             let Stat::CrossEngine(s) = stat else { continue };
             let ok = engine.skip_reason(version, primary).is_none()
@@ -266,8 +290,15 @@ pub fn verify(
             }
         }
         results.insert(engine.label().to_owned(), result);
+        if !launches.is_empty() {
+            starting_sequences.insert(engine.label().to_owned(), launches);
+        }
     }
-    Ok(Verification { verified, results })
+    Ok(Verification {
+        verified,
+        results,
+        starting_sequences,
+    })
 }
 
 /// The stored modes, as the result of the engine that produced them.

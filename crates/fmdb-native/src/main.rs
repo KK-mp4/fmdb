@@ -263,6 +263,8 @@ fn run_command(cli: Cli) -> Result<()> {
                             "direction_count": fmdb_core::direction_count(&p.modes),
                             "movement_mode_count": fmdb_core::movement_mode_count(&p.modes),
                             "movement_modes": p.modes,
+                            "verified": p.verified,
+                            "engine_results": p.engine_results,
                             "optimization": p.optimization.map(|result| result.report),
                         })
                     ),

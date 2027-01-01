@@ -1,0 +1,23 @@
+{
+  "designers": [
+    {
+      "dc_username": "kvil_"
+    }
+  ],
+  "creation_date": "2026-12-29 00:00:00+00:00",
+  "description": "Found by combinatorial search.",
+  "simulation_engine": "dryhb-26.3",
+  "starting_sequence": [
+    [
+      {
+        "tick": 0,
+        "pos": [
+          0,
+          1,
+          0
+        ],
+        "action": "update"
+      }
+    ]
+  ]
+}

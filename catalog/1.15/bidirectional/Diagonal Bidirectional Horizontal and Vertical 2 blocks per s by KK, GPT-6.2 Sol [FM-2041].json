@@ -1,0 +1,38 @@
+{
+  "source_url": "https://flying-machine-db.vercel.app/?id=2041",
+  "creation_date": "2027-01-01T15:47:47+03:00",
+  "designers": [
+    {
+      "youtube_username": "_KK"
+    },
+    {
+      "display_name": "GPT-6.2 Sol"
+    }
+  ],
+  "starting_sequence": [
+    [
+      {
+        "tick": 0,
+        "action": "activate",
+        "pos": [
+          2,
+          4,
+          2
+        ],
+        "pulse": false
+      }
+    ],
+    [
+      {
+        "tick": 0,
+        "action": "activate",
+        "pos": [
+          2,
+          0,
+          0
+        ],
+        "pulse": false
+      }
+    ]
+  ]
+}

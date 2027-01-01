@@ -1,9 +1,12 @@
 {
   "designers": [
     {
+      "dc_username": "dividedbyzer0_"
+    },
+    {
       "dc_username": "kvil_"
     }
   ],
   "creation_date": "2026-12-29 00:00:00+00:00",
-  "description": "Generated using a flow matching model."
+  "description": "Found by combinatorial search."
 }

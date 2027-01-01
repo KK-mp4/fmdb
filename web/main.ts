@@ -189,8 +189,38 @@ function savePreference(key: string, value: object) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    // Filtering and sorting also work when browser storage is unavailable.
+    // The site also works when browser storage is unavailable.
   }
+}
+
+async function loadRepositoryStars() {
+  const key = 'fmdb.github.stars';
+  const cached = readPreference(key);
+  if (typeof cached?.count === 'number' && typeof cached.fetchedAt === 'number'
+      && Date.now() - cached.fetchedAt < 15 * 60 * 1000) {
+    return cached.count;
+  }
+
+  try {
+    const response = await fetch('https://api.github.com/repos/KK-mp4/fmdb');
+    if (!response.ok) return;
+    const { stargazers_count: count } = await response.json();
+    if (!Number.isSafeInteger(count) || count < 0) return;
+    savePreference(key, { count, fetchedAt: Date.now() });
+    return count;
+  } catch {
+    // The repository link is available even when GitHub is unreachable.
+  }
+}
+
+async function showRepositoryStars() {
+  const count = await loadRepositoryStars();
+  if (count === undefined) return;
+  const formatted = count.toLocaleString('en');
+  siteHeader.querySelector('#star-count')!.textContent = formatted;
+  siteHeader.querySelector<HTMLElement>('.repository-stars')!.hidden = false;
+  siteHeader.querySelector('.repository-link')!.setAttribute('aria-label',
+    `GitHub repository, ${formatted} ${count === 1 ? 'star' : 'stars'}`);
 }
 
 type FilterPreset = [name: string, predicate: string, savedId?: string];
@@ -992,6 +1022,7 @@ addEventListener('pageshow', event => { if (event.persisted && catalog) render()
 document.querySelectorAll<HTMLAnchorElement>('#home-link, .site-nav a').forEach(item => {
   item.addEventListener('click', navigate);
 });
+void showRepositoryStars();
 try {
   const response = await fetch('/catalog.json'); if (!response.ok) throw new Error(`Archive request failed (${response.status})`);
   const catalogText = await response.text(); catalog = JSON.parse(catalogText); await init();

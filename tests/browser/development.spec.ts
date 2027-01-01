@@ -4,9 +4,19 @@ import { expectMinecart } from './entities';
 import type { SchematicRenderer } from 'schematic-renderer';
 import type { Mesh, MeshStandardMaterial, Object3D, OrthographicCamera } from 'three';
 
+test.beforeEach(async ({ page }) => {
+  await page.route('https://api.github.com/repos/KK-mp4/fmdb', route => route.fulfill({
+    headers: { 'Access-Control-Allow-Origin': '*' },
+    json: { stargazers_count: 1234 },
+  }));
+});
+
 test('open problem document routes and join instructions work in development', async ({ page, request }) => {
   const response = await page.goto('/open-problems');
   expect(response?.headers()['content-type']).toContain('text/html');
+  const github = page.getByRole('link', { name: 'GitHub repository, 1,234 stars' });
+  await expect(github).toHaveAttribute('href', 'https://github.com/KK-mp4/fmdb');
+  await expect(github).toHaveAttribute('target', '_blank');
   await expect(page.locator('.problem-list-link')).toHaveCount(22);
   await expect(page.locator('.problem-list-link[href="/open-problems/2"] .problem-status')).toHaveText('Solved');
   await page.goto('/open-problems/5');

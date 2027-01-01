@@ -22,6 +22,9 @@ pub struct Prepared {
     pub verified: std::collections::BTreeMap<String, Vec<String>>,
     /// What each engine (by label) measured, with the errors of its failed activations, see `stats`.
     pub engine_results: std::collections::BTreeMap<String, fmdb_core::EngineResult>,
+    /// For each engine run here, its fastest startup for each of its modes, see `stats`.
+    pub starting_sequences:
+        std::collections::BTreeMap<String, Vec<Vec<crate::starting_sequence::StartingStep>>>,
     pub optimization: Option<crate::optimization::Optimization>,
     pub ir: Vec<u8>,
     pub schematic: UniversalSchematic,
@@ -121,7 +124,7 @@ pub(crate) fn prepare_machine(
             max_ticks,
             &metadata.starting_sequence,
         )?;
-        let verification = stats::verify(
+        let mut verification = stats::verify(
             assumed_mcje_version_support,
             engine,
             &blocks,
@@ -131,6 +134,10 @@ pub(crate) fn prepare_machine(
             cached_engines,
             &metadata.starting_sequence,
         )?;
+        verification.starting_sequences.insert(
+            engine.label().to_owned(),
+            classification.starting_sequence.clone(),
+        );
         let optimization = crate::optimization::optimize(
             engine,
             assumed_mcje_version_support,
@@ -166,6 +173,7 @@ pub(crate) fn prepare_machine(
         modes,
         verified: verification.verified,
         engine_results: verification.results,
+        starting_sequences: verification.starting_sequences,
         optimization,
         ir,
         schematic,

@@ -160,6 +160,10 @@ pub fn pipeline_revision() -> String {
     ) {
         return "dfeb84bb67dc513b2efc6e93742d386bfdcdc90a25785c730649071010e0a2c4".into();
     }
+    // The Beta 1.7.3 and 1.5 engines only add cross-checks: admission, modes and rendering are unchanged.
+    if revision == "06254d3f649d0d9309c7e147e265cf4659432c9a8c43a3bda48b0ed778b54790" {
+        return "dfeb84bb67dc513b2efc6e93742d386bfdcdc90a25785c730649071010e0a2c4".into();
+    }
     revision
 }
 
@@ -215,6 +219,20 @@ pub(crate) fn compatible_engine_revision(revision: String) -> String {
             "f557eda2da6450d9e5bf8f5028dddb1020e3bb4b6b361b02c71148b89e3b6e02".into()
         }
         "c01e45533653f392f0e60dbf6b7ae44b1dd3dcb975e72733d8581c2e09da32e6" => {
+            "3506083a4f7d460df11428cb810066b5aed2f150ffa5e36eebe2b5c2792e523f".into()
+        }
+        // Adding the Beta 1.7.3 and 1.5 engines touched the shared registry and build script; these engines
+        // compile and run as before.
+        "1a1fd618df5dc469a7106aeed65c936ab07f574c6a9333195ffb3102d6c84364" => {
+            "5bff1fa4e521a20895443c604938c93c2c1deaab744e7aca2cd4e8018482f74b".into()
+        }
+        "7aa3fbccc56bd4926075fd6fc83997d9742ff543471e64a22e0b41850b19015d" => {
+            "32366f618d330bbe92be3cf2615af38f6e1b639df988857505dca976c463200f".into()
+        }
+        "ca3c568077a47abfee901f0ceca63eeb20709f6d52fe0dc4ca354b3bf25ca703" => {
+            "f557eda2da6450d9e5bf8f5028dddb1020e3bb4b6b361b02c71148b89e3b6e02".into()
+        }
+        "bbeed17667f0ef4010e32b3da2080ea20943de5d7022093144e432c6daef0adb" => {
             "3506083a4f7d460df11428cb810066b5aed2f150ffa5e36eebe2b5c2792e523f".into()
         }
         _ => revision,

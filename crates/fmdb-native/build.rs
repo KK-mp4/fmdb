@@ -68,6 +68,8 @@ fn main() {
     build.flag_if_supported("-Wno-unused-parameter");
     build.compile("fmdb_simulator");
 
+    build_program(&root, "dryhb-b1.7.3", "umcases_mcb173", "FMDB_UMCASES_MCB173");
+    build_program(&root, "dryhb-1.5", "umcases_mc15", "FMDB_UMCASES_MC15");
     build_program(&root, "dryhb-1.8.9", "umcases_mc18", "FMDB_UMCASES_MC18");
     build_program(&root, "dryhb-1.12.2", "umcases_mc112", "FMDB_UMCASES_MC112");
     for (name, lib, stem, variable) in [
@@ -99,16 +101,21 @@ fn dryhb_build(root: &std::path::Path, name: &str) -> cc::Build {
     fs::create_dir_all(source.join("engine")).unwrap();
     let driver = engine.join("upstream/drv_cases.c");
     let driver_copy = source.join("drv_cases.c");
-    let uses_trace = matches!(name, "dryhb-1.8.9" | "dryhb-1.12.2");
+    let uses_trace = matches!(
+        name,
+        "dryhb-b1.7.3" | "dryhb-1.5" | "dryhb-1.8.9" | "dryhb-1.12.2"
+    );
     if uses_trace {
         let original = fs::read_to_string(&driver).unwrap().replace("\r\n", "\n");
-        let capacity_patch =
-            diffy::Patch::from_str(include_str!("../../vendor/engines/driver-capacity.patch"))
-                .expect("valid driver patch");
-        println!(
-            "cargo:rerun-if-changed={}",
-            root.join("vendor/engines/driver-capacity.patch").display()
-        );
+        // The Beta driver reads its start file differently, so it carries its own capacity patch.
+        let patch_path = if name == "dryhb-b1.7.3" {
+            engine.join("adapter/driver-capacity.patch")
+        } else {
+            root.join("vendor/engines/driver-capacity.patch")
+        };
+        println!("cargo:rerun-if-changed={}", patch_path.display());
+        let capacity_patch = fs::read_to_string(patch_path).unwrap().replace("\r\n", "\n");
+        let capacity_patch = diffy::Patch::from_str(&capacity_patch).expect("valid driver patch");
         fs::write(
             driver_copy,
             diffy::apply(&original, &capacity_patch)
@@ -118,13 +125,20 @@ fn dryhb_build(root: &std::path::Path, name: &str) -> cc::Build {
     } else {
         fs::copy(driver, driver_copy).unwrap();
     }
-    let patch = fs::read_to_string(engine.join("adapter/ignore-anvil-damage.patch")).unwrap();
-    let patch = diffy::Patch::from_str(&patch).expect("valid anvil-damage adapter patch");
+    // Beta 1.7.3 has no anvils, so its engine has no anvil patch.
+    let anvil_patch = (name != "dryhb-b1.7.3").then(|| {
+        fs::read_to_string(engine.join("adapter/ignore-anvil-damage.patch")).unwrap()
+    });
     for entry in fs::read_dir(engine.join("upstream/engine")).unwrap() {
         let path = entry.unwrap().path();
         if path.extension().is_some_and(|extension| extension == "h") {
             let target = source.join("engine").join(path.file_name().unwrap());
-            if path.file_name().is_some_and(|name| name == "ument.h") {
+            if let Some(patch) = anvil_patch
+                .as_deref()
+                .filter(|_| path.file_name().is_some_and(|name| name == "ument.h"))
+            {
+                let patch =
+                    diffy::Patch::from_str(patch).expect("valid anvil-damage adapter patch");
                 let original = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
                 fs::write(
                     target,
@@ -132,7 +146,10 @@ fn dryhb_build(root: &std::path::Path, name: &str) -> cc::Build {
                         .expect("anvil-damage patch no longer applies; review upstream changes"),
                 )
                 .unwrap();
-            } else if path.file_name().is_some_and(|name| name == "umengine.h") {
+            } else if path
+                .file_name()
+                .is_some_and(|name| name == "umengine.h" || name == "bengine.h")
+            {
                 let original = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
                 let sequence_patch =
                     fs::read_to_string(engine.join("adapter/starting-sequence.patch")).unwrap();

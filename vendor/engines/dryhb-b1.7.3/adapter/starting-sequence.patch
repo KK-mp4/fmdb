@@ -1,0 +1,52 @@
+--- bengine.h
++++ bengine.h
+@@ -133,6 +133,9 @@
+ static inline int teAt(St *s, int x, int y, int z) { long i = cidx(s, x, y, z); return i < 0 ? -1 : s->cell[i].te; }
+ 
+ /* ------------------------------------------------------------------ forward declarations */
++/* fmdb adapter: finite external startup power, and the most blocks one piston move carried since the last trace dump. */
++static int fmdb_power_at(int x, int y, int z);
++static int fmdb_most;
+ static int setBlockAndMetadata(St *s, int x, int y, int z, int id, int meta);
+ static int setBlock(St *s, int x, int y, int z, int id);
+ static void notifyNeighbors(St *s, int x, int y, int z, int id);
+@@ -215,6 +218,7 @@
+ static int isBlockProvidingPowerTo(St *s, int x, int y, int z, int d) { int id = getId(s, x, y, z); return id == 0 ? 0 : isIndirectlyPoweringTo(s, id, x, y, z, d); }
+ /* @ref Java: [World:2039-2051] (no Lean model: linked directly) */
+ static int isBlockGettingPowered(St *s, int x, int y, int z) {
++  if (fmdb_power_at(x, y, z)) return 1;
+   return isBlockProvidingPowerTo(s, x, y - 1, z, 0) || isBlockProvidingPowerTo(s, x, y + 1, z, 1) || isBlockProvidingPowerTo(s, x, y, z - 1, 2) ||
+          isBlockProvidingPowerTo(s, x, y, z + 1, 3) || isBlockProvidingPowerTo(s, x - 1, y, z, 4) || isBlockProvidingPowerTo(s, x + 1, y, z, 5);
+ }
+@@ -225,6 +229,7 @@
+ }
+ /* @ref Java: [World:2062-2074] (no Lean model: linked directly) */
+ static int isBlockIndirectlyGettingPowered(St *s, int x, int y, int z) {
++  if (fmdb_power_at(x, y, z)) return 1;
+   return isBlockIndirectlyProvidingPowerTo(s, x, y - 1, z, 0) || isBlockIndirectlyProvidingPowerTo(s, x, y + 1, z, 1) ||
+          isBlockIndirectlyProvidingPowerTo(s, x, y, z - 1, 2) || isBlockIndirectlyProvidingPowerTo(s, x, y, z + 1, 3) ||
+          isBlockIndirectlyProvidingPowerTo(s, x - 1, y, z, 4) || isBlockIndirectlyProvidingPowerTo(s, x + 1, y, z, 5);
+@@ -409,6 +414,7 @@
+ /* ------------------------------------------------------------------ pistons [BlockPistonBase:1-396] */
+ /* @ref Java: [BlockPistonBase:95-122] (no Lean model: linked directly) */
+ static int pistonShouldBePowered(St *s, int x, int y, int z, int f) {
++  if (fmdb_power_at(x, y, z)) return 1;
+   if (f != 0 && isBlockIndirectlyProvidingPowerTo(s, x, y - 1, z, 0)) return 1;
+   if (f != 1 && isBlockIndirectlyProvidingPowerTo(s, x, y + 1, z, 1)) return 1;
+   if (f != 2 && isBlockIndirectlyProvidingPowerTo(s, x, y, z - 1, 2)) return 1;
+@@ -477,6 +483,7 @@
+     }
+     px = bx; py = by; pz = bz;
+   }
++  if (n > fmdb_most) fmdb_most = n;
+   return 1;
+ }
+ /* @ref Java: [BlockPistonBase:124-202] [World:2246-2251] (no Lean model: linked directly) */
+@@ -517,6 +524,7 @@
+       if (took || qid <= 0 || !canPushBlock(s, qid, qx, qy, qz, 0) || (mobilityId(qid) != 0 && !isPistonBase(qid))) {
+         if (!took) { s->pushing[self] = 0; setBlockWithNotify(s, x + PX[f], y + PY[f], z + PZ[f], 0); s->pushing[self] = 1; }
+       } else {
++        if (fmdb_most < 1) fmdb_most = 1;
+         s->pushing[self] = 0; setBlockWithNotify(s, qx, qy, qz, 0); s->pushing[self] = 1;
+         int hx = x + PX[f], hy = y + PY[f], hz = z + PZ[f];
+         setBlockAndMetadata(s, hx, hy, hz, B_MOVING, qmeta);

@@ -1,0 +1,103 @@
+{
+  "id": "dryhb-b1.7.3",
+  "name": "Core rails, Minecraft Beta 1.7.3",
+  "game_version": "Beta 1.7.3",
+  "summary": "A C transcription of the Beta 1.7.3 code: pistons that act at once inside the neighbour update (no block-event queue), recursive neighbour updates, scheduled ticks, rails, minecarts and trapdoors in a world 128 blocks high. It has no redstone block, obsidian, TNT, walls or fence gates.",
+  "properties": {
+    "Rules": "Minecraft Beta 1.7.3 code, transcribed to C",
+    "Language": "C",
+    "How fmdb runs it": "Bundled native helper executable (Windows, Linux and macOS)",
+    "Starting power pulse": "External power on the piston for one tick (Beta has no redstone block)",
+    "Minimal push limit": "Counted by fmdb's driver",
+    "Push limit": "12",
+    "World box": "192 x 192 x 192 blocks around a world 128 blocks high",
+    "Random values": "Furnace minecarts use a seeded java.util.Random; item drops are ignored"
+  },
+  "blocks": [
+    "cobblestone",
+    "stone",
+    "sandstone",
+    "glass",
+    "piston",
+    "sticky_piston",
+    "iron_trapdoor",
+    "rail",
+    "powered_rail",
+    "detector_rail"
+  ],
+  "features": [
+    {
+      "id": "pistons",
+      "name": "Pistons and sticky pistons",
+      "support": "full",
+      "note": "push limit 12, quasi-connectivity, block dropping on short pulses; no block-event delay"
+    },
+    {
+      "id": "sticky_blocks",
+      "name": "Slime blocks",
+      "support": "none",
+      "note": "do not exist in Beta 1.7.3"
+    },
+    {
+      "id": "honey",
+      "name": "Honey blocks",
+      "support": "none",
+      "note": "do not exist in Beta 1.7.3"
+    },
+    {
+      "id": "observers",
+      "name": "Observers",
+      "support": "none",
+      "note": "do not exist in Beta 1.7.3"
+    },
+    {
+      "id": "shape_updates",
+      "name": "Shape updates",
+      "support": "none",
+      "note": "do not exist in Beta 1.7.3"
+    },
+    {
+      "id": "note_blocks",
+      "name": "Note blocks",
+      "support": "none",
+      "note": "not in the engine's block set"
+    },
+    {
+      "id": "rails",
+      "name": "Rails, powered, activator and detector rails",
+      "support": "partial",
+      "note": "no activator rail (added in 1.5)"
+    },
+    {
+      "id": "tnt",
+      "name": "TNT and primed TNT",
+      "support": "none",
+      "note": "not in the engine's block set"
+    },
+    {
+      "id": "falling_blocks",
+      "name": "Falling sand and anvils",
+      "support": "none",
+      "note": "not in the engine's block set"
+    },
+    {
+      "id": "minecarts",
+      "name": "Minecarts (empty, chest, hopper, furnace)",
+      "support": "partial",
+      "note": "empty, chest and furnace; no hopper minecarts or passengers"
+    },
+    {
+      "id": "pistons_vs_entities",
+      "name": "Pistons moving entities",
+      "support": "full",
+      "note": ""
+    }
+  ],
+  "limits": [
+    "A machine can be at most 100 blocks tall.",
+    "iron_trapdoor stands for any trapdoor and is simulated as Beta's wooden one, lower half only.",
+    "Beta 1.7.3 cart collisions depend on the absolute position, so a repeating cycle with colliding minecarts may not repeat further away.",
+    "The world is a fixed box with fixed capacities; a machine that travels or grows past them overflows.",
+    "No redstone blocks, obsidian, TNT, sand, walls, players, mobs, fluids or redstone dust; all chunks are loaded and entities always tick."
+  ]
+}

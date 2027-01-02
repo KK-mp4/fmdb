@@ -1,0 +1,27 @@
+{
+  "designers": [
+    {
+      "dc_username": "dividedbyzer0_"
+    },
+    {
+      "dc_username": "skyepk"
+    }
+  ],
+  "creation_date": "2026-08-06 00:20:22+00:00",
+  "source_url": "https://cdn.discordapp.com/attachments/808761783677616219/1534990144438927502/3pl_obvless_engine_9gt.litematic?ex=6b3897b9&is=6b374639&hm=9019f7e7707199d157e4f34ebfcfb1e42a08bb480c2c1098775a3e99cfcc8038&",
+  "description": "Observerless 9 gt engine. Original: break the obsidian. This copy omits the obsidian and sign; update the adjacent sticky piston.",
+  "starting_sequence": [
+    [
+      {
+        "tick": 0,
+        "action": "update",
+        "pos": [
+          1,
+          0,
+          11
+        ]
+      }
+    ]
+  ],
+  "optimize": false
+}

@@ -1,0 +1,337 @@
+{
+  "designers": [
+    {
+      "dc_username": "userlocation"
+    },
+    {
+      "display_name": "OpenAI Codex"
+    }
+  ],
+  "creation_date": "2027-01-02T07:49:51Z",
+  "description": "Fold2 starts FM-1984 in two rows with 32 timed pulses. It enters a third row on tick 1 and needs all three in flight.",
+  "starting_sequence": [
+    [
+      {
+        "tick": 0,
+        "action": "power",
+        "pos": [
+          0,
+          1,
+          12
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 6,
+        "action": "power",
+        "pos": [
+          0,
+          1,
+          19
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 20,
+        "action": "power",
+        "pos": [
+          0,
+          1,
+          17
+        ],
+        "duration": 6
+      },
+      {
+        "tick": 34,
+        "action": "power",
+        "pos": [
+          0,
+          -1,
+          12
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 34,
+        "action": "power",
+        "pos": [
+          0,
+          1,
+          18
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 48,
+        "action": "power",
+        "pos": [
+          0,
+          1,
+          16
+        ],
+        "duration": 6
+      },
+      {
+        "tick": 62,
+        "action": "power",
+        "pos": [
+          0,
+          1,
+          17
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 66,
+        "action": "power",
+        "pos": [
+          0,
+          1,
+          15
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 88,
+        "action": "power",
+        "pos": [
+          0,
+          1,
+          16
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 92,
+        "action": "power",
+        "pos": [
+          0,
+          1,
+          14
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 114,
+        "action": "power",
+        "pos": [
+          0,
+          1,
+          15
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 118,
+        "action": "power",
+        "pos": [
+          0,
+          1,
+          13
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 140,
+        "action": "power",
+        "pos": [
+          0,
+          1,
+          14
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 144,
+        "action": "power",
+        "pos": [
+          0,
+          1,
+          12
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 166,
+        "action": "power",
+        "pos": [
+          0,
+          1,
+          13
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 170,
+        "action": "power",
+        "pos": [
+          0,
+          1,
+          11
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 184,
+        "action": "power",
+        "pos": [
+          0,
+          -1,
+          11
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 196,
+        "action": "power",
+        "pos": [
+          0,
+          -1,
+          10
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 204,
+        "action": "power",
+        "pos": [
+          0,
+          -1,
+          9
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 204,
+        "action": "power",
+        "pos": [
+          0,
+          1,
+          12
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 208,
+        "action": "power",
+        "pos": [
+          0,
+          0,
+          4
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 208,
+        "action": "power",
+        "pos": [
+          0,
+          1,
+          10
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 216,
+        "action": "power",
+        "pos": [
+          0,
+          1,
+          11
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 218,
+        "action": "power",
+        "pos": [
+          0,
+          0,
+          3
+        ],
+        "duration": 62
+      },
+      {
+        "tick": 220,
+        "action": "power",
+        "pos": [
+          0,
+          1,
+          9
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 226,
+        "action": "power",
+        "pos": [
+          0,
+          1,
+          10
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 230,
+        "action": "power",
+        "pos": [
+          0,
+          1,
+          8
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 256,
+        "action": "power",
+        "pos": [
+          0,
+          0,
+          1
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 256,
+        "action": "power",
+        "pos": [
+          0,
+          1,
+          9
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 260,
+        "action": "power",
+        "pos": [
+          0,
+          1,
+          7
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 262,
+        "action": "power",
+        "pos": [
+          0,
+          -1,
+          8
+        ],
+        "duration": 2
+      },
+      {
+        "tick": 264,
+        "action": "power",
+        "pos": [
+          0,
+          1,
+          8
+        ],
+        "duration": 2
+      }
+    ]
+  ],
+  "optimize": false
+}

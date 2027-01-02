@@ -143,7 +143,11 @@ fn all_engines_wait_for_delayed_actions_and_release_power() -> Result<()> {
         },
     ];
     for engine in Engine::ALL {
-        if engine != Engine::Mc18CoreTnt {
+        // The fixture uses slime and observers, which Beta 1.7.3 and 1.5 do not simulate.
+        if !matches!(
+            engine,
+            Engine::Mcb173CoreRails | Engine::Mc15CoreTnt | Engine::Mc18CoreTnt
+        ) {
             let result = engine.trial_starting_sequence(&fixture, &[], &delayed, 150)?;
             assert_eq!(result.status, 1, "{engine}: {result:?}");
             assert_eq!(result.period, 10, "{engine}");
@@ -151,6 +155,10 @@ fn all_engines_wait_for_delayed_actions_and_release_power() -> Result<()> {
                 result.start >= 50,
                 "{engine}: accepted before the startup finished: {result:?}"
             );
+        }
+        // Beta 1.7.3 has no redstone lamp.
+        if engine == Engine::Mcb173CoreRails {
+            continue;
         }
         let result = engine.trial_starting_sequence(&lamp, &[], &power, 80)?;
         assert_eq!(result.status, 0, "{engine}: {result:?}");

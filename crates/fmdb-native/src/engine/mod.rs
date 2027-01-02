@@ -11,8 +11,10 @@
 //!    [`Engine::label`] and a line in [`Engine::trial`]. The compiler points at each match that still needs the new variant.
 mod dryhb112;
 mod dryhb115;
+mod dryhb15;
 mod dryhb18;
 mod dryhb263;
+mod dryhb_b173;
 pub(crate) mod xcom;
 use crate::{
     limits::{DRYHB_BOX_EDGE, DRYHB_MODERN_BOX_EDGE},
@@ -36,7 +38,7 @@ use fmdb_core::{AssumedMcjeVersionSupport, Block, Pos};
 use nucleation::Entity;
 use std::{fmt, str::FromStr};
 
-// The 1.8.9 and 1.12.2 drivers use a boolean connection for each side.
+// The 1.5, 1.8.9 and 1.12.2 drivers use a boolean connection for each side.
 fn wall_line(block: &Block, engine: Engine) -> Result<String> {
     let up = u8::from(block.properties.get("up").is_none_or(|v| v == "true"));
     let mut line = format!("cobblestone_wall up={up}");
@@ -46,7 +48,10 @@ fn wall_line(block: &Block, engine: Engine) -> Result<String> {
             matches!(height, "none" | "low" | "tall"),
             "invalid wall state {side}={height}"
         );
-        if matches!(engine, Engine::Mc18CoreTnt | Engine::Mc112CoreTnt) {
+        if matches!(
+            engine,
+            Engine::Mc15CoreTnt | Engine::Mc18CoreTnt | Engine::Mc112CoreTnt
+        ) {
             line.push_str(&format!(" {side}={}", u8::from(height != "none")));
         } else {
             line.push_str(&format!(" {side}={height}"));
@@ -71,6 +76,10 @@ impl std::error::Error for Unavailable {}
 pub enum Engine {
     /// The pinned upstream C++ simulator (`vendor/engines/xcom-1.12.2`).
     Upstream,
+    /// `vendor/engines/dryhb-b1.7.3`, run as a subprocess; `build.rs` compiles its program.
+    Mcb173CoreRails,
+    /// `vendor/engines/dryhb-1.5`, run as a subprocess; `build.rs` compiles its program.
+    Mc15CoreTnt,
     /// `vendor/engines/dryhb-1.8.9`, run as a subprocess; `build.rs` compiles its program.
     Mc18CoreTnt,
     /// `vendor/engines/dryhb-1.12.2`, run as a subprocess; `build.rs` compiles its program.
@@ -88,8 +97,10 @@ pub(crate) enum Session {
 }
 
 impl Engine {
-    pub const ALL: [Engine; 5] = [
+    pub const ALL: [Engine; 7] = [
         Engine::Upstream,
+        Engine::Mcb173CoreRails,
+        Engine::Mc15CoreTnt,
         Engine::Mc18CoreTnt,
         Engine::Mc112CoreTnt,
         Engine::Mc115CoreTnt,
@@ -129,7 +140,11 @@ impl Engine {
         version: AssumedMcjeVersionSupport,
         primary: Engine,
     ) -> Option<&'static str> {
-        if self == Self::Mc18CoreTnt && version > AssumedMcjeVersionSupport::V1_8 {
+        if self == Self::Mcb173CoreRails && version > AssumedMcjeVersionSupport::Beta1_7 {
+            Some("Skipped: assumed MCJE version is newer than Beta 1.7")
+        } else if self == Self::Mc15CoreTnt && version > AssumedMcjeVersionSupport::V1_5 {
+            Some("Skipped: assumed MCJE version is newer than 1.5")
+        } else if self == Self::Mc18CoreTnt && version > AssumedMcjeVersionSupport::V1_8 {
             Some("Skipped: assumed MCJE version is newer than 1.8")
         } else if primary == Self::Mc263CoreTnt
             && !matches!(self, Self::Mc115CoreTnt | Self::Mc263CoreTnt)
@@ -147,7 +162,15 @@ impl Engine {
     pub(crate) fn check_dimensions(self, dimensions: [u64; 3]) -> Result<()> {
         let edge = match self {
             Self::Upstream => return xcom::check_height(dimensions[1]),
-            Self::Mc18CoreTnt | Self::Mc112CoreTnt => DRYHB_BOX_EDGE,
+            Self::Mcb173CoreRails => {
+                ensure!(
+                    dimensions[1] <= dryhb_b173::MAX_HEIGHT,
+                    "machine exceeds {self}'s simulation box (maximum {} blocks high)",
+                    dryhb_b173::MAX_HEIGHT
+                );
+                DRYHB_BOX_EDGE
+            }
+            Self::Mc15CoreTnt | Self::Mc18CoreTnt | Self::Mc112CoreTnt => DRYHB_BOX_EDGE,
             Self::Mc115CoreTnt | Self::Mc263CoreTnt => DRYHB_MODERN_BOX_EDGE,
         };
         // Upstream Dryhb reserves six cells on each face for updates.
@@ -172,6 +195,8 @@ impl Engine {
     pub const fn id(self) -> &'static str {
         match self {
             Engine::Upstream => "xcom-1.12.2",
+            Engine::Mcb173CoreRails => "dryhb-b1.7.3",
+            Engine::Mc15CoreTnt => "dryhb-1.5",
             Engine::Mc18CoreTnt => "dryhb-1.8.9",
             Engine::Mc112CoreTnt => "dryhb-1.12.2",
             Engine::Mc115CoreTnt => "dryhb-1.15.2",
@@ -183,6 +208,8 @@ impl Engine {
     pub const fn label(self) -> &'static str {
         match self {
             Engine::Upstream => "Java 1.12.2 (Xcom C++)",
+            Engine::Mcb173CoreRails => "Java Beta 1.7.3 (dryhb C)",
+            Engine::Mc15CoreTnt => "Java 1.5 (dryhb C)",
             Engine::Mc18CoreTnt => "Java 1.8.9 (dryhb C)",
             Engine::Mc112CoreTnt => "Java 1.12.2 (dryhb C)",
             Engine::Mc115CoreTnt => "Java 1.15.2 (dryhb C)",
@@ -197,6 +224,24 @@ impl Engine {
     pub fn revision(self) -> String {
         let files: &[&[u8]] = match self {
             Engine::Upstream => return String::new(),
+            Engine::Mcb173CoreRails => &[
+                include_bytes!("dryhb_b173.rs"),
+                include_bytes!("../../../../vendor/engines/dryhb-b1.7.3/adapter/adapter.c"),
+                include_bytes!("../../../../vendor/engines/dryhb-b1.7.3/adapter/driver-capacity.patch"),
+                include_bytes!("../../../../vendor/engines/dryhb-b1.7.3/upstream/drv_cases.c"),
+                include_bytes!("../../../../vendor/engines/dryhb-b1.7.3/upstream/engine/bengine.h"),
+                include_bytes!("../../../../vendor/engines/dryhb-b1.7.3/upstream/engine/bent.h"),
+            ],
+            Engine::Mc15CoreTnt => &[
+                include_bytes!("dryhb15.rs"),
+                include_bytes!("../../../../vendor/engines/dryhb-1.5/adapter/adapter.c"),
+                include_bytes!("../../../../vendor/engines/dryhb-1.5/adapter/ignore-anvil-damage.patch"),
+                include_bytes!("../../../../vendor/engines/dryhb-1.5/upstream/drv_cases.c"),
+                include_bytes!("../../../../vendor/engines/dryhb-1.5/upstream/engine/umengine.h"),
+                include_bytes!("../../../../vendor/engines/dryhb-1.5/upstream/engine/ument.h"),
+                include_bytes!("../../../../vendor/engines/dryhb-1.5/upstream/engine/ument_types.h"),
+                include_bytes!("../../../../vendor/engines/dryhb-1.5/upstream/engine/sintable.h"),
+            ],
             Engine::Mc18CoreTnt => &[
                 include_bytes!("dryhb18.rs"),
                 include_bytes!("../../../../vendor/engines/dryhb-1.8.9/adapter/adapter.c"),
@@ -281,6 +326,14 @@ impl Engine {
             "../../../../vendor/engines/starting-sequence.h"
         ));
         content.extend_from_slice(match self {
+            Engine::Mcb173CoreRails => include_bytes!(
+                "../../../../vendor/engines/dryhb-b1.7.3/adapter/starting-sequence.patch"
+            )
+            .as_slice(),
+            Engine::Mc15CoreTnt => include_bytes!(
+                "../../../../vendor/engines/dryhb-1.5/adapter/starting-sequence.patch"
+            )
+            .as_slice(),
             Engine::Mc18CoreTnt => include_bytes!(
                 "../../../../vendor/engines/dryhb-1.8.9/adapter/starting-sequence.patch"
             )
@@ -311,6 +364,10 @@ impl Engine {
     pub fn model(self) -> Result<serde_json::Value> {
         let text = match self {
             Engine::Upstream => include_str!("../../../../vendor/engines/xcom-1.12.2/model.json"),
+            Engine::Mcb173CoreRails => {
+                include_str!("../../../../vendor/engines/dryhb-b1.7.3/model.json")
+            }
+            Engine::Mc15CoreTnt => include_str!("../../../../vendor/engines/dryhb-1.5/model.json"),
             Engine::Mc18CoreTnt => {
                 include_str!("../../../../vendor/engines/dryhb-1.8.9/model.json")
             }
@@ -388,6 +445,10 @@ impl Engine {
                 anyhow::ensure!(entities.is_empty(), "Xcom does not support entities");
                 xcom::trial(blocks, trigger, max_ticks, pulse, measure)?
             }
+            Engine::Mcb173CoreRails => {
+                dryhb_b173::trial(blocks, entities, trigger, max_ticks, pulse)?
+            }
+            Engine::Mc15CoreTnt => dryhb15::trial(blocks, entities, trigger, max_ticks, pulse)?,
             Engine::Mc18CoreTnt => dryhb18::trial(blocks, entities, trigger, max_ticks, pulse)?,
             Engine::Mc112CoreTnt => dryhb112::trial(blocks, entities, trigger, max_ticks, pulse)?,
             Engine::Mc115CoreTnt => dryhb115::trial(blocks, entities, trigger, max_ticks, pulse)?,
@@ -430,6 +491,10 @@ impl Engine {
                 anyhow::ensure!(entities.is_empty(), "Xcom does not support entities");
                 xcom::trial_events(blocks, events, max_ticks, measure)?
             }
+            Engine::Mcb173CoreRails => {
+                dryhb_b173::trial_events(blocks, entities, events, max_ticks)?
+            }
+            Engine::Mc15CoreTnt => dryhb15::trial_events(blocks, entities, events, max_ticks)?,
             Engine::Mc18CoreTnt => dryhb18::trial_events(blocks, entities, events, max_ticks)?,
             Engine::Mc112CoreTnt => dryhb112::trial_events(blocks, entities, events, max_ticks)?,
             Engine::Mc115CoreTnt => dryhb115::trial_events(blocks, entities, events, max_ticks)?,
@@ -454,6 +519,8 @@ impl FromStr for Engine {
     fn from_str(s: &str) -> Result<Self> {
         let id = match s.to_ascii_lowercase().as_str() {
             "upstream" => "xcom-1.12.2",
+            "mcb1.7.3/core_rails" | "dryhb-b1.7" => "dryhb-b1.7.3",
+            "mc1.5/core_tnt" => "dryhb-1.5",
             "mc1.8/core_tnt" | "dryhb-1.8" => "dryhb-1.8.9",
             "mc1.12/core_tnt" | "dryhb-1.12" => "dryhb-1.12.2",
             "mc1.15/core_tnt" | "dryhb-1.15" => "dryhb-1.15.2",

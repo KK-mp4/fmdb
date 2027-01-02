@@ -1,0 +1,19 @@
+--- drv_cases.c
++++ drv_cases.c
+@@ -43,7 +43,7 @@
+ int main(int argc, char **argv) {
+   if (argc != 4) { fprintf(stderr, "usage: umcases start.txt trigger.txt maxTicks\n"); return 2; }
+   int m = atoi(argv[3]);
+-  static PB init[1 << 14]; int ni = 0;
++  static PB init[FMDB_MAX_BLOCKS + 2]; int ni = 0;  /* catalog block limit plus fmdb's two sentinels */
+   static char trigL[512][8192]; int nt = 0;
+   static char l[8192]; char *tok[64];
+   long mn[3] = {1L << 30, 1L << 30, 1L << 30}, mx[3] = {-(1L << 30), -(1L << 30), -(1L << 30)};
+@@ -52,6 +52,7 @@
+     int n = split(l, tok); if (!n || tok[0][0] == '#') continue;
+     if (!strcmp(tok[0], "entity")) { entParse(tok, n); continue; }
+     if (n < 4) return 2;
++    if (ni >= (int)(sizeof init / sizeof init[0])) { fprintf(stderr, "too many input blocks\n"); fclose(fp); return 2; }
+     PB *o = &init[ni++]; o->x = atoi(tok[0]); o->y = atoi(tok[1]); o->z = atoi(tok[2]);
+     o->id = blockIdOf(tok[3]); if (o->id < 0 || o->id == B_MOVING) { fprintf(stderr, "UNSUPPORTED block %s\n", tok[3]); return 3; }
+     o->meta = kvInt(tok, 4, n, "meta", 0);

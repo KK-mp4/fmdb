@@ -1,0 +1,32 @@
+--- umengine.h
++++ umengine.h
+@@ -275,7 +275,10 @@
+ 
+ /* ------------------------------------------------------------------ redstone power [World] */
+ /* @ref Java: [World:2145-2148] [World:2150-2179] (no Lean model: linked directly) */
+-static int getStrongPowerAt(St *s, Pos p) {     /* World.getStrongPower(pos): D U N S W E, stop at 15 */
++/* fmdb adapter: finite external startup power, absent during cycle detection. */
++static int fmdb_sequence_power(Pos p);
++static int getStrongPowerAt(St *s, Pos p) {
++  if (fmdb_sequence_power(p)) return 15;     /* World.getStrongPower(pos): D U N S W E, stop at 15 */
+   int m = 0;
+   for (int d = 0; d < 6; d++) { int v = strongPower(get(s, rel(p, d, 1)), d); if (v > m) m = v; if (m >= 15) return m; }
+   return m;
+@@ -289,6 +292,7 @@
+ static inline int isSidePowered(St *s, Pos p, int side) { return getRedstonePower(s, p, side) > 0; }
+ /* @ref Java: [World:2194-2208] (no Lean model: linked directly) */
+ static int isBlockPowered(St *s, Pos p) {
++  if (fmdb_sequence_power(p)) return 1;
+   for (int d = 0; d < 6; d++) if (getRedstonePower(s, rel(p, d, 1), d) > 0) return 1;
+   return 0;
+ }
+@@ -502,7 +506,8 @@
+ }
+ /* ------------------------------------------------------------------ pistons */
+ /* @ref Java: [BlockPistonBase:70-94] (no Lean model: linked directly) */
+-static int shouldBeExtended(St *s, Pos p, int f) {   /* [BlockPistonBase] (quasiConnectivity default true) */
++static int shouldBeExtended(St *s, Pos p, int f) {
++  if (fmdb_sequence_power(p)) return 1;   /* [BlockPistonBase] (quasiConnectivity default true) */
+   for (int d = 0; d < 6; d++) if (d != f && isSidePowered(s, rel(p, d, 1), d)) return 1;
+   if (isSidePowered(s, p, D_DOWN)) return 1;
+   Pos u = rel(p, D_UP, 1);

@@ -38,7 +38,7 @@ To make your life easier advanced search options are available:
 During flying machine import it gets simulated in multiple C/C++ engines:
 
 - [1.12.2 by Xcom](https://github.com/X-com/slimestone-AI)
-- [1.8.9, 1.12.2, 1.15.2 and 26.3 by Dryhb](https://github.com/Dryhb/Lean-MineCraft-Model)
+- [Beta 1.7.3, 1.5, 1.8.9, 1.12.2, 1.15.2 and 26.3 by Dryhb](https://github.com/Dryhb/Lean-MineCraft-Model)
 
 Calculated stats:
 

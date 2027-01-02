@@ -72,6 +72,10 @@ fn every_engine_reproduces_a_1_8_slime_flying_machine() -> Result<()> {
     let baseline = stats::measure(Engine::Upstream, &blocks, 600)?;
     assert!(!baseline.modes.is_empty(), "baseline: {baseline:?}");
     for engine in Engine::ALL {
+        // Neither has slime blocks.
+        if matches!(engine, Engine::Mcb173CoreRails | Engine::Mc15CoreTnt) {
+            continue;
+        }
         let measured = stats::measure(engine, &blocks, 600)?;
         assert_eq!(measured.modes, baseline.modes, "{engine}");
     }
@@ -100,7 +104,12 @@ fn engines_fit_the_catalog_block_limit() -> Result<()> {
         pos: Pos::new(32, 0, 0),
         ..blocks[1].clone()
     });
-    for engine in [Engine::Mc18CoreTnt, Engine::Mc112CoreTnt] {
+    for engine in [
+        Engine::Mcb173CoreRails,
+        Engine::Mc15CoreTnt,
+        Engine::Mc18CoreTnt,
+        Engine::Mc112CoreTnt,
+    ] {
         let error = engine.trial(&blocks, trigger, 1, false).unwrap_err();
         assert!(format!("{error:#}").contains("too many input blocks"));
     }
@@ -129,10 +138,96 @@ fn activation_measurements_are_repeatable_and_failures_are_diagnostics() -> Resu
     Ok(())
 }
 
+fn block(x: i32, y: i32, name: &str, properties: &[(&str, &str)]) -> Result<Block> {
+    schematic::normalize(Block {
+        pos: Pos::new(x, y, 0),
+        name: format!("minecraft:{name}"),
+        properties: properties
+            .iter()
+            .map(|&(k, v)| (k.into(), v.into()))
+            .collect(),
+    })
+}
+
+#[test]
+fn old_engines_count_pushes_and_deliver_the_starting_pulse() -> Result<()> {
+    let piston = block(0, 0, "sticky_piston", &[("facing", "east")])?;
+    for engine in [Engine::Mcb173CoreRails, Engine::Mc15CoreTnt] {
+        for (length, push) in [(1, 1), (12, 12), (13, 0)] {
+            let mut blocks = vec![piston.clone()];
+            for x in 1..=length {
+                blocks.push(block(x, 0, "stone", &[])?);
+            }
+            let result = engine.trial(&blocks, piston.pos, 64, true)?;
+            assert_eq!(result.status, 0, "{engine} / {length}: {result:?}");
+            assert_eq!(result.minimal_push_limit, push, "{engine} / {length}");
+        }
+        let error = engine
+            .trial(&[block(0, 0, "stone", &[])?], Pos::default(), 16, true)
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("pistons only"), "{engine}");
+    }
+    Ok(())
+}
+
+#[test]
+fn old_engines_reject_blocks_their_versions_lack() -> Result<()> {
+    let piston = block(0, 0, "piston", &[("facing", "east")])?;
+    let rejected = [
+        (Engine::Mcb173CoreRails, "redstone_block"),
+        (Engine::Mcb173CoreRails, "obsidian"),
+        (Engine::Mcb173CoreRails, "tnt"),
+        (Engine::Mcb173CoreRails, "activator_rail"),
+        (Engine::Mcb173CoreRails, "slime_block"),
+        (Engine::Mc15CoreTnt, "slime_block"),
+        (Engine::Mc15CoreTnt, "observer"),
+    ];
+    for (engine, name) in rejected {
+        let blocks = [piston.clone(), block(5, 0, name, &[])?];
+        let error = engine.trial(&blocks, piston.pos, 16, false).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("engine mapping"),
+            "{engine} / {name}: {error:#}"
+        );
+    }
+    for (engine, version) in [
+        (Engine::Mcb173CoreRails, Version::Beta1_7),
+        (Engine::Mc15CoreTnt, Version::V1_5),
+    ] {
+        assert!(engine.skip_reason(version, Engine::Upstream).is_none());
+        assert!(engine
+            .skip_reason(Version::V1_8, Engine::Upstream)
+            .is_some());
+    }
+    assert!(Engine::Mcb173CoreRails
+        .skip_reason(Version::V1_5, Engine::Upstream)
+        .is_some());
+    Ok(())
+}
+
+#[test]
+fn old_engines_move_minecarts() -> Result<()> {
+    use nucleation::Entity;
+    let blocks = [
+        block(0, 0, "piston", &[("facing", "east")])?,
+        block(3, 0, "rail", &[("shape", "east_west")])?,
+    ];
+    let cart = Entity::new("minecraft:minecart".into(), (3.5, 0.0625, 0.5));
+    for engine in [Engine::Mcb173CoreRails, Engine::Mc15CoreTnt] {
+        let result =
+            engine.trial_with_entities(&blocks, &[cart.clone()], blocks[0].pos, 200, false)?;
+        assert_eq!(result.status, 0, "{engine}: {result:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn engine_ids_accept_legacy_cli_aliases() -> Result<()> {
     for (id, old) in [
         ("xcom-1.12.2", "upstream"),
+        ("dryhb-b1.7.3", "MCB1.7.3/Core_rails"),
+        ("dryhb-b1.7.3", "dryhb-b1.7"),
+        ("dryhb-1.5", "MC1.5/Core_tnt"),
         ("dryhb-1.8.9", "MC1.8/Core_tnt"),
         ("dryhb-1.8.9", "dryhb-1.8"),
         ("dryhb-1.12.2", "MC1.12/Core_tnt"),

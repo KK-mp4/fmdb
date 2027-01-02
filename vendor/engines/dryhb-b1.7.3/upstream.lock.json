@@ -1,0 +1,19 @@
+{
+  "repository": "https://github.com/Dryhb/Lean-MineCraft-Model",
+  "commit": "d4d2b6bb0f3c65dc4a1a6d3aaa18b045f10db2d4",
+  "source_directory": "ai/engines/MCB1.7.3/Core_rails/c",
+  "files": {
+    "LICENSE": "7ae2d32c6b75d6c0b71c0ef07dce55126ef2bc1cabc29f141427505b93a3cedf",
+    "NOTICE.md": "cb9c713d2780e54a4f996bf1574fac73f2130b481f7d037e8a5b3184bbdfda68",
+    "README.md": "b23ffe37de2a96aa3361bc06189a4108b2efb8d8ea551dec44b19dfbce96e941",
+    "SPEC.md": "7ab62718532944572f2b9d6e8d1f6a3972e875f875fc42dc74c5a9d74b99e02a",
+    "build.sh": "211584bdd0f5cb5d58e654dab2e22d99b00c6bc6e5250eea7004ae79d04cdfde",
+    "drv_cases.c": "d7b49e052423b2b294abcc75d883bc741602603245d30452bdd0629613ad0bf3",
+    "engine/bengine.h": "24a605fe9ed741f61afcaa8189a37c91b96339ad9aa30dd28df0fe964d1a9f2b",
+    "engine/bent.h": "f13aa4328c648f93fb35d90633da3dcb1920d8bdceb1c209341cebe0c21f4a40"
+  },
+  "source_paths": {
+    "README.md": "ai/engines/MCB1.7.3/Core_rails/README.md",
+    "SPEC.md": "ai/engines/MCB1.7.3/Core_rails/SPEC.md"
+  }
+}

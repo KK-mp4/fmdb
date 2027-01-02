@@ -1,0 +1,71 @@
+{
+  "designers": [
+    {
+      "dc_username": "kvil_"
+    }
+  ],
+  "creation_date": "2026-12-30 00:00:00+00:00",
+  "starting_sequence": [
+    [
+      {
+        "tick": 0,
+        "pos": [
+          4,
+          4,
+          1
+        ],
+        "action": "update"
+      },
+      {
+        "tick": 0,
+        "pos": [
+          3,
+          2,
+          0
+        ],
+        "action": "update"
+      },
+      {
+        "tick": 0,
+        "pos": [
+          3,
+          5,
+          1
+        ],
+        "action": "update"
+      }
+    ],
+    [
+      {
+        "tick": 0,
+        "pos": [
+          1,
+          4,
+          2
+        ],
+        "action": "update"
+      },
+      {
+        "tick": 0,
+        "pos": [
+          2,
+          2,
+          3
+        ],
+        "action": "update"
+      },
+      {
+        "tick": 0,
+        "pos": [
+          2,
+          5,
+          2
+        ],
+        "action": "update"
+      }
+    ]
+  ],
+  "simulation_engine": "dryhb-26.3",
+  "optimize": false,
+  "description": "Two-way 12 gt engine. Start from idle with the three simultaneous observer updates for the desired direction."
+}
